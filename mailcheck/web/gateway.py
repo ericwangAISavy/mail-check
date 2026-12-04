@@ -18,7 +18,9 @@ from .static_files import CompressedStaticFiles, PortableStaticFiles
 from starlette.requests import ClientDisconnect
 from pydantic import BaseModel, Field
 
-from ..bidder_access import BidderAccess, viewer_read_allowed
+from ..bidder_access import BidderAccess, username_key, viewer_read_allowed
+from .. import bidder_visits
+from datetime import date
 from ..maintenance import MaintenanceLock, lock_path
 from ..backups import BackupLayout
 from ..backup_manager import BackupManager
@@ -26,6 +28,7 @@ from .. import config
 from ..control_store import ControlStore, RevokedSession
 from ..workspace_workers import InstanceLock, WorkerPool
 from .auth import AuthStore, AuthFileError
+from .avatar_routes import avatar_routes
 
 COOKIE='offerpath_session'
 HERE=Path(__file__).parent
@@ -59,7 +62,7 @@ class _NoWorkerCookies(DefaultCookiePolicy):
 class Login(BaseModel):
     username: str = Field(default='owner',max_length=192)
     password: str = Field(min_length=1,max_length=256)
-    role: str = Field(default='admin',max_length=16)
+    role: str | None = Field(default=None,max_length=16)
     bidder_id: int | None = Field(default=None,ge=1)
 
 
@@ -116,6 +119,15 @@ def create_gateway(*,allowed_hosts=None,secure_cookies=False,max_workspaces=4,st
     admin_change_lock=threading.Lock()
     bidder_change_lock=asyncio.Lock()
     bidder_access=BidderAccess(store)
+    visits_path=store.root/bidder_visits.FILENAME
+
+    async def note_visit(identity,request,*,sign_in=False):
+        if not identity or identity.get('role')!='bidder':return
+        host=request.client.host if request.client else None
+        workspace,who=identity['workspace_id'],identity['bidder_id']
+        if not bidder_visits.due(workspace,who,host,request.headers.get('user-agent','')) and not sign_in:return
+        visit=bidder_visits.describe(host,request.headers)
+        await asyncio.to_thread(bidder_visits.record,visits_path,workspace,who,visit,sign_in=sign_in)
     model_slots=asyncio.Semaphore(1)
     leases={}
     worker_clients={}
@@ -242,6 +254,7 @@ def create_gateway(*,allowed_hosts=None,secure_cookies=False,max_workspaces=4,st
                     await asyncio.to_thread(pool.close)
 
     app=FastAPI(title='OfferPath',docs_url=None,redoc_url=None,openapi_url=None,lifespan=lifespan)
+    app.include_router(avatar_routes(store,bidder_access,COOKIE))
     from .request_diagnostics import RequestDiagnostics
     from ..shared.health_evidence import failure
     @app.exception_handler(ClientDisconnect)
@@ -311,12 +324,15 @@ def create_gateway(*,allowed_hosts=None,secure_cookies=False,max_workspaces=4,st
             request.state.failure_evidence = failure(exc)
             return JSONResponse({'error':'Owner authentication is unavailable. Restore the original sign-in file.'},503)
         request.state.identity=identity
+        if path!='/api/auth/logout':await note_visit(identity,request)
         public=path in ('/login','/api/auth/login','/api/auth/logout','/api/auth/session') or path.startswith(('/assets/','/static/'))
         if not public:
             if not identity:
                 return JSONResponse({'error':'Sign in to continue.'},401) if path.startswith('/api/') else RedirectResponse('/login',303)
             expected=request.headers.get('x-offerpath-workspace')
             if path == '/api/realtime/events' and request.method == 'GET':
+                expected=request.query_params.get('workspace')
+            if request.method == 'GET' and path.startswith(('/api/auth/avatars/admin/', '/api/auth/avatars/bidder/')):
                 expected=request.query_params.get('workspace')
             if not expected and request.method=='GET' and path.startswith('/api/admin/backups/file/'):
                 expected=request.query_params.get('workspace')
@@ -394,16 +410,32 @@ def create_gateway(*,allowed_hosts=None,secure_cookies=False,max_workspaces=4,st
 
     @app.post('/api/auth/login')
     async def login(body:Login,request:Request):
-        if body.role not in ('admin','bidder'):raise HTTPException(401,'Choose Admin or Bidder.')
+        if body.role not in (None,'admin','bidder'):raise HTTPException(401,'Choose Admin or Bidder.')
+        def authenticate():
+            address = request.client.host if request.client else 'unknown'
+            if body.role == 'admin':
+                return store.login(body.username, body.password, address)
+            if body.role == 'bidder' or body.bidder_id is not None:
+                login_id = body.username if body.bidder_id is None else body.bidder_id
+                return bidder_access.login(login_id, body.password, address)
+            with store.connect() as conn:
+                admin = conn.execute('SELECT 1 FROM users WHERE username=? AND removed_at IS NULL',
+                                     (body.username.strip().casefold(),)).fetchone()
+                bidder = conn.execute('SELECT 1 FROM bidder_logins WHERE username_key=? AND enabled=1 LIMIT 1',
+                                      (username_key(body.username),)).fetchone() if admin else None
+            if admin:
+                token = store.login(body.username, body.password, address)
+                if token or not bidder:
+                    return token
+            # A shared username must still accept the bidder's own password.
+            return bidder_access.login(body.username, body.password, address)
         try:
-            if body.role=='bidder':
-                token=await asyncio.to_thread(bidder_access.login,body.username if body.bidder_id is None else body.bidder_id,body.password,request.client.host if request.client else 'unknown')
-            else:
-                token=await asyncio.to_thread(store.login,body.username,body.password,request.client.host if request.client else 'unknown')
+            token=await asyncio.to_thread(authenticate)
         except ValueError:raise HTTPException(429,'Too many sign-in attempts. Try again in a minute.',headers={'Retry-After':'60'})
         if not token:raise HTTPException(401,'Incorrect username or password.')
         # Replacing this browser's identity must invalidate in-flight old-session requests.
         identity=await asyncio.to_thread(replace_session,token,request.cookies.get(COOKIE))
+        await note_visit(identity,request,sign_in=True)
         return cookie(JSONResponse(identity),token)
 
     @app.post('/api/auth/logout')
@@ -429,6 +461,30 @@ def create_gateway(*,allowed_hosts=None,secure_cookies=False,max_workspaces=4,st
     @app.get('/api/auth/bidders/manage')
     def managed_bidders(request:Request):
         return {'bidders':bidder_access.managed(request.cookies.get(COOKIE),request.state.identity['workspace_id'])}
+
+    @app.get('/api/auth/location')
+    def own_location(request:Request):
+        return bidder_visits.place(request.client.host if request.client else None,request.headers)
+
+    @app.get('/api/auth/bidder-locations')
+    def bidder_locations(request:Request):
+        identity=request.state.identity
+        if identity['role']!='admin':raise HTTPException(403,'Admin access required.')
+        return {'bidders':bidder_visits.latest(visits_path,identity['workspace_id'])}
+
+    @app.get('/api/auth/bidder-timeline')
+    def bidder_timeline(request:Request,day:str|None=None):
+        identity=request.state.identity
+        if identity['role']!='admin':raise HTTPException(403,'Admin access required.')
+        try:when=date.fromisoformat(day) if day else None
+        except ValueError:raise HTTPException(400,'Dates must use YYYY-MM-DD.')
+        return bidder_visits.timeline(visits_path,identity['workspace_id'],when)
+
+    @app.get('/api/auth/bidders/{bidder_id}/visits')
+    def bidder_visit_history(bidder_id:int,request:Request):
+        identity=request.state.identity
+        if identity['role']!='admin':raise HTTPException(403,'Admin access required.')
+        return {'visits':bidder_visits.visits(visits_path,identity['workspace_id'],bidder_id)}
 
     @app.post('/api/auth/bidders/{bidder_id}/password')
     async def bidder_password(bidder_id:int,body:BidderPassword,request:Request):
@@ -608,6 +664,15 @@ def create_gateway(*,allowed_hosts=None,secure_cookies=False,max_workspaces=4,st
         if identity['role']=='bidder':
             headers['x-offerpath-viewer']='bidder'
             headers['x-offerpath-bidder']=str(identity['bidder_id'])
+        if identity['role']=='admin' and path.startswith('api/pipeline-board'):
+            # Company feedback lives here; the worker's pipeline engine receives the
+            # companies to exclude from tracking (workers cannot read this store).
+            from .. import interview_feedback
+            from .pipeline_engine_routes import FEEDBACK_HEADER,encode_keys
+            def feedback_keys():
+                with store.connect() as conn:
+                    return interview_feedback.negative_keys(conn)
+            headers[FEEDBACK_HEADER]=encode_keys(await asyncio.to_thread(feedback_keys))
         for name in ('accept','content-type'):
             if name in request.headers:headers[name]=request.headers[name]
         safe_read=request.method in ('GET','HEAD')
@@ -643,10 +708,15 @@ def create_gateway(*,allowed_hosts=None,secure_cookies=False,max_workspaces=4,st
                     raise HTTPException(503,f'Workspace connection interrupted. {advice}',headers={'Retry-After':'1'}) from exc
         if identity['role']=='admin' and result.is_success and request.method=='POST':
             import re
-            match=re.fullmatch(r'api/payments/bidders/([0-9]+)(/remove)?',path)
+            match=re.fullmatch(r'api/payments/bidders/([0-9]+)(/remove|/disable|/enable)?',path)
             if match:
                 who=int(match[1])
-                if match[2]:
+                if match[2]=='/disable':
+                    await asyncio.to_thread(bidder_access.suspend,request.cookies.get(COOKIE),identity['workspace_id'],who)
+                elif match[2]=='/enable':
+                    if request.query_params.get('new_person')=='true':
+                        await asyncio.to_thread(bidder_visits.forget,visits_path,identity['workspace_id'],who)
+                elif match[2]:
                     await asyncio.to_thread(bidder_access.configure,request.cookies.get(COOKIE),identity['workspace_id'],who,'Removed bidder',enabled=False)
                 else:
                     import json

@@ -919,6 +919,244 @@
   --category-color-8:#878998;
   --category-color-9:#988674;
 }
+/* Citron Graphite and Petrol Glass retain their saved Lichen and Patina IDs. */
+[data-palette="lichen"][data-theme="dark"] {
+  --background:#141619;
+  --sidebar-background:#101215;
+  --card:#1B1E22;
+  --surface-raised:#23272C;
+  --nav-hover:#292E34;
+  --nav-selected:#293328;
+  --border:#353B42;
+  --input:#75808A;
+  --foreground:#F1F3F5;
+  --text-soft:#B8C0C8;
+  --muted-foreground:#929DA8;
+  --primary:#C5E478;
+  --ui-action-hover:#D4EF98;
+  --primary-foreground:#18200D;
+  --ring:#C5E478;
+  --category-color-0:#C5E478;
+  --category-color-1:#84B5F5;
+  --category-color-2:#B9A0ED;
+  --category-color-3:#64C9C1;
+  --category-color-4:#E8AC76;
+  --category-color-5:#D991B6;
+}
+[data-palette="lichen"][data-theme="light"] {
+  --background:#EFF0F1;
+  --sidebar-background:#E8EAEC;
+  --card:#FBFCFC;
+  --surface-raised:#FFFFFF;
+  --nav-hover:#E7E9EC;
+  --nav-selected:#E4ECD7;
+  --border:#D5DADF;
+  --input:#727D87;
+  --foreground:#23282D;
+  --text-soft:#424B54;
+  --muted-foreground:#525E68;
+  --primary:#4B6224;
+  --ui-action-hover:#3D501E;
+  --primary-foreground:#FFFFFF;
+  --ring:#4B6224;
+  --category-color-0:#4B6224;
+  --category-color-1:#356CA7;
+  --category-color-2:#7151A3;
+  --category-color-3:#29786E;
+  --category-color-4:#94572C;
+  --category-color-5:#94496D;
+}
+[data-palette="patina"][data-theme="dark"] {
+  --background:#101B20;
+  --sidebar-background:#0C1519;
+  --card:#16262C;
+  --surface-raised:#1D3037;
+  --nav-hover:#253A42;
+  --nav-selected:#183B3B;
+  --border:#30454D;
+  --input:#708A93;
+  --foreground:#EFF6F6;
+  --text-soft:#B5C8CE;
+  --muted-foreground:#91ABB3;
+  --primary:#6EDDC6;
+  --ui-action-hover:#92EAD9;
+  --primary-foreground:#102622;
+  --ring:#6EDDC6;
+  --category-color-0:#6EDDC6;
+  --category-color-1:#89ADF4;
+  --category-color-2:#BDA4EC;
+  --category-color-3:#E7BC77;
+  --category-color-4:#DB92AD;
+  --category-color-5:#A8C77F;
+}
+[data-palette="patina"][data-theme="light"] {
+  --background:#EDF2F3;
+  --sidebar-background:#E5EDEE;
+  --card:#F9FCFC;
+  --surface-raised:#FFFFFF;
+  --nav-hover:#E4EBED;
+  --nav-selected:#DAF0EA;
+  --border:#CDDDE0;
+  --input:#6E8088;
+  --foreground:#213238;
+  --text-soft:#3E535C;
+  --muted-foreground:#4B616A;
+  --primary:#176754;
+  --ui-action-hover:#125443;
+  --primary-foreground:#FFFFFF;
+  --ring:#176754;
+  --category-color-0:#176754;
+  --category-color-1:#3F62A3;
+  --category-color-2:#7653A5;
+  --category-color-3:#8B6222;
+  --category-color-4:#984A68;
+  --category-color-5:#58702E;
+}
+[data-palette="ember-slate"][data-theme="dark"] {
+  --background:#151B23;
+  --sidebar-background:#10151C;
+  --card:#1C242E;
+  --surface-raised:#25303B;
+  --nav-hover:#2D3946;
+  --nav-selected:#392E2C;
+  --border:#364452;
+  --input:#78899D;
+  --foreground:#F2F4F7;
+  --text-soft:#BDC6D1;
+  --muted-foreground:#95A3B4;
+  --primary:#F0AC86;
+  --ui-action-hover:#F7C2A5;
+  --primary-foreground:#281A14;
+  --ring:#F0AC86;
+  --category-color-0:#F0AC86;
+  --category-color-1:#8EB8F4;
+  --category-color-2:#73CDBD;
+  --category-color-3:#B7A0E7;
+  --category-color-4:#DFCA82;
+  --category-color-5:#DD92B4;
+}
+[data-palette="ember-slate"][data-theme="light"] {
+  --background:#EFF1F3;
+  --sidebar-background:#E7EBEF;
+  --card:#FAFBFC;
+  --surface-raised:#FFFFFF;
+  --nav-hover:#E5EAF0;
+  --nav-selected:#F2E6DF;
+  --border:#D4DCE4;
+  --input:#728193;
+  --foreground:#26313F;
+  --text-soft:#415063;
+  --muted-foreground:#526175;
+  --primary:#90492D;
+  --ui-action-hover:#783A23;
+  --primary-foreground:#FFFFFF;
+  --ring:#90492D;
+  --category-color-0:#90492D;
+  --category-color-1:#376DA7;
+  --category-color-2:#27786D;
+  --category-color-3:#6D51A2;
+  --category-color-4:#796422;
+  --category-color-5:#98496D;
+}
+:is([data-palette="lichen"],[data-palette="patina"],[data-palette="ember-slate"]):is([data-theme="dark"],[data-theme="light"]) {
+  --card-foreground:var(--foreground);
+  --surface:var(--surface-raised);
+  --ui-field:var(--card);
+  --muted:var(--nav-hover);
+  --secondary:var(--nav-hover);
+  --secondary-foreground:var(--text-soft);
+  --nav-icon-selected:var(--nav-selected);
+  --accent:var(--nav-selected);
+  --accent-foreground:var(--primary);
+  --ui-selected:var(--nav-selected);
+  --state-selected:var(--nav-selected);
+  --selection-bg:var(--nav-selected);
+  --ui-row-hover:var(--nav-hover);
+  --scrollbar-track:var(--sidebar-background);
+  --scrollbar-thumb:var(--input);
+  --scrollbar-thumb-hover:var(--muted-foreground);
+  --purple:var(--category-color-2);
+  --payment-blue:var(--status-info);
+  --nav-selected-hover:color-mix(in srgb,var(--nav-selected) 85%,var(--nav-hover));
+  --state-done:#65D6A5;
+  --warning:#F2C46D;
+  --destructive:#FF8993;
+  --status-info:#8BB9FF;
+  --status-neutral:#9CA3AF;
+  --warning-bg:color-mix(in srgb,var(--warning) 12%,var(--card));
+  --danger-bg:color-mix(in srgb,var(--destructive) 12%,var(--card));
+  --destructive-foreground:#281418;
+  --glow:transparent;
+  --sourcing-header-background:var(--surface-raised);
+  --category-color-6:var(--status-info);
+  --category-color-7:var(--status-neutral);
+  --category-color-8:color-mix(in srgb,var(--status-neutral) 65%,var(--foreground));
+  --category-color-9:color-mix(in srgb,var(--status-neutral) 70%,var(--primary));
+  --activity-color-0:var(--category-color-0);
+  --activity-color-1:var(--category-color-1);
+  --activity-color-2:var(--category-color-2);
+  --activity-color-3:var(--category-color-3);
+  --activity-color-4:var(--category-color-4);
+  --activity-color-5:var(--category-color-5);
+  --activity-color-6:var(--category-color-6);
+}
+:is([data-palette="lichen"],[data-palette="patina"],[data-palette="ember-slate"]).theme-preview {
+  --preview-sidebar:var(--sidebar-background);
+  --preview-selection:var(--nav-selected);
+  --preview-chart-last:var(--category-color-5);
+}
+/* In light mode, use darker tones of the same semantic hues for readable labels. */
+:is([data-palette="lichen"],[data-palette="patina"],[data-palette="ember-slate"])[data-theme="light"] {
+  --state-done:#176445;
+  --warning:#705000;
+  --destructive:#A52D43;
+  --status-info:#315E9F;
+  --status-neutral:#566273;
+  --destructive-foreground:#FFFFFF;
+}
+@media screen and (forced-colors: none) {
+  :root:is([data-palette="lichen"],[data-palette="patina"],[data-palette="ember-slate"]) body .app-frame > .workspace-sidebar {
+    --sidebar-selection:var(--nav-selected);
+    --sidebar-selection-hover:var(--nav-selected-hover);
+    background:var(--sidebar-background);
+  }
+  :root:is([data-palette="lichen"],[data-palette="patina"],[data-palette="ember-slate"]) body :where(.app-frame,.dialog-content) .btn[data-variant="default"]:hover:not(:disabled) {
+    background:var(--ui-action-hover);
+  }
+  :root:is([data-palette="lichen"],[data-palette="patina"],[data-palette="ember-slate"]) body .dialog-content {
+    background:var(--surface-raised);
+  }
+  :root:is([data-palette="lichen"],[data-palette="patina"],[data-palette="ember-slate"]) body .sourcing-page {
+    --sourcing-header-background:var(--surface-raised);
+  }
+  :root:is([data-palette="lichen"],[data-palette="patina"],[data-palette="ember-slate"]) body .app-frame .od-page {
+    --od-new:var(--status-info);
+    --od-checked:var(--state-done);
+    --od-backlog:var(--warning);
+    --od-expired:var(--destructive);
+  }
+  :root:is([data-palette="lichen"],[data-palette="patina"],[data-palette="ember-slate"]) body .app-header .status-dot[data-state="ready"],
+  :root:is([data-palette="lichen"],[data-palette="patina"],[data-palette="ember-slate"]) body .app-frame .analytics-page .account-status-list .status-dot:not(.is-paused) {
+    background:var(--state-done);
+    box-shadow:none;
+  }
+  :root:is([data-palette="lichen"],[data-palette="patina"],[data-palette="ember-slate"]) body .app-header .status-dot[data-state="unavailable"] {
+    background:var(--status-neutral);
+    box-shadow:none;
+  }
+  :root:is([data-palette="lichen"],[data-palette="patina"],[data-palette="ember-slate"]) body .app-frame .triage-split .tier-info .tier-dot {
+    background:var(--status-info);
+  }
+  :root:is([data-palette="lichen"],[data-palette="patina"],[data-palette="ember-slate"]) body .app-frame :is(#model .ui-badge:has(.status-dot),.account-row .live-badge:not(.is-failing)) {
+    color:var(--state-done);
+    background:color-mix(in srgb,var(--state-done) 10%,var(--card));
+    border-color:color-mix(in srgb,var(--state-done) 30%,var(--border));
+  }
+  :root:is([data-palette="lichen"],[data-palette="patina"],[data-palette="ember-slate"]) body .app-frame #model .ui-badge .status-dot {
+    background:currentColor;
+    box-shadow:none;
+  }
+}
 /* Signature themes only (Classic keeps its own component colors). */
 :root[data-palette]:not([data-palette="classic"]) .profile-quality { --quality-series-0:var(--category-color-0); --quality-series-1:var(--category-color-1); --quality-series-2:var(--category-color-2); --quality-series-3:var(--category-color-3); --quality-series-4:var(--category-color-4); --quality-series-5:var(--category-color-5); --quality-series-6:var(--category-color-6); --quality-series-7:var(--category-color-7); }
 /* The current day follows the workspace theme. */

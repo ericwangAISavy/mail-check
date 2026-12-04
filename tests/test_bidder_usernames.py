@@ -18,6 +18,7 @@ def test_registration_checks_all_bidders_not_only_enabled_logins(store,tmp_path)
     access=BidderAccess(store)
     legacy=tmp_path/'legacy.db'
     with sqlite3.connect(legacy) as conn:
+        conn.execute('DROP TABLE IF EXISTS bidders')
         conn.execute('CREATE TABLE bidders(id INTEGER PRIMARY KEY,name TEXT,removed_at TEXT)')
         conn.execute("INSERT INTO bidders VALUES(1,'Existing',NULL)")
     with pytest.raises(ValueError,match='already in use'):
@@ -51,6 +52,7 @@ def test_suspended_workspaces_still_reserve_existing_bidder_names(store,tmp_path
     user=next(u for u in store.list_admins() if u['username']=='alice')
     root=Path(store.workspace(wid)['root'])
     with sqlite3.connect(root/'data'/'mailcheck.db') as conn:
+        conn.execute('DROP TABLE IF EXISTS bidders')
         conn.execute('CREATE TABLE bidders(id INTEGER PRIMARY KEY,name TEXT,removed_at TEXT)')
         conn.execute("INSERT INTO bidders VALUES(1,'Straße',NULL)")
     store.update_admin(store.owner_token,user['id'],enabled=False)
@@ -72,7 +74,7 @@ def test_concurrent_cross_workspace_registration_and_rename_are_checked_before_m
     token=store.change_password(store.login('alice','temporary-pass-123','setup'),'alice-final-pass-123')
     databases={'legacy':tmp_path/'legacy.db',wid:Path(store.workspace(wid)['root'])/'data'/'mailcheck.db'}
     for database in databases.values():
-        with sqlite3.connect(database) as conn:conn.execute('CREATE TABLE bidders(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,removed_at TEXT)')
+        with sqlite3.connect(database) as conn:conn.execute('DROP TABLE IF EXISTS bidders');conn.execute('CREATE TABLE bidders(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,removed_at TEXT)')
     dispatched=[]
     async def worker(request):
         dispatched.append(request)

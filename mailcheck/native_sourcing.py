@@ -32,6 +32,12 @@ CREATE TABLE IF NOT EXISTS sourcing_blocked_roles (
 );
 
 CREATE TABLE IF NOT EXISTS sourcing_blocked_companies (key TEXT PRIMARY KEY, name TEXT NOT NULL);
+-- Sheets an admin deleted on purpose, so automatic creation does not bring them back.
+CREATE TABLE IF NOT EXISTS native_removed_sheets (book_id INTEGER NOT NULL, account_id INTEGER NOT NULL, PRIMARY KEY(book_id,account_id));
+CREATE TABLE IF NOT EXISTS sourcing_pending_verification (
+ account_id INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+ generation INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS native_books (
  id INTEGER PRIMARY KEY AUTOINCREMENT, bidder_id INTEGER NOT NULL UNIQUE REFERENCES bidders(id),
  title TEXT NOT NULL, legacy_book_id INTEGER UNIQUE
@@ -214,6 +220,8 @@ def _create_tab(
     account = conn.execute("SELECT label FROM accounts WHERE id=?", (account_id,)).fetchone()
     if account:
         title = account["label"]
+    # Creating the sheet again (by hand or a new assignment) lifts an earlier deletion.
+    conn.execute("DELETE FROM native_removed_sheets WHERE book_id=? AND account_id=?", (book_id, account_id))
     tab_id = conn.execute(
         "INSERT INTO native_tabs(book_id,account_id,account_label,title,updated_at,legacy_tab_id,migration_notice) VALUES(?,?,?,?,?,?,?) RETURNING id",
         (
@@ -255,8 +263,8 @@ def _chicago_today():
 
 def missing_assigned_sheets(conn, day, bidder_id=None):
     """Assignments that have not ended (current or starting later) of active bidders whose
-    workbook has no sheet for that account yet. A sheet that exists, even archived, is
-    never recreated."""
+    workbook has no sheet for that account yet. A sheet that exists, even archived, or one
+    an admin deleted, is never recreated automatically."""
     return conn.execute(
         "SELECT DISTINCT b.id AS book_id, s.account_id FROM bidder_assignments s "
         "JOIN accounts a ON a.id=s.account_id "
@@ -264,6 +272,7 @@ def missing_assigned_sheets(conn, day, bidder_id=None):
         "JOIN native_books b ON b.bidder_id=s.bidder_id "
         "WHERE (s.end_date IS NULL OR s.end_date>=?) AND (? IS NULL OR s.bidder_id=?) "
         "AND NOT EXISTS (SELECT 1 FROM native_tabs t WHERE t.book_id=b.id AND t.account_id=s.account_id) "
+        "AND NOT EXISTS (SELECT 1 FROM native_removed_sheets r WHERE r.book_id=b.id AND r.account_id=s.account_id) "
         "ORDER BY b.id, s.account_id",
         (day, bidder_id, bidder_id),
     ).fetchall()
@@ -379,7 +388,7 @@ def _snapshot(conn, tab, *, compact=False):
     row_records = [
         dict(r)
         for r in conn.execute(
-            "SELECT id,work_date,created_at FROM native_rows WHERE tab_id=? ORDER BY position,id",
+            "SELECT id,work_date,created_at,link_updated_at FROM native_rows WHERE tab_id=? ORDER BY position,id",
             (tab["id"],),
         )
     ]
@@ -395,6 +404,7 @@ def _snapshot(conn, tab, *, compact=False):
         # snapshot stays identical for an unchanged sheet; the clock comes from the
         # response's Date header.
         "row_created": [None, *[r["created_at"] for r in row_records]],
+        "row_link_updated": [None, *[r["link_updated_at"] for r in row_records]],
         "columns": columns,
         "header_row": 1,
         "refreshed_at": tab["updated_at"],
@@ -567,6 +577,7 @@ def save(conn, tab, operation, changes, *, work_date="all", compact_rows=False, 
         if not check_operation(conn, tab["id"], operation, payload):
             from . import sourcing_filters
             candidates=set()
+            link_updated_at = time.time()
             # Read the pre-save check state only for touched rows. Batching keeps
             # large pastes below SQLite's parameter limit without scanning history.
             row_ids = list(dict.fromkeys(change["row_id"] for change in changes))
@@ -657,6 +668,8 @@ def save(conn, tab, operation, changes, *, work_date="all", compact_rows=False, 
                     "INSERT INTO native_cells(row_id,column_id,value,style,version) VALUES(?,?,?,?,1) ON CONFLICT(row_id,column_id) DO UPDATE SET value=excluded.value,style=excluded.style,version=native_cells.version+1",
                     (row_id, column_id, value, json.dumps(style)),
                 )
+                if kind == "link" and value != (cell["value"] if cell else ""):
+                    conn.execute("UPDATE native_rows SET link_updated_at=? WHERE id=?", (link_updated_at if value.strip() else None, row_id))
             if assign is not None:
                 for start in range(0, len(row_ids), PROTECTION_BATCH_SIZE):
                     batch = row_ids[start:start + PROTECTION_BATCH_SIZE]
@@ -818,7 +831,7 @@ def compact_blank_rows(conn, tab_id):
     keep = blanks[-1] if blanks else new_id()
     conn.executemany("DELETE FROM native_rows WHERE id=?", [(row_id,) for row_id in blanks if row_id != keep])
     last = conn.execute("SELECT COALESCE(MAX(position),-1)+1 FROM native_rows WHERE tab_id=? AND id!=?", (tab_id, keep)).fetchone()[0]
-    conn.execute("INSERT INTO native_rows(id,tab_id,position) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET position=excluded.position,work_date=NULL,created_at=NULL", (keep, tab_id, last))
+    conn.execute("INSERT INTO native_rows(id,tab_id,position) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET position=excluded.position,work_date=NULL,created_at=NULL,link_updated_at=NULL", (keep, tab_id, last))
     conn.execute("DELETE FROM native_cells WHERE row_id=?", (keep,))
     after=[tuple(row) for row in conn.execute('SELECT id,work_date FROM native_rows WHERE tab_id=? ORDER BY position,id',(tab_id,))]
     return before!=after
@@ -842,6 +855,8 @@ def delete_tab(conn, tab, revision):
     with atomic(conn):
         check_revision(conn, tab["id"], revision)
         legacy_id = conn.execute("SELECT legacy_tab_id FROM native_tabs WHERE id=?", (tab["id"],)).fetchone()[0]
+        conn.execute("INSERT OR IGNORE INTO native_removed_sheets(book_id,account_id) "
+                     "SELECT book_id,account_id FROM native_tabs WHERE id=? AND account_id IS NOT NULL", (tab["id"],))
         conn.execute("DELETE FROM native_tabs WHERE id=?", (tab["id"],))
         # Prevent the one-time import migration from recreating a deleted sheet.
         if legacy_id is not None:

@@ -18,7 +18,7 @@ from .calendar_content import SOURCE_LIMIT
 log = logging.getLogger(__name__)
 #: How often every calendar is read in full (secondary calendars, deletions, the date window).
 FULL_READ_SECONDS = 30 * 60
-FORMAT = 1
+FORMAT = 2
 
 
 class SyncState:

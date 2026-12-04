@@ -35,6 +35,18 @@ def companies(conn):
     return [r[0] for r in conn.execute('SELECT name FROM sourcing_blocked_companies ORDER BY name COLLATE NOCASE')]
 
 
+def add_company(conn, name):
+    name = name.strip()
+    key = company_key(name)
+    if not key or len(name) > 200:
+        raise ValueError('Enter a company name of 1 to 200 characters.')
+    if conn.execute('SELECT 1 FROM sourcing_blocked_companies WHERE key=?', (key,)).fetchone():
+        return
+    if conn.execute('SELECT COUNT(*) FROM sourcing_blocked_companies').fetchone()[0] >= 1000:
+        raise ValueError('Save up to 1,000 blocked companies.')
+    conn.execute('INSERT INTO sourcing_blocked_companies(key,name) VALUES(?,?)', (key, name))
+
+
 def set_companies(conn,names):
     cleaned={}
     for name in names:

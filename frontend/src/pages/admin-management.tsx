@@ -1,4 +1,5 @@
 import "./admin-management.css"
+import { AccountAvatar, useAccountAvatars } from "@/components/account-avatar"
 import BackupManagement from "@/components/backup-management"
 import {useState} from "react"
 import {useQuery,useQueryClient} from "@tanstack/react-query"
@@ -18,6 +19,7 @@ export default function AdminManagement(){
   const [selectedId,setSelectedId]=useState<number|null>(null),[search,setSearch]=useState(''),[filter,setFilter]=useState('all')
   const [draft,setDraft]=useState({username:'',workspace:'',password:''})
   const [error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[resetting,setResetting]=useState<number|null>(null)
+  const {avatar} = useAccountAvatars()
   const query=useQuery({queryKey:['owner-admins'],queryFn:({signal})=>request<{admins:Admin[];max_workspaces:number}>('/api/admin/users',{signal}),enabled:!!session?.is_owner,refetchInterval:area==='workspaces'?10000:false})
   const audit=useQuery({queryKey:['owner-audit'],queryFn:({signal})=>request<{events:{id:number;at:number;actor:number;action:string;target:string}[]}>('/api/admin/audit',{signal}),enabled:!!session?.is_owner&&area==='activity',staleTime:30000})
   const admins=query.data?.admins||[]
@@ -68,7 +70,7 @@ export default function AdminManagement(){
         <Card className="owner-directory"><div className="owner-directory-tools"><label className="owner-search"><Search size={15} aria-hidden="true"/><input aria-label="Search workspaces" placeholder="Find workspace or admin" value={search} onChange={e=>{setSearch(e.target.value);setResetting(null)}}/></label><select aria-label="Workspace status" value={filter} onChange={e=>{setFilter(e.target.value);setResetting(null)}}><option value="all">All workspaces</option><option value="active">Active</option><option value="suspended">Suspended</option></select></div>
           <div className="owner-directory-count">{visible.length} workspace{visible.length===1?'':'s'}</div>
           <ul className="owner-workspace-list">{visible.map(admin=><li key={admin.id}><button type="button" aria-label={`Manage ${admin.workspace_name}`} aria-pressed={selected?.id===admin.id} onClick={()=>{setSelectedId(admin.id);setResetting(null)}}>
-            <span className="owner-workspace-avatar" aria-hidden="true">{admin.workspace_name.slice(0,1).toUpperCase()}</span>
+            <AccountAvatar className="owner-workspace-avatar" name={admin.workspace_name} src={avatar("admin", admin.id)} size={34}/>
             <span className="owner-workspace-identity"><strong>{admin.workspace_name}</strong><small>{admin.username}{admin.owner?' / Owner':''}{!admin.enabled&&<em className="owner-directory-suspended">Suspended</em>}</small></span>
             <span className={`admin-presence ${admin.online?'is-online':'is-offline'}`} title="Visible signed-in tab active within the last 90 seconds"><span aria-hidden="true"/>{admin.online?'Online':'Offline'}</span><ChevronRight size={14} aria-hidden="true"/>
           </button></li>)}</ul>

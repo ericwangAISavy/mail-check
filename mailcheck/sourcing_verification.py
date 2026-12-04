@@ -7,6 +7,7 @@ import time
 from bisect import bisect_left, bisect_right
 from . import payments
 from . import native_sourcing as sheets
+from .confirmation_counts import receipt_stamp
 from .payments import ZONE, sync_receipts
 from .sourcing_structure import check_revision
 
@@ -124,10 +125,8 @@ def _matching_plan(conn, rows, receipts, *, early_since, explanations=None):
         role = role_key(receipt['role']) if (receipt['role'] or '').strip() else None
         if role == '':
             continue
-        try:
-            stamp = datetime.fromisoformat(receipt['received_at'].replace('Z', '+00:00'))
-            stamp = stamp.replace(tzinfo=stamp.tzinfo or timezone.utc).astimezone(timezone.utc)
-        except (ValueError, TypeError):
+        stamp = receipt_stamp(receipt['received_at'])
+        if stamp is None:
             continue
         day = stamp.astimezone(ZONE).date()
         candidates = set()
@@ -191,7 +190,9 @@ def verify(conn, tab, operation, revision, work_date):
         raise ValueError("This sheet needs a connected account before checking applications.")
     selected = date.fromisoformat(day)
     current = payments.today()
-    early_lower = datetime.combine(current - timedelta(days=MATCHING_WINDOW_DAYS - 1), datetime.min.time(), ZONE).astimezone(timezone.utc).isoformat()
+    early_since = current - timedelta(days=MATCHING_WINDOW_DAYS - 1)
+    selected_until = selected + timedelta(days=MATCHING_WINDOW_DAYS - 1)
+    early_lower = datetime.combine(early_since, datetime.min.time(), ZONE).astimezone(timezone.utc).isoformat()
     early_upper = datetime.combine(current + timedelta(days=1), datetime.min.time(), ZONE).astimezone(timezone.utc).isoformat()
     lower = datetime.combine(selected, datetime.min.time(), ZONE).astimezone(timezone.utc).isoformat()
     upper = datetime.combine(selected + timedelta(days=MATCHING_WINDOW_DAYS), datetime.min.time(), ZONE).astimezone(timezone.utc).isoformat()
@@ -205,7 +206,12 @@ def verify(conn, tab, operation, revision, work_date):
     with sheets.atomic(conn):
         if not sheets.check_operation(conn, tab["id"], operation, payload):
             check_revision(conn, tab["id"], revision)
-            sync_receipts(conn)
+            first, second = sorted(((selected, selected_until), (early_since, current)))
+            if second[0] <= first[1] + timedelta(days=1):
+                sync_receipts(conn, since=first[0], until=max(first[1], second[1]), account_id=tab['account_id'])
+            else:
+                for start, end in (first, second):
+                    sync_receipts(conn, since=start, until=end, account_id=tab['account_id'])
             receipts = list(conn.execute("""SELECT account_id,company,role,received_at,message_id
                 FROM application_receipts WHERE account_id=? AND category='application_ack'
                 AND ((julianday(received_at)>=julianday(?) AND julianday(received_at)<julianday(?))
@@ -224,7 +230,7 @@ def verify(conn, tab, operation, revision, work_date):
                 LEFT JOIN native_cells role ON role.row_id=r.id AND role.column_id=rc.id
                 JOIN native_cells link ON link.row_id=r.id AND link.column_id=lc.id AND trim(link.value)!=''
                 WHERE t.account_id=? AND (t.archived=0 OR t.id=?) AND r.work_date IS NOT NULL""", (tab['account_id'],tab['id'])).fetchall()
-            plan = _combined_matching_plan(conn, candidates, receipts, early_since=current-timedelta(days=MATCHING_WINDOW_DAYS - 1), explanations=explanations, evidence=evidence)
+            plan = _combined_matching_plan(conn, candidates, receipts, early_since=early_since, explanations=explanations, evidence=evidence)
             columns = {row["kind"]: row["id"] for row in conn.execute("SELECT id,kind FROM native_columns WHERE tab_id=?", (tab["id"],))}
             if not all(kind in columns for kind in ("company", "role", "link", "check")):
                 raise ValueError("The sheet needs Company, Role, Job link and Check columns.")
@@ -318,7 +324,15 @@ def _retry_snapshot(conn, operation):
     return operation()
 
 
-def _verify_all_rows(conn, refresh_since, refresh_until, sample, week_only):
+def verify_live_account(conn, account_id, generation):
+    """Use already-saved receipts and cached evidence for a recent mailbox check."""
+    today = payments.today()
+    since = today - timedelta(days=MATCHING_WINDOW_DAYS - 1)
+    return _retry_snapshot(conn, lambda: _verify_all_rows(
+        conn, since, today, False, False, account_id=account_id, generation=generation))
+
+
+def _verify_all_rows(conn, refresh_since, refresh_until, sample, week_only, *, account_id=None, generation=None):
     def in_week(stamp):
         if not stamp:
             return False
@@ -350,6 +364,9 @@ def _verify_all_rows(conn, refresh_since, refresh_until, sample, week_only):
                 row_scope += " OR (julianday(e.confirmed_at)>=julianday(?) AND julianday(e.confirmed_at)<julianday(?)) OR (e.confirmed_at IS NOT NULL AND julianday(e.confirmed_at) IS NULL)"
                 row_parameters.extend((event_lower, upper))
             row_scope += ")"
+            if account_id is not None:
+                row_scope += " AND r.tab_id IN (SELECT id FROM native_tabs WHERE account_id=?)"
+                row_parameters.append(account_id)
             # Materialize the small date candidate set before touching the four
             # cell columns. Otherwise SQLite can join every historical cell
             # before applying the OR on a stale confirmation's timestamp.
@@ -361,6 +378,12 @@ def _verify_all_rows(conn, refresh_since, refresh_until, sample, week_only):
             receipt_scope = " AND ((julianday(received_at)>=julianday(?) AND julianday(received_at)<julianday(?)) OR julianday(received_at) IS NULL)"
             receipt_parameters.extend((lower, upper))
         row_parameters.extend((week_only, week_only))
+        mailbox_scope = ""
+        if account_id is not None:
+            mailbox_scope = " AND t.account_id=?"
+            row_parameters.append(account_id)
+            receipt_scope += " AND account_id=?"
+            receipt_parameters.append(account_id)
         rows = conn.execute(row_prefix + """SELECT r.id,r.tab_id,r.work_date,t.account_id,check_col.id AS check_column,
             company.value AS company,role.value AS role,link.value AS link,checked.value AS checked,
             e.confirmed_at,e.source AS check_source
@@ -377,7 +400,7 @@ def _verify_all_rows(conn, refresh_since, refresh_until, sample, week_only):
             LEFT JOIN native_cells checked ON checked.row_id=r.id AND checked.column_id=check_col.id
             LEFT JOIN sourcing_check_activity e ON e.row_id=r.id
             WHERE (t.archived=0 OR ?) AND (r.work_date IS NOT NULL OR (? AND e.confirmed_at IS NOT NULL))
-            AND (trim(COALESCE(company.value,''))!='' OR trim(COALESCE(link.value,''))!='' OR e.confirmed_at IS NOT NULL)""", row_parameters).fetchall()
+            AND (trim(COALESCE(company.value,''))!='' OR trim(COALESCE(link.value,''))!='' OR e.confirmed_at IS NOT NULL)""" + mailbox_scope, row_parameters).fetchall()
         if refresh_since:
             rows = [r for r in rows if (r["work_date"] and source_since.isoformat() <= r["work_date"])
                     or (week_only and in_week(r["confirmed_at"]))]
@@ -431,6 +454,8 @@ def _verify_all_rows(conn, refresh_since, refresh_until, sample, week_only):
         from .sourcing_activity import record
         if sample:
             record(conn, "global-check", sample=True)
+        if generation is not None:
+            conn.execute("DELETE FROM sourcing_pending_verification WHERE account_id=? AND generation=?", (account_id, generation))
         return {"tabs": len(tabs), "rows": len(rows), "checked": checked_count, "changed": changed_count, "fallback_checked":fallback_count}
 
 

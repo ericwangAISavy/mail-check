@@ -1,0 +1,34 @@
+﻿.account-avatar {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  overflow: hidden;
+  vertical-align: middle;
+  border-radius: 50%;
+  background: var(--surface-raised);
+  color: var(--primary);
+  font-size: 10px;
+  font-weight: 650;
+  line-height: 1;
+}
+.account-avatar > img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.account-avatar > .account-avatar-initial {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  color: var(--foreground);
+}
+.account-avatar.bidder-avatar, .account-avatar.owner-workspace-avatar { border-radius: 50%; }
+.avatar-settings .account-avatar { font-size: 16px; }
+.settings-page .settings-card.avatar-settings { display: flex; align-items: center; gap: 12px; }
+.avatar-settings-controls { display: grid; gap: 6px; min-width: 0; }
+.avatar-settings-controls small { color: var(--muted-foreground); font-size: 12px; }
+.avatar-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+:root body .app-header .signed-in-role:has(.account-avatar) {
+  height: 36px;
+  gap: 8px;
+  padding-inline: 3px 9px;
+  border: 0;
+}
+.signed-in-role .account-avatar { font-size: 12px; }

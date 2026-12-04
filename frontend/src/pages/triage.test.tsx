@@ -285,15 +285,15 @@ describe("unclassified banner", () => {
   it("stays out of the way when nothing needs a closer look", async () => {
     renderPage()
     await screen.findByRole("option", { name: /Summary 1/ })
-    expect(document.querySelector(".attention-banner")).toBeNull()
+    expect(document.querySelector(".triage-waiting")).toBeNull()
   })
 
-  it("sits above the mail explorer and retries the whole backlog", async () => {
+  it("is a small header chip that retries the whole backlog without moving the list", async () => {
     unclassified = 16
     renderPage()
-    expect(await screen.findByText("16 messages need a closer look")).toBeTruthy()
-    const banner = document.querySelector(".attention-banner")!
-    expect(banner.compareDocumentPosition(document.querySelector(".triage-split")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(await screen.findByText("16 awaiting classification")).toBeTruthy()
+    expect(document.querySelector(".triage-waiting")!.closest(".triage-tools")).toBeTruthy()
+    expect(document.querySelector(".attention-banner")).toBeNull()
     fireEvent.click(screen.getByRole("button", { name: "Try classification again" }))
     await waitFor(() => expect(requests.some((request) => request.includes("POST /api/reclassify {}"))).toBe(true))
   })
@@ -301,7 +301,7 @@ describe("unclassified banner", () => {
   it("uses the singular for one message", async () => {
     unclassified = 1
     renderPage()
-    expect(await screen.findByText("1 message needs a closer look")).toBeTruthy()
+    expect(await screen.findByText("1 awaiting classification")).toBeTruthy()
   })
 
   it("shows live progress and disables the button while a retry is running", async () => {
@@ -319,7 +319,7 @@ describe("unclassified banner", () => {
     renderPage()
     await screen.findByRole("option", { name: /Summary 1/ })
     expect(screen.getByRole("tab", { name: /Completed/ }).getAttribute("aria-selected")).toBe("true")
-    expect(document.querySelector(".attention-banner")).toBeNull()
+    expect(document.querySelector(".triage-waiting")).toBeNull()
   })
 })
 

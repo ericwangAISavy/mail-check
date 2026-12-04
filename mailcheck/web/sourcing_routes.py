@@ -17,6 +17,12 @@ class BlockedCompanies(BaseModel):
     companies: list[Annotated[str, Field(min_length=1,max_length=200)]] = Field(max_length=1000)
 
 
+class BlockInterviewCompany(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    event_id: int = Field(gt=0)
+    company: str = Field(min_length=1, max_length=200)
+
+
 class RoleKeywords(BaseModel):
     keywords: list[Annotated[str, Field(min_length=1,max_length=200)]] = Field(max_length=1000)
 
@@ -231,6 +237,19 @@ def install(app, frontend_page, secure_cookies, *, gateway_managed=False):
             try:set_companies(conn,body.companies)
             except ValueError as exc:raise HTTPException(400,str(exc))
             return {"companies":companies(conn)}
+
+    @router.post("/api/sourcing/filters/interview-company")
+    def block_interview_company(body: BlockInterviewCompany, req: Request):
+        admin(req)
+        from .feedback_routes import checked_event_company
+        from ..sourcing_filters import add_company, companies
+        with db.session() as conn, db.atomic_write(conn):
+            try:
+                company = checked_event_company(conn, body.event_id, body.company)
+                add_company(conn, company)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from None
+            return {"companies": companies(conn)}
 
     @router.get("/api/sourcing/role-filters")
     def role_filters(req: Request):

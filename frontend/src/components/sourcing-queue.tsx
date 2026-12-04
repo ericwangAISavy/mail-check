@@ -10,17 +10,17 @@ const STATUSES: { id: QueueStatus; label: string; count: (c: QueueCounts) => num
 ]
 
 /** The order a queue view runs in, in words. */
-export function queueOrder(status: QueueStatus, reverse = false, ageOrder?: JobAgeOrder) {
+export function queueOrder(reverse = false, ageOrder?: JobAgeOrder) {
   if (ageOrder) return ageOrder === "asc" ? "Oldest first" : "Newest first"
-  const oldestFirst = (status === "todo") !== reverse
-  return status === "todo" && !reverse ? "Priority" : oldestFirst ? "Oldest first" : "Newest first"
+  return reverse ? "Oldest updated first" : "Newest updated first"
 }
 
 /** Status tabs, the To do breakdown and the order toggle for one profile sheet. Shared by
  * the admin editor and the bidder viewer so both read the same queue. */
-export default function SourcingQueueBar({ counts, status, focus, reverse = false, ageOrder, onStatus, onFocus, onReverse, disabled = false, end, below }: {
+export default function SourcingQueueBar({ counts, status, focus, onlyOnePage, onOnlyOnePage, reverse = false, ageOrder, onStatus, onFocus, onReverse, disabled = false, end, below }: {
   counts: QueueCounts; status: QueueStatus; focus: QueueFocus | null; reverse?: boolean; ageOrder?: JobAgeOrder
   onStatus: (status: QueueStatus) => void; onFocus: (focus: QueueFocus | null) => void; onReverse?: (reverse: boolean) => void
+  onlyOnePage: boolean; onOnlyOnePage: (enabled: boolean) => void
   disabled?: boolean
   /** Table-level controls at the right end of the bar (Filter). */
   end?: ReactNode
@@ -46,12 +46,15 @@ export default function SourcingQueueBar({ counts, status, focus, reverse = fals
         {pill("new", "New today", counts.new_today)}
         {pill("carryover", "Carryover", counts.carryover)}
         {pill("expiring", "Expiring soon", counts.expiring)}
+        <button type="button" className="sourcing-queue-pill" aria-pressed={onlyOnePage} disabled={disabled}
+          title="Show only Greenhouse and Ashby applications within the selected To do view"
+          onClick={() => onOnlyOnePage(!onlyOnePage)}>One-page<span>{counts.one_page.toLocaleString()}</span></button>
       </div>}
       <div className="sourcing-queue-end">
         {end}
         {onReverse && <button type="button" className="sourcing-queue-order" disabled={disabled} aria-pressed={reverse}
-          title={ageOrder ? "Restore default sorting" : `Order: ${status === "todo" && !reverse ? "oldest first, closest to expiring on top" : queueOrder(status, reverse).toLowerCase()}. Click to reverse.`} onClick={() => onReverse(!reverse)}>
-          <ArrowDownUp size={14} aria-hidden="true" />{queueOrder(status, reverse, ageOrder)}
+          title={ageOrder ? "Restore default sorting" : `Order: ${queueOrder(reverse).toLowerCase()}. Click to reverse.`} onClick={() => onReverse(!reverse)}>
+          <ArrowDownUp size={14} aria-hidden="true" />{queueOrder(reverse, ageOrder)}
         </button>}
       </div>
     </div>

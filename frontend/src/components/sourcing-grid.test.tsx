@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, createEvent, fireEvent, render, screen } from "@testing-library/react";
 import { SheetGrid } from "./sourcing-grid";
+import { PageStateProvider } from "@/lib/page-state";
 import { SourcingJobAge } from "./sourcing-job-age";
 import type { Snapshot } from "@/lib/sourcing";
 
@@ -128,6 +129,30 @@ it("keeps a selected range tied to its saved row IDs after a background insertio
   expect(setData.mock.calls).toEqual([["text/plain", "Acme\tEngineer\thttps://jobs.test/1\tfalse\nBeta\tDesigner\thttps://jobs.test/2\tfalse"]]);
   fireEvent.keyDown(grid, {key: "Delete"});
   expect(new Set(change.mock.calls[0][0].map(({row}: {row: number}) => refreshed.row_ids[row]))).toEqual(new Set(["row1", "row2"]));
+});
+
+it("marks the last worked job when a link is clicked or receives keyboard focus", () => {
+  const data = snapshot();
+  data.rows.push([cell("Beta"), cell("Designer"), cell("https://jobs.test/2"), cell("false")]);
+  data.row_ids.push("row2");
+  const mount = () => render(<PageStateProvider scope="last-worked-grid-test"><SheetGrid snapshot={data} changes={[]} onChange={vi.fn()} rowMode showAdded /></PageStateProvider>);
+  const screenBeforeNavigation = mount();
+  const first = screen.getByRole("link", {name:"https://jobs.test/1"});
+  const second = screen.getByRole("link", {name:"https://jobs.test/2"});
+  const pointerClick = createEvent.click(first, {detail: 1});
+  fireEvent(first, pointerClick);
+  expect(pointerClick.defaultPrevented).toBe(true);
+  expect(first.closest('[role="row"]')?.classList.contains("sheet-active-job")).toBe(true);
+  fireEvent.focus(second);
+  fireEvent.blur(second);
+  expect(first.closest('[role="row"]')?.classList.contains("sheet-active-job")).toBe(false);
+  expect(second.closest('[role="row"]')?.classList.contains("sheet-active-job")).toBe(true);
+  const keyboardClick = createEvent.click(second, {detail: 0});
+  fireEvent(second, keyboardClick);
+  expect(keyboardClick.defaultPrevented).toBe(false);
+  screenBeforeNavigation.unmount();
+  mount();
+  expect(screen.getByRole("link", {name:"https://jobs.test/2"}).closest('[role="row"]')?.classList.contains("sheet-active-job")).toBe(true);
 });
 
 it("uses elapsed time across daylight saving and exposes exact Chicago timestamps", () => {

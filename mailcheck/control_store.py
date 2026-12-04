@@ -43,7 +43,8 @@ class ControlStore:
         with self.connect() as conn:
             # Session readers must remain available while admin writes commit.
             conn.execute("PRAGMA journal_mode=WAL")
-            conn.executescript(SCHEMA)
+            from .avatars import SCHEMA as AVATAR_SCHEMA
+            conn.executescript(SCHEMA + AVATAR_SCHEMA)
             if 'removed_at' not in {r[1] for r in conn.execute('PRAGMA table_info(users)')}:
                 conn.execute('ALTER TABLE users ADD COLUMN removed_at REAL')
             if 'job_links_access' not in {r[1] for r in conn.execute('PRAGMA table_info(users)')}:
@@ -246,8 +247,10 @@ class ControlStore:
                          (f'__removed__{user_id}_{secrets.token_hex(16)}',secrets.token_hex(16),time.time(),user_id))
             conn.execute('UPDATE workspaces SET enabled=0 WHERE id=?',(wid,))
             conn.execute('DELETE FROM sessions WHERE user_id=? OR workspace_id=?',(user_id,wid))
+            conn.execute("DELETE FROM account_avatars WHERE role='admin' AND account_id=?", (user_id,))
             # Standalone ControlStore users may not have bidder tables yet.
             if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='bidder_logins'").fetchone():
+                conn.execute("DELETE FROM account_avatars WHERE role='bidder' AND account_id IN (SELECT id FROM bidder_logins WHERE workspace_id=?)", (wid,))
                 conn.execute('DELETE FROM bidder_sessions WHERE login_id IN (SELECT id FROM bidder_logins WHERE workspace_id=?)',(wid,))
                 conn.execute('UPDATE bidder_logins SET enabled=0,salt=NULL,hash=NULL,version=? WHERE workspace_id=?',(secrets.token_hex(16),wid))
             self.audit(conn,actor['user_id'],'remove-admin',f"{user_id}:{username}:{wid}")

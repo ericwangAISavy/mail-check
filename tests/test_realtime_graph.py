@@ -244,3 +244,22 @@ def test_registry_upgrade_defaults_legacy_resource_to_unknown(tmp_path):
             callback_url TEXT NOT NULL DEFAULT '')''')
         conn.execute("INSERT INTO realtime_subscriptions VALUES('legacy','workspace',1,'mail','hash',99999999999,'https://example.com/hooks/microsoft')")
     assert Registry(path).list_workspace('workspace')[0]['resource'] == ''
+
+
+def test_expired_sign_in_is_reported_once_then_backed_off(tmp_path, monkeypatch):
+    from mailcheck.outlook_auth import ReconnectRequired
+    from mailcheck.realtime.graph import GraphSubscriptions, GraphError, RECONNECT_RETRY
+    registry = Registry(tmp_path / 'registry.db')
+    graph = GraphSubscriptions(registry, 'workspace', 'https://example.com')
+    calls = []
+    def expired(*a, **k):
+        calls.append(1)
+        raise ReconnectRequired('expired')
+    monkeypatch.setattr('mailcheck.realtime.graph.acquire_token', expired)
+    before = time.time()
+    with pytest.raises(GraphError) as caught:
+        graph.sync([account()], {1}, Config())
+    assert caught.value.health_evidence['reason'] == 'reconnect_required'
+    assert graph._deferred[(1, 'mail')] >= before + RECONNECT_RETRY - 1
+    graph.sync([account()], {1}, Config())  # backed off: no new attempt and nothing to report
+    assert len(calls) == 2

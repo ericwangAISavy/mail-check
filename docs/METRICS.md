@@ -40,7 +40,7 @@ This is the specification for every number and graph on the Dashboard. The imple
 
 ## Profile quality graph
 
-One line per account in scope, per week, colored with the account's Interview calendar color (accounts sharing a color are shaded apart). A line starts when the account has records. The current week is dashed.
+One line per account in scope, per week (default) or per day, colored with the account's Interview calendar color (accounts sharing a color are shaded apart). A line starts when the account has records. The unfinished period is dashed. In the daily view, today and the remaining days of the current week are dashed: interviews show what is scheduled on those days, while applications and rejections stay blank for days still ahead. Daily rates use that day's application cohort.
 
 | Metric | Definition |
 |---|---|
@@ -59,6 +59,16 @@ One line per account in scope, per week, colored with the account's Interview ca
 Calendar events cannot be traced to the application they came from, so interview conversion relies on invitation emails.
 
 **Audit, 27 November 2026.** The earlier dashboard showed 0.4 % (14 of 3,759). Reply emails were recorded only from 10 November while applications went back to 10 October, so most "eligible" applications could never have a recorded reply; recent applications were excluded by the 14-day window; and only about 38 % of invitation emails (89 of 235) and 58 % of rejection emails (673 of 1,164) matched one application. The rate was not reliable.
+
+### Individual and total views
+
+In the individual view a selector (or a click on a line's name) narrows the graph to one profile or bidder; only that line and its values are shown. It changes the graph only, not the weekly summaries, payments or attention counts.
+
+Profile quality and Bidder productivity can show one combined **Total** line (default) or one line per contributor, within the current filters.
+
+- **Profile totals** are computed from the merged records of the accounts in scope: an interview shared by several accounts counts once, so the total can be lower than the sum of the lines, and rates are weighted by cohort size (all hits ÷ all eligible applications).
+- **Bidder totals** add the bidders' figures (each link sits on one bidder's sheet); the total completion rate is all completed ÷ all available, never an average of percentages.
+- A period is blank only when no contributor has records for it. The Workload graph is always combined.
 
 ## Bidder productivity graph
 

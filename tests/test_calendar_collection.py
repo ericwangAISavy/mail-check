@@ -445,6 +445,18 @@ class InterviewCalendarFilteringTests(unittest.TestCase):
     setUp=NativeCalendarTests.setUp
     source=NativeCalendarTests.source
     collect=NativeCalendarTests.collect
+    def test_imports_and_updates_manually_created_outlook_appointment(self):
+        appointment = event('manual')
+        appointment.update(subject='Acme', isOrganizer=True)
+        holiday = event('holiday')
+        holiday.update(subject='Vacation', isOrganizer=True, isAllDay=True)
+        result = self.collect(self.source([appointment, holiday]))
+        self.assertFalse(result['errors'])
+        self.assertEqual([row['company'] for row in interviews.list_events(self.conn)], ['Acme'])
+        appointment.update(isCancelled=True, lastModifiedDateTime='2026-10-16T12:00:00Z')
+        self.assertFalse(self.collect(self.source([appointment]))['errors'])
+        self.assertEqual([row['status'] for row in interviews.list_events(self.conn)], ['Cancelled'])
+
     def test_holidays_personal_and_generic_online_meetings_are_not_imported(self):
         items=[]
         for index,title in enumerate(['Constitution Day','Christmas Day','Birthday','Dentist appointment','Team standup','Project meeting','Acme next round']):

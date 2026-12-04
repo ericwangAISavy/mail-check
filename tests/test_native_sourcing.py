@@ -4,6 +4,7 @@ import importlib
 import json
 import sqlite3
 import unittest
+from mailcheck.db import SCHEMA_VERSION
 from tests import test_frontend_api as fixtures
 
 
@@ -139,6 +140,26 @@ class NativeSheetTests(unittest.TestCase):
         self.assertEqual(matches[0]['row'], 3)
         self.assertEqual(matches[0]['row_id'], row)
         self.assertEqual(matches[0]['company'], 'Straße Acme')
+
+    def test_sourcing_routes_upgrade_schema_61_without_losing_jobs(self):
+        base = self.snapshot()
+        saved = self.native.append(self.conn, self.tab(), "migration-seed", base["revision"],
+                                   [["Example", "Engineer", "https://jobs.test/old"]],
+                                   work_date="2026-11-30")
+        self.conn.execute("ALTER TABLE native_rows DROP COLUMN link_updated_at")
+        self.conn.execute("PRAGMA user_version=61")
+        self.conn.commit()
+
+        index = self.client.get("/api/sourcing")
+        self.assertEqual(index.status_code, 200, index.text)
+        sheet = self.client.get(f"/api/sourcing/tabs/{self.tab_id}")
+        self.assertEqual(sheet.status_code, 200, sheet.text)
+        data = sheet.json()
+        row = data["row_ids"].index(saved["row_ids"][1])
+        self.assertEqual(data["rows"][row][2]["value"], "https://jobs.test/old")
+        self.assertEqual(data["row_created"][row], saved["row_created"][1])
+        self.assertIsNone(data["row_link_updated"][row])
+        self.assertEqual(self.conn.execute("PRAGMA user_version").fetchone()[0], SCHEMA_VERSION)
 
     def test_index_backfills_existing_bidders_without_replacing_workbooks(self):
         before = self.snapshot()

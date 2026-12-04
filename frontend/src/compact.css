@@ -118,7 +118,7 @@
   .app-frame { height: 100dvh; min-height: 0; overflow: hidden; }
   .app-frame > .app-content { height: 100%; min-height: 0; overflow: hidden; }
   .app-content > :is(.topbar,.workspace-banner,.setup-ribbon,.app-footer) { flex-shrink: 0; }
-  .app-content > .page-content { min-height: 0; }
+  .app-content > .page-content { min-height: 0; position: relative; /* keeps visually hidden labels inside this scroller, not stretching the window */ }
   .app-content:not(.sourcing-workspace) > .page-content:not(:has(> .interviews-page)) { overflow: auto; overscroll-behavior-y: contain; }
   .page-content .settings-nav { top: 0; }
 }

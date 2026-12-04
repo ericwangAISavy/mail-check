@@ -2,6 +2,7 @@ import {afterEach,beforeEach,expect,it,vi} from "vitest"
 import {cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react"
 import {QueryClient,QueryClientProvider} from "@tanstack/react-query"
 import SourcingViewer from "./sourcing-viewer"
+import {PageStateProvider} from "@/lib/page-state"
 import {api,request} from "@/lib/api"
 vi.mock("@/lib/api",()=>({request:vi.fn(),api:{post:vi.fn()},serverNow:()=>Date.now()}))
 const cell=(value:string)=>({value,display:value,style:{},formula:false,link:"",version:0})
@@ -10,7 +11,7 @@ let client:QueryClient
 const copy=vi.fn().mockResolvedValue(undefined)
 beforeEach(()=>{vi.mocked(request).mockResolvedValue(snapshot);Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:copy}});client=new QueryClient({defaultOptions:{queries:{retry:false}}})})
 afterEach(()=>{cleanup();client.clear();vi.clearAllMocks()})
-function mount(){render(<QueryClientProvider client={client}><SourcingViewer tab={{id:7,title:"Work",account_id:1,header_row:1,refreshed_at:0}} initialDay="2026-10-20"/></QueryClientProvider>)}
+function mount(){return render(<QueryClientProvider client={client}><SourcingViewer tab={{id:7,title:"Work",account_id:1,header_row:1,refreshed_at:0}} initialDay="2026-10-20"/></QueryClientProvider>)}
 it("views saved dates and copies rows without edit, refresh or write actions",async()=>{
  mount();await screen.findByText("Acme")
  expect(screen.queryByText("Beta")).toBeNull()
@@ -102,4 +103,32 @@ it("sorts the bidder table by Added while keeping the saved clipboard fields", a
  expect(links).toEqual(["https://jobs.test/2", "https://jobs.test/1"])
  fireEvent.click(screen.getByRole("button", {name: "Copy these jobs"}))
  await waitFor(() => expect(copy).toHaveBeenCalledWith("Company\tJob link\nBeta\thttps://jobs.test/2\nAcme\thttps://jobs.test/1"))
+})
+
+it("orders by link updates and keeps the last clicked or keyboard-focused job marked", async () => {
+ const now = Date.now() / 1000
+ vi.mocked(request).mockResolvedValue({
+  ...snapshot, row_dates:[null,"2026-10-20","2026-10-20"],
+  row_created:[null,now-7200,now-3600], row_link_updated:[null,now-60,null],
+ })
+ mount()
+ const first = await screen.findByRole("link", {name:"https://jobs.test/1"})
+ const second = screen.getByRole("link", {name:"https://jobs.test/2"})
+ expect(screen.getAllByRole("link")).toEqual([first,second])
+ fireEvent.click(first)
+ expect(first.closest("tr")?.dataset.activeJob).toBe("true")
+ fireEvent.focus(second)
+ fireEvent.blur(second)
+ expect(first.closest("tr")?.dataset.activeJob).toBeUndefined()
+ expect(second.closest("tr")?.dataset.activeJob).toBe("true")
+})
+
+it("restores a clicked job after leaving and returning to the sheet", async () => {
+ const draw = (tabId: number) => <PageStateProvider scope="last-worked-viewer-test"><QueryClientProvider client={client}><SourcingViewer key={tabId} tab={{id:tabId,title:"Work",account_id:1,header_row:1,refreshed_at:0}} initialDay="2026-10-20"/></QueryClientProvider></PageStateProvider>
+ const page = render(draw(7))
+ fireEvent.click(await screen.findByText("Acme"))
+ page.rerender(draw(8))
+ expect((await screen.findByText("Acme")).closest("tr")?.dataset.activeJob).toBeUndefined()
+ page.rerender(draw(7))
+ expect((await screen.findByText("Acme")).closest("tr")?.dataset.activeJob).toBe("true")
 })

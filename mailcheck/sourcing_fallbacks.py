@@ -6,6 +6,7 @@ import re
 from urllib.parse import unquote
 
 from .payments import ZONE
+from .confirmation_counts import receipt_stamp
 from .sourcing_postings import posting_key,specification,cached_postings,warm_postings
 
 SCHEMA = """
@@ -173,12 +174,9 @@ def historical_rows(conn,receipts,*,early_since):
     for r in receipts:
         if (r['account_id'],r['message_id']) in reserved:
             continue
-        try:
-            stamp=datetime.fromisoformat(r['received_at'].replace('Z','+00:00'))
-            if stamp.replace(tzinfo=stamp.tzinfo or timezone.utc).astimezone(ZONE).date()>=early_since:
-                recent.append(dict(r))
-        except (ValueError,TypeError):
-            continue
+        stamp=receipt_stamp(r['received_at'])
+        if stamp is not None and stamp.astimezone(ZONE).date()>=early_since:
+            recent.append(dict(r))
     tokens={}
     for receipt in _content(conn,recent):
         refs=_references(receipt)
@@ -235,10 +233,8 @@ def extend_plan(conn,rows,receipts,legacy,*,early_since,postings=None,evidence=N
     for r in receipts:
         if (r['account_id'],r['message_id']) in used:
             continue
-        try:
-            stamp=datetime.fromisoformat(r['received_at'].replace('Z','+00:00'))
-            stamp=stamp.replace(tzinfo=stamp.tzinfo or timezone.utc).astimezone(timezone.utc)
-        except (ValueError,TypeError):
+        stamp=receipt_stamp(r['received_at'])
+        if stamp is None:
             continue
         if stamp.astimezone(ZONE).date()>=early_since:
             recent.append({**dict(r),'stamp':stamp})
@@ -249,8 +245,10 @@ def extend_plan(conn,rows,receipts,legacy,*,early_since,postings=None,evidence=N
     recent=[r for r in recent if _RECEIPT.search(_body(r)) and not _REAPPLY.search(_body(r))]
     # Checked bindings participate as evidence for sharing, never as new writes.
     available=[dict(r) for r in rows if (r['checked']!='true' or r['id'] in reserved_ids) and r['work_date'] and (r['link'] or '').strip()]
+    by_account={}
     postings=postings if postings is not None else cached_postings(conn,[posting_key(r['link']) for r in available])
     for row in available:
+        by_account.setdefault(row['account_id'],[]).append(row)
         row['_posting_key']=posting_key(row['link'])
         row['_specification']=specification(row['link'])
     facts_by_id={r['id']:postings.get(r['_posting_key']) or {} for r in available} if postings else {}
@@ -272,7 +270,8 @@ def extend_plan(conn,rows,receipts,legacy,*,early_since,postings=None,evidence=N
     for receipt in recent:
         if not _references(receipt):
             continue
-        candidates=[r for r in available if r['account_id']==receipt['account_id'] and r['work_date']<=receipt['stamp'].astimezone(ZONE).date().isoformat() and _identity(receipt,r)]
+        day=receipt['stamp'].astimezone(ZONE).date().isoformat()
+        candidates=[r for r in by_account.get(receipt['account_id'],()) if r['work_date']<=day and _identity(receipt,r)]
         if candidates and can_share(receipt,{r['id'] for r in candidates}):
             for row in candidates:
                 record(row['id'],receipt,'job_identity','Saved email identifies this application URL or requisition ID.')
@@ -294,9 +293,11 @@ def extend_plan(conn,rows,receipts,legacy,*,early_since,postings=None,evidence=N
         if not (receipt['role'] or '').strip() and _references(receipt):
             continue
         day=receipt['stamp'].astimezone(ZONE).date()
+        first_day=(day-timedelta(days=MATCHING_WINDOW_DAYS-1)).isoformat()
+        last_day=day.isoformat()
         matches=[]
-        for row in available:
-            if row['account_id']!=receipt['account_id'] or not (day-timedelta(days=MATCHING_WINDOW_DAYS-1)).isoformat()<=row['work_date']<=day.isoformat():
+        for row in by_account.get(receipt['account_id'],()):
+            if not first_day<=row['work_date']<=last_day:
                 continue
             fact=facts_by_id.get(row['id']) or {}
             if not _related(receipt,row,fact):

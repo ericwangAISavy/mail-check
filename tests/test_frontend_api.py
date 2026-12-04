@@ -299,6 +299,10 @@ class FrontendApiTests(unittest.TestCase):
         self.assertEqual(after["actionable"], 2)
         self.assertEqual(after["new"], 1)
         self.assertGreater(after["latest"], seen)
+        # Mail still waiting for classification is reported apart and never counted as queue or new.
+        self.add_message("five", category="unclassified")
+        waiting = self.client.get(f"/api/queue-counts?seen={seen}").json()
+        self.assertEqual((waiting["actionable"], waiting["new"], waiting["waiting"]), (2, 1, 1))
 
     def test_bootstrap_exposes_readiness_navigation_and_taxonomy(self):
         self.add_message("one")

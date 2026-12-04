@@ -53,8 +53,11 @@
 :root body .app-frame .od-spark circle { fill:var(--od-tone); }
 
 /* Analytics workspace */
-:root body .app-frame .od-tabs { display:flex; gap:4px; padding:0 10px; border-bottom:1px solid var(--od-line); overflow-x:auto; }
-:root body .app-frame .od-tabs button { display:inline-flex; align-items:center; gap:8px; height:44px; margin-bottom:-1px; padding:0 14px; border:0; border-bottom:2px solid transparent; border-radius:0; background:transparent; color:var(--muted-foreground); font-size:13.5px; font-weight:500; white-space:nowrap; cursor:pointer; }
+:root body .app-frame .od-tabbar { display:flex; align-items:center; justify-content:space-between; gap:0 12px; flex-wrap:wrap; padding:0 10px; border-bottom:1px solid var(--od-line); }
+:root body .app-frame .od-tabs { display:flex; gap:4px; max-width:100%; overflow-x:auto; overflow-y:hidden; }
+:root body .app-frame .od-view-tools { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:5px 0; }
+:root body .app-frame .od-pick select { max-width:230px; }
+:root body .app-frame .od-tabs button { display:inline-flex; align-items:center; gap:8px; height:44px; padding:0 14px; border:0; border-bottom:2px solid transparent; border-radius:0; background:transparent; color:var(--muted-foreground); font-size:13.5px; font-weight:500; white-space:nowrap; cursor:pointer; }
 :root body .app-frame .od-tabs button:hover { color:var(--foreground); }
 :root body .app-frame .od-tabs button[aria-selected="true"] { border-bottom-color:var(--primary); color:var(--foreground); font-weight:600; }
 :root body .app-frame .od-tabs button:focus-visible { outline:2px solid var(--ring); outline-offset:-3px; }
@@ -77,8 +80,9 @@
 :root body .app-frame .od-plot { height:clamp(300px,calc(100dvh - 546px),420px); padding:0 8px; }
 :root body .app-frame .od-chart { height:100%; }
 :root body .app-frame .od-chart svg { overflow:visible; }
-:root body .app-frame .od-end { cursor:pointer; }
-:root body .app-frame .od-end:hover text { text-decoration:underline; }
+:root body .app-frame .od-column-chart .recharts-surface:focus-visible { outline:2px solid var(--primary); outline-offset:2px; border-radius:6px; }
+:root body .app-frame .od-end.is-action { cursor:pointer; }
+:root body .app-frame .od-end.is-action:hover text { text-decoration:underline; }
 :root body .app-frame .od-end:focus { outline:none; }
 :root body .app-frame .od-end:focus-visible text { text-decoration:underline; text-decoration-thickness:2px; }
 :root body .app-frame .od-chart-empty, :root body .app-frame .od-unavailable { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px; height:100%; margin:0; padding:0 24px; color:var(--muted-foreground); font-size:13px; text-align:center; }
@@ -86,6 +90,7 @@
 :root body .app-frame .od-unavailable p { max-width:520px; margin:0; line-height:1.5; }
 :root body .app-frame .od-chart-note { display:flex; align-items:center; gap:8px; margin:0; padding:4px 16px 10px; color:var(--muted-foreground); font-size:11.5px; }
 :root body .app-frame .od-chart-note i { flex:none; width:18px; border-top:2px dashed var(--muted-foreground); }
+:root body .app-frame .od-chart-note .od-partial-bar { width:9px; height:11px; border:0; border-radius:2px 2px 0 0; background:repeating-linear-gradient(135deg,var(--primary) 0 1px,color-mix(in srgb,var(--primary) 50%,var(--card)) 1px 4px); }
 :root body .app-frame .od-tip { min-width:200px; max-width:340px; padding:9px 11px; border:1px solid var(--border); border-radius:8px; background:var(--surface-raised,var(--card)); box-shadow:0 8px 24px rgb(0 0 0 / .2); font-size:12px; font-variant-numeric:tabular-nums; }
 :root body .app-frame .od-tip-title { margin-bottom:5px; padding-bottom:5px; border-bottom:1px solid var(--od-line,var(--border)); color:var(--foreground); font-weight:600; }
 :root body .app-frame .od-tip-row { display:grid; grid-template-columns:8px minmax(0,1fr) auto minmax(0,auto); align-items:center; gap:8px; min-height:22px; color:var(--text-soft,var(--foreground)); }
@@ -147,3 +152,15 @@
   :root body .app-frame .od-plot { height:320px; }
   :root body .app-frame .od-strip dl, :root body .app-frame .od-strip ul { justify-content:flex-start; row-gap:8px; }
 }
+
+/* Daily counts: one bar strip per contributor, shared scale */
+:root body .app-frame .od-strips { display:flex; flex-direction:column; gap:6px; height:100%; overflow-y:auto; }
+:root body .app-frame .od-strip-row { display:grid; grid-template-columns:150px minmax(0,1fr); flex:1 0 76px; min-height:76px; gap:8px; }
+:root body .app-frame .od-strip-row > header { display:flex; flex-direction:column; justify-content:center; min-width:0; padding-left:8px; line-height:1.3; }
+:root body .app-frame .od-strip-row > header span { display:flex; align-items:center; gap:6px; overflow:hidden; color:var(--foreground); font-size:12.5px; font-weight:600; white-space:nowrap; text-overflow:ellipsis; }
+:root body .app-frame .od-strip-row > header i { flex:none; width:9px; height:9px; border-radius:2px; }
+:root body .app-frame .od-strip-row > header strong { font-size:18px; font-weight:650; }
+:root body .app-frame .od-strip-row > header small { color:var(--muted-foreground); font-size:11.5px; }
+:root body .app-frame .od-strip-plot { min-width:0; min-height:0; }
+:root body .app-frame .od-plot:has(.od-strips) { height:clamp(340px,calc(100dvh - 500px),560px); }
+@media (max-width:760px) { :root body .app-frame .od-strip-row { grid-template-columns:104px minmax(0,1fr); } }

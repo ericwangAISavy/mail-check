@@ -1,7 +1,9 @@
 import {afterEach,expect,it,vi} from 'vitest'
 import {cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query'
-import {InterviewFeedback,feedbackChunks} from './interview-feedback'
+import {MemoryRouter} from 'react-router-dom'
+import {ToastProvider} from './common'
+import {InterviewFeedback,SharedInterviewCalendar,feedbackChunks} from './interview-feedback'
 import {FeedbackBadges,FeedbackIndicator} from './interview-feedback-badges'
 
 afterEach(()=>{cleanup();vi.unstubAllGlobals()})
@@ -31,7 +33,9 @@ it('displays exactly the four fixed badge labels',()=>{
 
 it('selects several badges and keeps feedback supplied by other admins visible',async()=>{
  let mine:string[]=[]
- const fetch=vi.fn(async(_url:string,init?:RequestInit)=>{
+ const fetch=vi.fn(async(url:string,init?:RequestInit)=>{
+  if(url==='/api/sourcing/filters')return new Response(JSON.stringify({companies:[]}),{headers:{'content-type':'application/json'}})
+  if(url==='/api/sourcing/filters/interview-company')return new Response(JSON.stringify({companies:['Acme']}),{headers:{'content-type':'application/json'}})
   if(init?.method==='POST'){mine=JSON.parse(String(init.body)).tags;return new Response(JSON.stringify({ok:true}),{headers:{'content-type':'application/json'}})}
   return new Response(JSON.stringify({companies:{Acme:{tags:[...new Set([...mine,'normal'])],mine}}}),{headers:{'content-type':'application/json'}})
  })
@@ -47,6 +51,9 @@ it('selects several badges and keeps feedback supplied by other admins visible',
  expect(screen.queryByRole('textbox')).toBeNull()
  const posts=fetch.mock.calls.filter(([,init])=>init?.method==='POST')
  expect(JSON.parse(String(posts.at(-1)?.[1]?.body))).toEqual({event_id:7,company:'Acme',tags:['in-person','linkedin']})
+ fireEvent.click(screen.getByRole('button',{name:'Ban company'}))
+ expect((await screen.findByRole('button',{name:'Company banned'})).hasAttribute('disabled')).toBe(true)
+ expect(fetch.mock.calls.filter(([url])=>url==='/api/sourcing/filters/interview-company').map(([,init])=>JSON.parse(String(init?.body)))).toEqual([{event_id:7,company:'Acme'}])
  client.clear()
 })
 
@@ -56,5 +63,18 @@ it('shows a retry when shared feedback is unavailable',async()=>{
  render(<QueryClientProvider client={client}><InterviewFeedback eventId={7} company="Acme"/></QueryClientProvider>)
  expect(await screen.findByRole('alert')).toBeTruthy()
  expect(screen.getByRole('button',{name:'Retry feedback'})).toBeTruthy()
+ client.clear()
+})
+
+it('shows the shared warning on an event that is still waiting for analysis',async()=>{
+ vi.stubGlobal('fetch',vi.fn(async()=>new Response(JSON.stringify({companies:{Vertafore:{tags:['linkedin'],mine:[]}}}),{headers:{'content-type':'application/json'}})))
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}})
+ const start=new Date();start.setHours(12,0,0,0)
+ const event={id:1,company:'Vertafore',role:null,stage:'Other',status:'Scheduled',display_status:'Needs review',needs_review:true,analysis_pending:true,
+  start_at:start.toISOString(),end_at:new Date(start.getTime()+1800000).toISOString(),account_labels:[],account_ids:[]}
+ render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/interviews?calendar_view=month']}><ToastProvider>
+  <SharedInterviewCalendar events={[event] as any} accounts={[]} account="" filterCount={0} filters={null} onSelect={()=>{}}/>
+ </ToastProvider></MemoryRouter></QueryClientProvider>)
+ expect(await screen.findByRole('img',{name:'Warning feedback: linkedin'})).toBeTruthy()
  client.clear()
 })

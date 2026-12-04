@@ -85,7 +85,7 @@
  :root body .app-frame .pipeline-page .pipeline-table td .pipeline-status::before { content:""; width:5px; height:5px; border-radius:50%; background:var(--muted-foreground); }
  /* Status color always sits beside the status word (Ashby): open and progressing are
     cyan, waiting is amber, offers and acceptance are green, closed outcomes stay muted. */
- :root body .app-frame .pipeline-page .pipeline-table td .pipeline-status[data-status="Active"]::before { background:var(--primary); }
+ :root body .app-frame .pipeline-page .pipeline-table td .pipeline-status[data-status="Active"]::before { background:var(--status-info,var(--primary)); }
  :root body .app-frame .pipeline-page .pipeline-table td .pipeline-status[data-status="On hold"] { color:var(--warning); background:color-mix(in srgb,var(--warning) 9%,transparent); }
  :root body .app-frame .pipeline-page .pipeline-table td .pipeline-status[data-status="On hold"]::before { background:var(--warning); }
  :root body .app-frame .pipeline-page .pipeline-table td .pipeline-status:is([data-status="Offer received"],[data-status="Accepted"]) { color:var(--state-done); background:color-mix(in srgb,var(--state-done) 10%,transparent); }

@@ -1,0 +1,85 @@
+/* Individual bidder settings (Accounts → Manage bidders; loaded last).
+   One rhythm: each section is a 220px intro (title + one sentence) beside its controls,
+   separated by hairlines. 36px controls, aligned buttons, quiet destructive actions. */
+:root body .app-frame.app-frame.app-frame .bidder-editor { container-type:inline-size; max-width:1040px; }
+:root body .app-frame.app-frame.app-frame .bidder-editor-head { gap:14px; padding:2px 0 18px; flex-wrap:wrap; }
+:root body .app-frame.app-frame.app-frame .bidder-editor-head h3 { margin:0; font-size:19px; line-height:26px; font-weight:650; }
+:root body .app-frame.app-frame.app-frame .bidder-editor .bs-chips { display:flex; flex-wrap:wrap; gap:6px; margin:6px 0 0; padding:0; list-style:none; }
+:root body .app-frame.app-frame.app-frame .bidder-editor :is(.bs-chips li,.bs-pill) { display:inline-flex; align-items:center; height:22px; padding:0 9px; border:1px solid var(--border); border-radius:999px; color:var(--text-soft,var(--foreground)); font-size:11.5px; font-weight:500; white-space:nowrap; }
+:root body .app-frame.app-frame.app-frame .bidder-editor :is(.bs-chips li,.bs-pill).is-on { color:color-mix(in srgb,var(--state-done,#12b886) 80%,var(--foreground)); border-color:color-mix(in srgb,var(--state-done,#12b886) 45%,transparent); }
+:root body .app-frame.app-frame.app-frame .bidder-editor .bs-chips li.is-missing { color:var(--warning); border-color:color-mix(in srgb,var(--warning) 45%,transparent); }
+:root body .app-frame.app-frame.app-frame .bidder-editor .bs-confirm { margin:12px 0 0; padding:12px 14px; border:1px solid color-mix(in srgb,var(--destructive) 45%,transparent); border-radius:8px; }
+
+:root body .app-frame.app-frame.app-frame .bidder-editor .bidder-editor-group { margin:0; padding:22px 0; }
+:root body .app-frame.app-frame.app-frame .bidder-editor .bidder-editor-group:last-child { padding-bottom:4px; }
+:root body .app-frame.app-frame.app-frame .bidder-editor .bs-section { display:grid; grid-template-columns:220px minmax(0,1fr); gap:12px 28px; align-items:start; margin:0; }
+:root body .app-frame.app-frame.app-frame .bidder-editor .bs-intro :is(h3,h4) { margin:0; font-size:14px; line-height:20px; font-weight:650; letter-spacing:0; text-transform:none; color:var(--foreground); }
+:root body .app-frame.app-frame.app-frame .bidder-editor .bs-intro p { margin:4px 0 0; color:var(--muted-foreground); font-size:12.5px; line-height:18px; }
+:root body .app-frame.app-frame.app-frame .bidder-editor .bs-body { display:flex; flex-direction:column; gap:14px; min-width:0; }
+
+:root body .app-frame.app-frame.app-frame .bidder-editor .payment-inline-form { display:flex; flex-wrap:wrap; align-items:flex-end; gap:10px; margin:0; }
+:root body .app-frame.app-frame.app-frame .bidder-editor .payment-inline-form.payment-inline-form > label { display:flex; flex-direction:column; gap:6px; flex:0 1 240px; min-width:140px; margin:0; font-size:12.5px; font-weight:500; }
+:root body .app-frame.app-frame.app-frame .bidder-editor .payment-inline-form label:has(input[type="number"]) { flex:0 1 150px; }
+:root body .app-frame.app-frame.app-frame .bidder-editor .payment-inline-form label:has(input[type="date"]) { flex:0 1 168px; }
+:root body .app-frame.app-frame.app-frame .bidder-editor .payment-wallet-form label:has(input[name="wallet_address"]) { flex:1 1 320px; max-width:460px; }
+:root body .app-frame.app-frame.app-frame .bidder-editor .payment-inline-form :is(input,select) { width:100%; min-width:0; height:36px; min-height:36px; margin:0; font-size:13px; box-sizing:border-box; }
+:root body .app-frame.app-frame.app-frame .bidder-editor input[name="wallet_address"] { font-family:ui-monospace,"Cascadia Mono",Consolas,monospace; font-size:12px; }
+:root body .app-frame.app-frame.app-frame .bidder-editor .payment-inline-form > .btn { flex:none; height:36px; min-height:36px; }
+:root body .app-frame.app-frame.app-frame .bidder-editor :is(.bs-hint,.bs-empty) { margin:0; color:var(--muted-foreground); font-size:12.5px; line-height:18px; }
+:root body .app-frame.app-frame.app-frame .bidder-editor .bs-empty { padding:10px 12px; border:1px dashed var(--border); border-radius:8px; }
+:root body .app-frame.app-frame.app-frame .bidder-editor .bs-status { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:0; color:var(--muted-foreground); font-size:12.5px; }
+:root body .app-frame.app-frame.app-frame .bidder-editor .bs-status strong { color:var(--foreground); font-weight:600; }
+:root body .app-frame.app-frame.app-frame .bidder-editor .btn.bs-danger { color:color-mix(in srgb,var(--destructive) 85%,var(--foreground)); }
+
+/* Assignments: one bordered list, a row per account */
+:root body .app-frame.app-frame.app-frame .bidder-editor .bs-list { border:1px solid var(--border); border-radius:8px; }
+:root body .app-frame.app-frame.app-frame .bidder-editor .bs-list .payment-assignment { gap:10px; padding:10px 12px; border:0; }
+:root body .app-frame.app-frame.app-frame .bidder-editor .bs-list .payment-assignment + .payment-assignment { border-top:1px solid var(--border); }
+:root body .app-frame.app-frame.app-frame .bidder-editor .bs-list .payment-assignment strong { font-size:13px; font-weight:600; overflow-wrap:anywhere; }
+:root body .app-frame.app-frame.app-frame .bidder-editor .bs-list .payment-assignment > div:first-child { gap:2px; min-width:0; }
+
+/* IP and location: a security check, so it is open and prominent */
+:root body .app-frame.app-frame.app-frame .bidder-editor .bidder-visits ul { display:flex; flex-direction:column; gap:8px; margin:0; padding:0; list-style:none; max-height:340px; overflow:auto; }
+:root body .app-frame.app-frame.app-frame .bidder-editor .bidder-visits li { padding:10px 12px; border:1px solid var(--border); border-left:3px solid var(--muted-foreground); border-radius:8px; }
+:root body .app-frame.app-frame.app-frame .bidder-editor .bidder-visits li.is-vpn-yes { border-left-color:var(--destructive); background:color-mix(in srgb,var(--destructive) 8%,transparent); }
+:root body .app-frame.app-frame.app-frame .bidder-editor .bidder-visits li.is-vpn-no { border-left-color:var(--state-done,#12b886); }
+:root body .app-frame.app-frame.app-frame .bidder-editor .bv-top { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px 12px; }
+:root body .app-frame.app-frame.app-frame .bidder-editor .bv-place { font-size:15px; line-height:22px; font-weight:650; color:var(--foreground); }
+:root body .app-frame.app-frame.app-frame .bidder-editor .bv-badges { display:inline-flex; align-items:center; gap:6px; }
+:root body .app-frame.app-frame.app-frame .bidder-editor .bv-badge { padding:2px 8px; border-radius:999px; border:1px solid currentColor; font-size:11.5px; font-weight:650; white-space:nowrap; color:var(--muted-foreground); }
+:root body .app-frame.app-frame.app-frame .bidder-editor .bv-badge.is-vpn-yes { color:var(--destructive); }
+:root body .app-frame.app-frame.app-frame .bidder-editor .bv-badge.is-vpn-no { color:color-mix(in srgb,var(--state-done,#12b886) 80%,var(--foreground)); }
+:root body .app-frame.app-frame.app-frame .bidder-editor .bv-badge.is-latest { color:var(--primary); }
+:root body .app-frame.app-frame.app-frame .bidder-editor .bv-ip { display:block; margin-top:2px; font-size:13.5px; font-weight:600; color:var(--foreground); overflow-wrap:anywhere; }
+:root body .app-frame.app-frame.app-frame .bidder-editor .bv-meta { display:block; margin-top:2px; color:var(--muted-foreground); font-size:12px; }
+:root body .app-frame.app-frame.app-frame .bidder-editor .bv-alert { margin:0; padding:8px 12px; border-radius:8px; border:1px solid color-mix(in srgb,var(--warning) 60%,transparent); background:color-mix(in srgb,var(--warning) 12%,transparent); color:var(--foreground); font-size:13px; font-weight:600; }
+
+/* Narrow editor: titles sit above their controls; fields keep their natural widths. */
+@container (max-width:780px) {
+  :root body .app-frame.app-frame.app-frame .bidder-editor .bs-section { grid-template-columns:minmax(0,1fr); }
+}
+@container (max-width:440px) {
+  :root body .app-frame.app-frame.app-frame .bidder-editor .payment-inline-form > label { flex:1 1 100%; max-width:none; }
+}
+
+/* Give the editor room, and keep the bidder list in view while it scrolls. */
+@media (min-width:1000px) {
+  :root body .app-frame.app-frame.app-frame .accounts-page .settings-layout { grid-template-columns:170px minmax(0,1fr); }
+  :root body .app-frame.app-frame.app-frame .accounts-page .bidder-directory { grid-template-columns:220px minmax(0,1fr); overflow:clip; }
+  :root body .app-frame.app-frame.app-frame .accounts-page .bidder-list { position:sticky; top:0; align-self:start; max-height:calc(100dvh - 110px); overflow-y:auto; }
+}
+
+/* Disable / enable a bidder seat */
+:root body .app-frame.app-frame.app-frame .bidder-editor .bs-head-actions { display:flex; align-items:center; gap:8px; margin-left:auto; }
+:root body .app-frame.app-frame.app-frame .bidder-editor .bs-head-actions .bidder-remove { margin-left:0; }
+:root body .app-frame.app-frame.app-frame .bidder-editor > .bs-confirm { margin:12px 0 0; padding:12px 14px; border:1px solid color-mix(in srgb,var(--warning) 50%,transparent); border-radius:8px; }
+:root body .app-frame.app-frame.app-frame .bidder-editor > .bs-confirm p { margin:0 0 10px; font-size:13px; line-height:1.55; }
+:root body .app-frame.app-frame.app-frame .bidder-editor .bs-paused { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px 20px; margin:14px 0 0; padding:14px 16px; border:1px solid color-mix(in srgb,var(--warning) 55%,transparent); border-radius:10px; background:color-mix(in srgb,var(--warning) 10%,transparent); }
+:root body .app-frame.app-frame.app-frame .bidder-editor .bs-paused > div { flex:1 1 320px; min-width:0; }
+:root body .app-frame.app-frame.app-frame .bidder-editor .bs-paused strong { font-size:14px; }
+:root body .app-frame.app-frame.app-frame .bidder-editor .bs-paused p { margin:4px 0 8px; color:var(--text-soft,var(--foreground)); font-size:12.5px; line-height:18px; }
+:root body .app-frame.app-frame.app-frame .bidder-editor .bs-check { display:flex; align-items:center; gap:8px; font-size:12.5px; }
+:root body .app-frame.app-frame.app-frame .bidder-editor .bs-check input { width:15px; height:15px; margin:0; }
+
+/* Sections receive focus after an eased jump from the section menu; no ring on the whole block. */
+:root body .app-frame .settings-layout section:focus { outline:none; }

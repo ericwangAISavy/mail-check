@@ -229,7 +229,8 @@ def summaries(data: dict, now: datetime, trend_weeks: int = DEFAULT_WEEKS) -> di
 # ---------------------------------------------------------------- profile series
 
 def profile_series(conn, data: dict, start: date, end: date, now: datetime) -> dict:
-    """Weekly values per profile for each metric. None marks weeks without records."""
+    """Weekly (``points``) and daily (``daily``) values per profile for each metric. None
+    marks periods without records; only interviews have values for days still ahead."""
     today = local_day(now)
     weeks = _weeks(start, end)
     mature_through = today - timedelta(days=COHORT_DAYS + 1)
@@ -258,34 +259,46 @@ def profile_series(conn, data: dict, start: date, end: date, now: datetime) -> d
 
     colors = {**calendar_colors.default_colors(conn), **calendar_colors.colors(conn)}
     emails = {row["id"]: row["email"] for row in conn.execute("SELECT id,email FROM accounts")}
-    series = []
-    for aid in data["scope_ids"]:
-        mine = own.get(aid, {"applications": [], "interviews": [], "rejections": []})
+    days = [weeks[0] + timedelta(days=i) for i in range(7 * len(weeks))] if weeks else []
+    def both(mine: dict) -> dict:
+        """Weekly and daily values for one account's records, or several accounts' merged."""
         first_application = min((day for day, _ in mine["applications"]), default=None)
         first_interview = min((day for day, _ in mine["interviews"]), default=None)
         first_record = min(filter(None, (first_application, first_interview)), default=None)
-        points: dict[str, list] = {k: [] for k in ("applications", "interviews", "rejections", "interview_rate", "rejection_rate")}
-        for week in weeks:
-            last = week + timedelta(days=6)
-            points["applications"].append(sum(1 for day, _ in mine["applications"] if week <= day <= last)
-                                          if first_application and first_application <= last and week <= today else None)
-            points["interviews"].append(len({e for day, e in mine["interviews"] if week <= day <= last})
-                                        if first_record and first_record <= last else None)
-            has_replies = reply_day is not None and reply_day <= last and week <= today and first_record is not None
-            points["rejections"].append(sum(1 for day in mine["rejections"] if week <= day <= last) if has_replies else None)
-            # Same cohort: applications of the week inside reply history that have had the follow-up window.
-            cohort = [g for day, g in mine["applications"] if week <= day <= last and reply_day and reply_day <= day <= mature_through]
-            for metric, outcome in (("interview_rate", "interview"), ("rejection_rate", "rejection")):
-                value = None
-                if availability[metric]["available"] and cohort:
-                    hits = sum(1 for g in cohort if g["outcomes"][outcome] and g["outcomes"][outcome] <= g["stamp"] + follow)
-                    value = {"value": hits / len(cohort), "hits": hits, "base": len(cohort)}
-                points[metric].append(value)
-        series.append({"id": aid, "label": data["labels"][aid], "email": emails.get(aid, ""),
-                       "color": colors.get(aid, max(0, aid - 1) % 6), "points": points})
+        def values(periods) -> dict[str, list]:
+            points: dict[str, list] = {k: [] for k in ("applications", "interviews", "rejections", "interview_rate", "rejection_rate")}
+            for first, last in periods:
+                points["applications"].append(sum(1 for day, _ in mine["applications"] if first <= day <= last)
+                                              if first_application and first_application <= last and first <= today else None)
+                points["interviews"].append(len({e for day, e in mine["interviews"] if first <= day <= last})
+                                            if first_record and first_record <= last else None)
+                has_replies = reply_day is not None and reply_day <= last and first <= today and first_record is not None
+                points["rejections"].append(sum(1 for day in mine["rejections"] if first <= day <= last) if has_replies else None)
+                # Same cohort: applications of the period inside reply history that have had the follow-up window.
+                cohort = [g for day, g in mine["applications"] if first <= day <= last and reply_day and reply_day <= day <= mature_through]
+                for metric, outcome in (("interview_rate", "interview"), ("rejection_rate", "rejection")):
+                    value = None
+                    if availability[metric]["available"] and cohort:
+                        hits = sum(1 for g in cohort if g["outcomes"][outcome] and g["outcomes"][outcome] <= g["stamp"] + follow)
+                        value = {"value": hits / len(cohort), "hits": hits, "base": len(cohort)}
+                    points[metric].append(value)
+            return points
+
+        return {"points": values([(w, w + timedelta(days=6)) for w in weeks]),
+                "daily": values([(d, d) for d in days])}
+
+    empty = {"applications": [], "interviews": [], "rejections": []}
+    series = [{"id": aid, "label": data["labels"][aid], "email": emails.get(aid, ""),
+               "color": colors.get(aid, max(0, aid - 1) % 6), **both(own.get(aid, empty))}
+              for aid in data["scope_ids"]]
+    # The combined line is computed from the merged records, so a shared interview counts
+    # once and rates are weighted by cohort size.
+    total = both({kind: [item for aid in data["scope_ids"] for item in own.get(aid, empty)[kind]] for kind in empty})
     return {"weeks": [{"start": w.isoformat(), "partial": w <= today <= w + timedelta(days=6),
                        "replies_partial": bool(reply_day and w < reply_day <= w + timedelta(days=6))} for w in weeks],
-            "series": series, "rates": availability, "cohort_days": COHORT_DAYS, "mature_through": mature_through.isoformat(),
+            # Today is unfinished and later days of the week are only scheduled.
+            "days": [{"start": d.isoformat(), "partial": d >= today, "replies_partial": d == reply_day} for d in days],
+            "series": series, "total": total, "rates": availability, "cohort_days": COHORT_DAYS, "mature_through": mature_through.isoformat(),
             "replies_since": reply_day.isoformat() if reply_day else None}
 
 
@@ -395,12 +408,13 @@ def bidder_series(conn, rows: list[dict], start: date, end: date, now: datetime,
     for grain in ("daily", "weekly"):
         buckets = _buckets(start, end, today, grain)
         series = {who: [] for who in names}
-        workload = []
+        workload, combined = [], []
         for first, last in buckets:
             lower, upper = bound(first), min(bound(last + timedelta(days=1)), now)
             known = history is not None and last >= history
             totals = {"new": 0, "backlog": 0, "expired": 0}
             credited = 0
+            summed = dict.fromkeys(("carryover", "new", "available", "completed", "expired", "remaining", "checked"), 0)
             for who in names:
                 done = sum(checked.get((who, first + timedelta(days=i)), 0) for i in range((last - first).days + 1))
                 credited += done
@@ -409,13 +423,18 @@ def bidder_series(conn, rows: list[dict], start: date, end: date, now: datetime,
                     continue
                 window = productivity_window(by_bidder.get(who, []), lower, upper)
                 series[who].append({**window, "checked": done})
+                for key in summed:
+                    summed[key] += done if key == "checked" else window[key]
                 totals["backlog"] += window["remaining"]
                 totals["expired"] += window["expired"]
                 totals["new"] += window["new"]
+            # Each link belongs to one bidder's sheet, so bidder figures add up without overlap.
+            combined.append({**summed, "completion_rate": rate(summed["completed"], summed["available"])} if known and names else None)
             workload.append({**(totals if known else {"new": None, "backlog": None, "expired": None}),
                              "checked": credited if known or credited else None})
         meta = [{"start": f.isoformat(), "partial": last >= today} for f, last in buckets]
         result[grain] = {"buckets": meta, "series": [{"id": who, "name": names[who], "points": series[who]} for who in names],
+                         "total": combined,
                          "workload": workload}
     result["history_since"] = history.isoformat() if history else None
     return result
@@ -446,7 +465,7 @@ def attention(conn, rows: list[dict], now: datetime, today: date, *, admin: bool
     if minimum > 0 and today.weekday() < 5:
         day = today.isoformat()
         assigned = {r["bidder_id"] for r in conn.execute("""SELECT DISTINCT a.bidder_id FROM bidder_assignments a
-            JOIN bidders b ON b.id=a.bidder_id AND b.removed_at IS NULL
+            JOIN bidders b ON b.id=a.bidder_id AND b.removed_at IS NULL AND b.disabled_at IS NULL
             WHERE a.start_date<=? AND (a.end_date IS NULL OR a.end_date>=?) AND (? IS NULL OR a.bidder_id=?)""", (day, day, bidder, bidder))}
         short = []
         for who in sorted(assigned):

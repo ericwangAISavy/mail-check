@@ -524,6 +524,32 @@ class SourcingVerificationTests(unittest.TestCase):
         receipt = self.conn.execute("SELECT company FROM application_receipts WHERE message_id='outside-metadata'").fetchone()
         self.assertEqual(receipt['company'], 'Retained outside metadata')
 
+    def test_tab_check_refreshes_receipts_only_in_its_matching_windows(self):
+        from mailcheck import sourcing_verification as verification
+        self.jobs()
+        self.receipt('inside', 'Acme', '2026-10-21T14:00:00+00:00')
+        self.receipt('outside', 'Acme', '2026-11-12T14:00:00+00:00')
+        self.conn.execute("UPDATE application_receipts SET company='Stale'")
+        self.conn.commit()
+        with patch.object(payments, 'today', return_value=date(2026, 12, 1)), patch('mailcheck.sourcing_fallbacks.prepare_postings'):
+            result = verification.verify(self.conn, self.tab(), 'scoped-check', self.snapshot()['revision'], '2026-10-20')
+        self.assertEqual(result['verification']['checked'], 1)
+        self.assertEqual(dict(self.conn.execute('SELECT message_id,company FROM application_receipts')),
+                         {'inside': 'Acme', 'outside': 'Stale'})
+
+    def test_live_verification_checks_saved_confirmation_and_preserves_newer_work(self):
+        from mailcheck import sourcing_verification as verification
+        self.jobs()
+        self.receipt('live', 'Acme', '2026-10-21T14:00:00+00:00')
+        self.conn.execute('UPDATE sourcing_pending_verification SET generation=2 WHERE account_id=?', (self.account_id,))
+        self.conn.commit()
+        with patch.object(payments, 'today', return_value=date(2026, 10, 21)):
+            result = verification.verify_live_account(self.conn, self.account_id, 1)
+            self.assertEqual(result['changed'], 1)
+            self.assertEqual(self.conn.execute('SELECT generation FROM sourcing_pending_verification').fetchone()[0], 2)
+            self.assertEqual(verification.verify_live_account(self.conn, self.account_id, 2)['changed'], 0)
+        self.assertIsNone(self.conn.execute('SELECT generation FROM sourcing_pending_verification').fetchone())
+
     def test_week_rebuild_includes_archived_sheets_in_payment_counts(self):
         from mailcheck import sourcing_verification as verification
         self.jobs('2026-10-20')

@@ -11,6 +11,8 @@ vi.mock("recharts", () => ({
   ResponsiveContainer: ({ children }: any) => <div>{children}</div>,
   ComposedChart: ({ children, data }: any) => <div data-testid="chart" data-rows={JSON.stringify(data)}>{children}</div>,
   Line: ({ dataKey, name }: any) => <span data-testid={`line-${dataKey}`}>{name}</span>,
+  Bar: ({ dataKey, children }: any) => <div data-testid={`bar-${dataKey}`}>{children}</div>,
+  Cell: ({ fill }: any) => <span data-fill={fill} />,
   CartesianGrid: () => null, XAxis: () => null, YAxis: () => null, Tooltip: () => null, Customized: () => null,
 }))
 
@@ -18,6 +20,7 @@ const empty = { interview_rate: [null, null], rejection_rate: [null, null] }
 const bidderPoint = (over: Record<string, unknown> = {}) => ({ carryover: 2, new: 8, available: 10, completed: 7, expired: 1, remaining: 2, completion_rate: 0.7, checked: 7, ...over })
 const buckets = [{ start: "2026-11-30", partial: false }, { start: "2026-12-07", partial: true }]
 const work = { buckets, series: [{ id: 1, name: "Alex", points: [bidderPoint(), bidderPoint({ checked: 3 })] }],
+  total: [bidderPoint({ checked: 40 }), bidderPoint({ checked: 12 })],
   workload: [{ new: 20, checked: 25, backlog: 9, expired: 1 }, { new: 5, checked: 3, backlog: 11, expired: 0 }] }
 const metrics = (over: Partial<DashboardMetrics> = {}): DashboardMetrics => ({
   as_of: "2026-12-09T18:00:00+00:00", timezone: "America/Chicago", today: "2026-12-09",
@@ -27,12 +30,13 @@ const metrics = (over: Partial<DashboardMetrics> = {}): DashboardMetrics => ({
       trend: [{ week: "2026-11-30", value: 977, partial: false }, { week: "2026-12-07", value: 1123, partial: true }] },
     interviews: { scheduled: 15, so_far: 9, previous_so_far: 0, previous_full: 0, average: 22, average_weeks: 4, change: { absolute: 15, percent: null },
       trend: [{ week: "2026-11-30", value: 0, partial: false }, { week: "2026-12-07", value: 15, partial: true }] } },
-  profiles: { weeks: buckets, cohort_days: 14, mature_through: "2026-11-24", replies_since: "2026-11-10",
+  profiles: { weeks: buckets, days: [{ start: "2026-12-08", partial: false }, { start: "2026-12-09", partial: true }], cohort_days: 14, mature_through: "2026-11-24", replies_since: "2026-11-10",
+    total: { points: { interviews: [14, 11], applications: [400, 290], rejections: [15, 5], ...empty }, daily: { interviews: [3, 3], applications: [50, 62], rejections: [1, 0], ...empty } },
     rates: { interview_rate: { available: false, reason: "Only 89 of 235 emails can be matched.", emails: 235, matched: 89, share: 0.38 },
       rejection_rate: { available: true, reason: null, emails: 10, matched: 9, share: 0.9 } },
     series: [{ id: 1, label: "thomas.dan@example.test", email: "thomas.dan@example.test", color: 5, points: { interviews: [9, 7], applications: [300, 200], rejections: [12, 4], ...empty,
-      rejection_rate: [{ value: 0.25, hits: 1, base: 4 }, null] } },
-    { id: 2, label: "eric.wang@example.test", email: "eric.wang@example.test", color: 4, points: { interviews: [6, 4], applications: [100, 90], rejections: [3, 1], ...empty } }] },
+      rejection_rate: [{ value: 0.25, hits: 1, base: 4 }, null] }, daily: { interviews: [2, 3], applications: [40, 50], rejections: [1, 0], ...empty } },
+    { id: 2, label: "eric.wang@example.test", email: "eric.wang@example.test", color: 4, points: { interviews: [6, 4], applications: [100, 90], rejections: [3, 1], ...empty }, daily: { interviews: [1, 0], applications: [10, 12], rejections: [0, 0], ...empty } }] },
   bidders: { daily: work, weekly: work, history_since: "2026-10-19" },
   attention: [{ id: "missing_confirmations", severity: "warning", count: 233, href: "/sourcing", label: "Unconfirmed links", detail: "Checked." },
     { id: "expiring_links", severity: "warning", count: 272, href: "/sourcing", label: "Expiring within 48 hours", detail: "Soon." }],
@@ -52,7 +56,8 @@ function mount(path = "/dashboard", readOnly = false) {
   return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}><ToastProvider><DashboardPage readOnly={readOnly} /></ToastProvider></MemoryRouter></QueryClientProvider>)
 }
 const lastParams = () => { const calls = vi.mocked(api.dashboardMetrics).mock.calls; return calls[calls.length - 1][0] }
-const rows = async () => JSON.parse((await screen.findByTestId("chart")).getAttribute("data-rows")!)
+const individual = async () => fireEvent.click(await screen.findByRole("button", { name: "Individual" }))
+const rows = async (): Promise<Record<string, string | number | null>[]> => JSON.parse((await screen.findByTestId("chart")).getAttribute("data-rows")!)
 
 it("formats changes, cents and short account names", () => {
   expect(changeText({ absolute: 460, percent: 69.4 })).toBe("+460 (+69.4%)")
@@ -78,8 +83,9 @@ it("shows two weekly summaries with labelled comparisons and no data table", asy
   expect(screen.queryByRole("table")).toBeNull()
 })
 
-it("charts calendar interviews per profile by default with the unfinished week dashed", async () => {
+it("charts calendar interviews per profile with the unfinished week dashed", async () => {
   mount()
+  await individual()
   expect(await screen.findByRole("heading", { name: "Weekly interview performance" })).toBeTruthy()
   const data = await rows()
   expect([data[0]["s:p1"], data[1]["s:p1"]]).toEqual([9, null])
@@ -87,8 +93,58 @@ it("charts calendar interviews per profile by default with the unfinished week d
   expect(screen.getByTestId("line-s:p2").textContent).toBe("Eric")
 })
 
+it("offers a daily view of the profile graph", async () => {
+  mount()
+  await individual()
+  fireEvent.click(await screen.findByRole("button", { name: "Daily" }))
+  expect(screen.getByRole("heading", { name: "Daily interview performance" })).toBeTruthy()
+  // Daily counts: one strip per profile on a shared scale instead of crossing lines.
+  const strip = await screen.findByRole("region", { name: "thomas.dan@example.test" })
+  expect(within(strip).getByText("5")).toBeTruthy()
+  expect(screen.getByRole("region", { name: "eric.wang@example.test" })).toBeTruthy()
+  const data = JSON.parse(within(strip).getByTestId("chart").getAttribute("data-rows")!)
+  expect([data[0].start, data[0].value, data[1].open]).toEqual(["2026-12-08", 2, 3])
+  fireEvent.click(screen.getByRole("button", { name: "Weekly" }))
+  expect(screen.getByRole("heading", { name: "Weekly interview performance" })).toBeTruthy()
+})
+
+it("shows the combined total by default and individual lines on request", async () => {
+  mount()
+  expect((await screen.findByRole("button", { name: "Total" })).getAttribute("aria-pressed")).toBe("true")
+  expect((await rows()).map(row => row.total)).toEqual([14, 11])
+  expect(screen.getByTestId("bar-total").lastElementChild?.getAttribute("data-fill")).toMatch(/^url\(#/)
+  expect(screen.queryByTestId("line-s:p1")).toBeNull()
+  fireEvent.click(screen.getByRole("tab", { name: "Bidder productivity" }))
+  fireEvent.click(screen.getByRole("button", { name: "Checked" }))
+  expect((await rows())[0].total).toBe(40)
+  fireEvent.click(screen.getByRole("button", { name: "Individual" }))
+  expect(await screen.findByTestId("line-s:b1")).toBeTruthy()
+  fireEvent.click(screen.getByRole("tab", { name: "Workload" }))
+  expect(screen.queryByRole("button", { name: "Total" })).toBeNull()
+})
+
+it("shows only the chosen profile or bidder in the individual view", async () => {
+  mount()
+  await individual()
+  const choose = screen.getByLabelText("Choose profile") as HTMLSelectElement
+  fireEvent.change(choose, { target: { value: "p2" } })
+  expect(await screen.findByTestId("line-s:p2")).toBeTruthy()
+  expect(screen.queryByTestId("line-s:p1")).toBeNull()
+  fireEvent.click(screen.getByRole("button", { name: "Applications" }))  // the choice holds across metrics
+  expect((await rows())[0]["s:p2"]).toBe(100)
+  expect(screen.queryByTestId("line-s:p1")).toBeNull()
+  fireEvent.change(screen.getByLabelText("Choose profile"), { target: { value: "" } })
+  expect(await screen.findByTestId("line-s:p1")).toBeTruthy()
+  fireEvent.click(screen.getByRole("tab", { name: "Bidder productivity" }))
+  fireEvent.change(screen.getByLabelText("Choose bidder"), { target: { value: "b1" } })
+  expect(screen.getByText(/Alex only/)).toBeTruthy()
+  fireEvent.click(screen.getByRole("button", { name: "Total" }))
+  expect(screen.queryByLabelText("Choose bidder")).toBeNull()
+})
+
 it("switches profile metrics and explains an unreliable rate instead of charting it", async () => {
   mount()
+  await individual()
   fireEvent.click(await screen.findByRole("button", { name: "Applications" }))
   expect((await rows())[0]["s:p1"]).toBe(300)
   fireEvent.click(screen.getByRole("button", { name: "Interview conversion" }))
@@ -100,6 +156,7 @@ it("switches profile metrics and explains an unreliable rate instead of charting
 
 it("replaces the graph per tab, with bidder metrics and workload series toggles", async () => {
   mount()
+  await individual()
   fireEvent.click(await screen.findByRole("tab", { name: "Bidder productivity" }))
   expect((await rows())[0]["s:b1"]).toBe(0.7)
   fireEvent.click(screen.getByRole("button", { name: "Checked" }))

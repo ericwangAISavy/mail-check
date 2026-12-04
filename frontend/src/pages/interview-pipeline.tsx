@@ -1,90 +1,371 @@
-import { usePageState } from "@/lib/page-state"
-import { useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { Link } from "react-router-dom"
-import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { operationId } from "@/lib/operation-id"
-import { ApiError, request } from "@/lib/api"
-import { MessageDetails } from "@/components/message-details"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { AlertTriangle, CalendarDays, Check, CircleDot, ClipboardCheck, Clock3, Code2, ExternalLink, Flag, Inbox, Layers, Mail, PanelRightClose, Phone, Search, Sparkles, Trophy, UserRound, Users, X, Zap, type LucideIcon } from "lucide-react"
+import { request } from "@/lib/api"
+import { usePageState } from "@/lib/page-state"
+import { savedCalendarTimezone, browserTimezone } from "@/lib/calendar-timezone"
+import { accountAliases } from "@/lib/dashboard-metrics"
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog"
-import { PageHeading } from "@/components/common"
+import { Dialog } from "@/components/ui/dialog"
+import { MessageDetails } from "@/components/message-details"
+import { Loading, useToast } from "@/components/common"
 import "./interview-pipeline.css"
+import "./interview-pipeline-board.css"
 
-type Action = {id:string;title:string;reason?:string;responsibility?:string;due_at?:string;state?:string;suggested?:boolean}
-type Meeting = {id:number;title:string;start_at:string;end_at?:string;stage?:string;provider_state?:string;temporal?:string;attendance?:string;attendance_needs_review?:boolean;meeting_url?:string;location?:string}
-type Opportunity = {id:string;revision:number;account_id:number;account_label?:string;account_email?:string;company?:string;role?:string;application_ref?:string;job_url?:string;status:string;stage:string;archived?:boolean;pinned?:boolean;timezone?:string;response_due?:string|null;sync_freshness?:Record<string,{last_success?:string;last_attempt?:string;error?:string}|null>;next_action?:Action;next_interview?:Meeting;actions?:Action[]}
-type Account = {id:number;label?:string;email?:string;account_id?:number}
-type Listing = {opportunities:Opportunity[];accounts:Account[];review_count:number;activated:boolean;legacy_available?:boolean}
-type Detail = {opportunity:Opportunity;sent?:{operation:string;sent_at:string;label:string}[];events?:Meeting[];messages?:{id:number;title:string;occurred_at:string;summary?:string;from_addr?:string}[];tasks?:Action[];history?:{id?:number;at?:string;created_at?:string;occurred_at?:string;kind?:string;action?:string;text?:string;summary?:string;detail?:unknown;data?:unknown}[]}
-type Evidence = {key:string;kind:string;account_id:number;account_label?:string;title:string;occurred_at?:string;company?:string;role?:string;reason:string;legacy_key?:string;legacy_pinned?:boolean;legacy_hidden?:boolean}
-const statuses=["Active","On hold","Offer received","Accepted","Rejected","Withdrawn","Offer declined","Role closed"]
-const stages=["Not confirmed","Recruiter Screen","Phone Screen","Technical Interview","Coding Interview","System Design","Behavioral Interview","Hiring Manager","Onsite","Final Round","Other"]
-const filters=[["attention","Needs attention"],["upcoming","Upcoming"],["active","All active"],["closed","Closed"]] as const
-function date(value?:string,zone?:string) {if(!value)return "No date set"; if(/^\d{4}-\d{2}-\d{2}$/.test(value)) return new Date(`${value}T12:00:00`).toLocaleDateString(undefined,{dateStyle:"medium"}); const d=new Date(value);if(Number.isNaN(d.valueOf()))return value;try{return d.toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short",...(zone?{timeZone:zone}:{})})}catch{return d.toLocaleString()}}
-const identity=(o:Opportunity)=>`${o.company||"Unknown company"} · ${o.role||"Role not confirmed"}${o.application_ref?` · ${o.application_ref}`:""}`
-const safeUrl=(value?:string)=>{try{const u=new URL(value||"");return ["https:","http:"].includes(u.protocol)?u.href:undefined}catch{return undefined}}
-function validZone(value:string){try{new Intl.DateTimeFormat(undefined,{timeZone:value});return !!value.trim()}catch{return false}}
-const operation=operationId
-// Keep the same idempotency key when a user retries an unchanged write after a lost response.
-function usePipelineWrite(){
- const attempts=useRef(new Map<string,string>())
- return async(url:string,body:Record<string,unknown>)=>{
-  const key=JSON.stringify([url,body]);const token=attempts.current.get(key)||operation();attempts.current.set(key,token)
-  const result=await request(url,{method:"POST",body:JSON.stringify({...body,operation:token})})
-  attempts.current.delete(key);return result
- }
+type Action = { id: string; type: string; title: string; owner: string; suggested: boolean; reason: string; trigger_source_id: number; trigger_kind: string; due_at: string | null; due_basis: string | null; timing: "overdue" | "due_soon" | "later" | null; state: string; snoozed_until?: string }
+type Meeting = { id: number; company: string; role: string; stage: string; stage_known: boolean; start_at: string | null; end_at: string | null; state: string; meeting_url: string | null; location: string }
+type Entry = { key: string; kind: string; label: string; at: string | null; discovered_at: string | null; title: string; summary: string; source_id: number; source: string }
+export type Opportunity = {
+  id: string; account_id: number; candidate: string; candidate_email: string; company: string; role: string
+  stage: string; stage_label: string; stage_source: string; outcome: string | null; outcome_label: string | null; outcome_source: string | null; reopened: boolean
+  condition: "active" | "inactive" | "closed"; tracked: boolean; started_at: string | null; last_activity_at: string | null
+  next_interview: Meeting | null; interviews: Meeting[]; actions: Action[]; all_actions: Action[]; suppressed_actions: number; next_action: Action | null
+  timeline: Entry[]; evidence_count: number; conflict: string | null; views: string[]
+  company_source?: string; merged_from?: { id: string; company: string; role: string }[]
+  awaiting_reply_until?: string | null; awaiting_after_final?: boolean
 }
-function ErrorMessage({error}:{error:unknown}) {return error?<p role="alert" className="inline-error">{error instanceof ApiError&&error.status===409?"This opportunity changed elsewhere. Reload it, then save again.":error instanceof Error?error.message:"Could not complete this action."}</p>:null}
+type Exception_ = { key: string; reason: string; candidates: string[]; kind: string; source_id: number; candidate: string; company: string; role: string; title: string; at: string | null }
+type Board = { opportunities: Opportunity[]; counts: Record<string, number>; company_counts: Record<string, number>; exceptions: Exception_[]; accounts: { id: number; label: string; email: string }[]; system: { kind: string; text: string }[] }
 
-export default function InterviewPipelinePage(){
- const write=usePipelineWrite();const client=useQueryClient();const [view,setView]=usePageState<string>("interview-pipeline", "view", "attention", value => value === "archived" || filters.some(([id]) => id === value));const [q,setQ]=usePageState("interview-pipeline", "q", "");const [account,setAccount]=usePageState("interview-pipeline", "account", "");const [selected,setSelected]=useState<string|null>(null);const [creating,setCreating]=useState(false);const [review,setReview]=useState(false);const [activation,setActivation]=useState(false);const [activationError,setActivationError]=useState<unknown>(null);const [activating,setActivating]=useState(false)
- const params=new URLSearchParams({view,q});if(account)params.set("account_id",account)
- const query=useQuery({queryKey:["pipeline","list",view,q,account],queryFn:({ signal }) =>request<Listing>(`/api/pipeline?${params}`, { signal })})
- const refresh=()=>client.invalidateQueries({queryKey:["pipeline"]})
- return <div className="page-wrap pipeline-page"><PageHeading title="Interview pipeline" description="Your opportunities and what happens next." action={<div className="pipeline-buttons"><Button variant="outline" onClick={()=>setReview(true)}>Review evidence{query.data?.review_count?` (${query.data.review_count})`:""}</Button><Button onClick={()=>setCreating(true)}>Add opportunity</Button></div>}/>
- <div className="pipeline-toolbar"><div className="pipeline-filters" role="group" aria-label="Opportunity filter">{filters.map(([id,label])=><Button key={id} variant={view===id?"default":"outline"} aria-pressed={view===id} onClick={()=>setView(id)}>{label}</Button>)}</div><div className="pipeline-search"><label>Search<input type="search" placeholder="Company or role" value={q} onChange={e=>setQ(e.target.value)}/></label><label>Profile<select aria-label="Filter by profile" value={account} onChange={e=>setAccount(e.target.value)}><option value="">All profiles</option>{(query.data?.accounts||[]).map(a=><option key={a.id??a.account_id} value={a.id??a.account_id}>{a.label||a.email||`Profile ${a.id??a.account_id}`}</option>)}</select></label></div></div>
- <ErrorMessage error={query.error}/>{query.isPending?<p role="status" className="inline-loading">Loading opportunities…</p>:query.isError?<Button variant="outline" onClick={()=>void query.refetch()}>Try again</Button>:<div className="pipeline-table-wrap"><table className="pipeline-table"><thead><tr><th>Opportunity</th><th>Profile</th><th>Stage / status</th><th>Next action</th></tr></thead><tbody>{(query.data?.opportunities||[]).map(o=><tr key={o.id}><td><button className="pipeline-open" onClick={()=>setSelected(o.id)}>{o.company||"Unknown company"}</button><span>{o.role||"Role not confirmed"}{o.application_ref?` · ${o.application_ref}`:""}</span></td><td>{o.account_label||o.account_email||"Unknown profile"}</td><td><span>{o.stage||"Not confirmed"}</span><span className="pipeline-status" data-status={o.status||undefined}>{o.status||"Status not confirmed"}</span></td><td>{o.next_action?<><strong>{o.next_action.title}</strong><span>{o.next_action.responsibility||"Responsibility unknown"}{o.next_action.due_at?` · ${date(o.next_action.due_at,o.timezone)}`:""}</span></>:<span>No action currently suggested</span>}</td></tr>)}</tbody></table>{!query.data?.opportunities?.length&&<div className="pipeline-empty"><strong>No opportunities in this view</strong><p>Try another filter.</p></div>}</div>}
- <details className="pipeline-secondary"><summary>History and migration</summary><div className="pipeline-buttons"><Button variant="outline" aria-pressed={view==="archived"} onClick={()=>setView("archived")}>View archived</Button><Link to="/interview-processes/legacy">Open legacy timeline</Link>{!query.data?.activated&&<Button variant="outline" onClick={()=>setActivation(true)}>Review activation</Button>}</div></details>
- <Dialog open={creating} onOpenChange={setCreating}><DialogContent className="pipeline-dialog"><DialogTitle>Add opportunity</DialogTitle><DialogDescription>Separate roles and applications stay separate. Evidence is linked explicitly.</DialogDescription><CreateOpportunity accounts={query.data?.accounts||[]} onSaved={()=>{setCreating(false);setView("active");void refresh()}}/></DialogContent></Dialog>
- <Dialog open={!!selected} onOpenChange={open=>{if(!open)setSelected(null)}}><DialogContent className="pipeline-dialog pipeline-detail-dialog"><DialogTitle>Opportunity details</DialogTitle><DialogDescription>Confirmed decisions, booking facts and next actions.</DialogDescription>{selected&&<OpportunityDetail key={selected} id={selected}/>}</DialogContent></Dialog>
- <Dialog open={review} onOpenChange={setReview}><DialogContent className="pipeline-dialog pipeline-detail-dialog"><DialogTitle>Review evidence</DialogTitle><DialogDescription></DialogDescription><EvidenceReview opportunities={query.data?.opportunities||[]}/></DialogContent></Dialog>
- <Dialog open={activation} onOpenChange={setActivation}><DialogContent className="pipeline-dialog"><DialogTitle>Activate pipeline reminders?</DialogTitle><DialogDescription>Review the evidence and your accepted opportunities first. Activation replaces legacy follow-up discovery with pipeline actions. Existing records remain available in the legacy timeline.</DialogDescription><p>Use Admin management → Backup & restore to create a backup before switching. Restoring a backup requires the same application version.</p><ErrorMessage error={activationError}/><Button disabled={activating} onClick={async()=>{setActivating(true);setActivationError(null);try{await write("/api/pipeline/activate",{});await refresh();setActivation(false)}catch(e){setActivationError(e)}finally{setActivating(false)}}}>{activating?"Activating…":"Activate pipeline reminders"}</Button></DialogContent></Dialog>
- </div>
+const VIEWS: [string, string, typeof Zap][] = [["needs_action", "Needs action", Zap], ["upcoming", "Upcoming", CalendarDays], ["in_progress", "In progress", CircleDot], ["offers", "Offers", Trophy], ["closed", "Closed", Inbox], ["all", "All", Layers]]
+const MODES: [string, string][] = [["tracked", "Tracked"], ["excluded", "Excluded"], ["all", "All"]]
+const STAGES: [string, string][] = [["", "From evidence"], ["screening", "Screen"], ["assessment", "Assessment"], ["technical", "Technical"], ["hiring_manager", "Hiring manager"], ["final", "Final round"], ["offer", "Offer"]]
+const OUTCOMES: [string, string][] = [["", "From evidence"], ["open", "Still open"], ["rejected", "Rejected"], ["no_response", "No response"], ["withdrawn", "Withdrawn"], ["accepted", "Offer accepted"], ["hired", "Hired"], ["closed", "Closed"]]
+
+const zone = () => { const saved = savedCalendarTimezone(); return saved === "local" ? browserTimezone() : saved }
+function when(value: string | null, options: Intl.DateTimeFormatOptions = { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) {
+  if (!value) return ""
+  try { return new Intl.DateTimeFormat("en-US", { ...options, timeZone: zone() }).format(new Date(value)) } catch { return new Date(value).toLocaleString() }
 }
-function CreateOpportunity({accounts,onSaved}:{accounts:Account[];onSaved:()=>void}){
- const write=usePipelineWrite();const [profile,setProfile]=useState("");const [timezone,setTimezone]=useState(()=>Intl.DateTimeFormat().resolvedOptions().timeZone);const [company,setCompany]=useState("");const [role,setRole]=useState("");const [url,setUrl]=useState("");const [error,setError]=useState<unknown>(null);const [busy,setBusy]=useState(false)
- return <form className="pipeline-form" onSubmit={async e=>{e.preventDefault();if(!validZone(timezone)){setError(new Error("Enter a valid IANA timezone, such as America/Chicago."));return}setBusy(true);setError(null);try{await write("/api/pipeline",{account_id:Number(profile),timezone,company:company.trim(),...(role.trim()?{role:role.trim()}:{}),...(url.trim()?{job_url:url.trim()}:{})});onSaved()}catch(err){setError(err)}finally{setBusy(false)}}}><label>Profile<select disabled={busy} aria-label="Profile" required value={profile} onChange={e=>setProfile(e.target.value)}><option value="">Choose profile</option>{accounts.map(a=><option key={a.id??a.account_id} value={a.id??a.account_id}>{a.label||a.email||`Profile ${a.id??a.account_id}`}</option>)}</select></label><label>Company<input disabled={busy} required maxLength={253} value={company} onChange={e=>setCompany(e.target.value)}/></label><label>Role (optional)<input disabled={busy} value={role} maxLength={500} onChange={e=>setRole(e.target.value)}/></label><label>Job URL (optional)<input disabled={busy} type="url" value={url} onChange={e=>setUrl(e.target.value)}/></label><label>Timezone (IANA)<input disabled={busy} required value={timezone} placeholder="America/Chicago" onChange={e=>setTimezone(e.target.value)}/></label><ErrorMessage error={error}/><Button disabled={busy||!profile||!company.trim()}>{busy?"Adding…":"Add opportunity"}</Button></form>
+function relativeDay(value: string | null) {
+  if (!value) return ""
+  const day = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: zone(), year: "numeric", month: "2-digit", day: "2-digit" }).format(d)
+  const target = day(new Date(value)), today = day(new Date()), tomorrow = day(new Date(Date.now() + 86400000))
+  const time = when(value, { hour: "numeric", minute: "2-digit" })
+  // A date-only employer deadline ends the day; its 11:59 PM is not a real time.
+  const dayOnly = time === "11:59 PM"
+  const label = target === today ? "Today" : target === tomorrow ? "Tomorrow" : when(value, { weekday: "short", month: "short", day: "numeric" })
+  return dayOnly ? label : `${label}, ${time}`
 }
-function OpportunityDetail({id}:{id:string}){
- const write=usePipelineWrite();const client=useQueryClient();const query=useQuery({queryKey:["pipeline","detail",id],queryFn:({ signal }) =>request<Detail>(`/api/pipeline/${id}`, { signal })});const [error,setError]=useState<unknown>(null);const [busy,setBusy]=useState(false);const [draft,setDraft]=useState<Record<string,string>>({});const [task,setTask]=useState("");const [snooze,setSnooze]=useState("");const [message,setMessage]=useState<number|null>(null);const [due,setDue]=useState("");const [note,setNote]=useState("");const [contact,setContact]=useState("");const [at,setAt]=useState("");const [expects,setExpects]=useState(false);const o=query.data?.opportunity
- async function save(path:string,body:object,done?:()=>void){if(!o)return;setBusy(true);setError(null);try{await write(`/api/pipeline/${id}${path}`,{revision:o.revision,...body});done?.();await client.invalidateQueries({queryKey:["pipeline"]})}catch(e){setError(e)}finally{setBusy(false)}}
- if(query.isPending)return <p role="status" className="inline-loading">Loading opportunity…</p>;if(!o)return <><ErrorMessage error={query.error}/><Button onClick={()=>void query.refetch()}>Try again</Button></>
- const zone=o.timezone||Intl.DateTimeFormat().resolvedOptions().timeZone
- return <div className="pipeline-detail"><h2>{identity(o)}</h2><p>{o.account_label||o.account_email||"Unknown profile"} · {o.stage||"Not confirmed"} · {o.status}</p><small>Times shown in {zone}</small><ErrorMessage error={error}/>{error instanceof ApiError&&error.status===409&&<Button onClick={()=>void query.refetch()}>Reload latest version</Button>}<section><h3>Next interview</h3>{o.next_interview?<MeetingSummary event={o.next_interview} zone={zone}/>:<p>No upcoming interview confirmed.</p>}</section><section><h3>Next actions</h3>{!(o.actions?.length||o.next_action)&&<p>No action currently suggested.</p>}{(o.actions?.length?o.actions:o.next_action?[o.next_action]:[]).map(a=><div className="pipeline-item" key={a.id}><strong>{a.title}</strong><p>{a.reason}</p><small>{a.responsibility||"Responsibility unknown"} · {date(a.due_at,zone)}{a.suggested?" · Suggested":""}</small><div className="pipeline-buttons">{["done","dismissed"].map(state=><Button key={state} variant="outline" size="sm" disabled={busy} onClick={()=>void save(`/tasks/${encodeURIComponent(a.id)}`,{state})}>{state==="done"?"Mark done":"Dismiss"}</Button>)}</div><details className="pipeline-snooze"><summary>Remind me later</summary><label>Snooze until ({Intl.DateTimeFormat().resolvedOptions().timeZone})<input disabled={busy} type="datetime-local" value={snooze} onChange={e=>setSnooze(e.target.value)}/></label><Button size="sm" variant="outline" disabled={busy||!snooze} onClick={()=>void save(`/tasks/${encodeURIComponent(a.id)}`,{state:"snoozed",snoozed_until:new Date(snooze).toISOString()},()=>setSnooze(""))}>Snooze action</Button></details></div>)}</section>
- <details><summary>Edit opportunity</summary><form className="pipeline-form" onSubmit={e=>{e.preventDefault();if(draft.timezone!==undefined&&!validZone(draft.timezone)){setError(new Error("Enter a valid IANA timezone, such as America/Chicago."));return}void save("",{changes:{...draft,...(draft.response_due!==undefined?{response_due:draft.response_due||null}:{})}},()=>setDraft({}))}}>{([['company','Company'],['role','Role'],['job_url','Job URL'],['application_ref','Application reference (optional)']] as const).map(([key,label])=><label key={key}>{label}<input disabled={busy} type={key==="job_url"?"url":"text"} value={draft[key]??o[key]??""} onChange={e=>setDraft({...draft,[key]:e.target.value})}/></label>)}<label>Timezone (IANA)<input disabled={busy} required placeholder="America/Chicago" value={draft.timezone??o.timezone??Intl.DateTimeFormat().resolvedOptions().timeZone} onChange={e=>setDraft({...draft,timezone:e.target.value})}/></label><label>Employer promised response date (optional)<input disabled={busy} type="date" value={draft.response_due??o.response_due?.slice(0,10)??""} onChange={e=>setDraft({...draft,response_due:e.target.value})}/></label><p>A confirmed employer deadline, in the opportunity timezone. Clear the date to remove it.</p><label>Status<select disabled={busy} value={draft.status??o.status} onChange={e=>setDraft({...draft,status:e.target.value})}>{[...new Set([...statuses,o.status])].map(s=><option key={s}>{s}</option>)}</select></label><label>Confirmed stage<select disabled={busy} value={draft.stage??o.stage??"Not confirmed"} onChange={e=>setDraft({...draft,stage:e.target.value})}>{[...new Set([...stages,o.stage||"Not confirmed"])].map(s=><option key={s}>{s}</option>)}</select></label><p>Outcomes are explicit decisions. Booking and attendance do not change them.</p><Button disabled={busy||!Object.keys(draft).length}>Save changes</Button></form><Button variant="outline" disabled={busy} onClick={()=>void save("",{changes:{archived:!o.archived}})}>{o.archived?"Restore from archive":"Archive opportunity"}</Button><Button variant="ghost" disabled={busy} onClick={()=>void save("",{changes:{pinned:!o.pinned}})}>{o.pinned?"Unpin opportunity":"Pin opportunity"}</Button></details>
- <details><summary>Meetings and attendance ({query.data?.events?.length||0})</summary>{(query.data?.events||[]).map(event=><div className="pipeline-item" key={event.id}><MeetingSummary event={event} zone={zone}/><p>Attendance: {event.attendance||"Unconfirmed"}{event.attendance_needs_review?" · Time changed; review this occurrence":""}</p><label>Record attendance<select aria-label={`Attendance for ${event.title}`} disabled={busy} value={event.attendance_needs_review?"Unconfirmed":event.attendance||"Unconfirmed"} onChange={e=>void save("/attendance",{event_id:event.id,start_at:event.start_at,attendance:e.target.value})}>{["Unconfirmed","Attended","Did not attend"].map(a=><option key={a}>{a}</option>)}</select></label><Button variant="ghost" disabled={busy} onClick={()=>void save("/evidence",{action:"unlink",kind:"event",source_id:event.id})}>Unlink meeting</Button></div>)}</details>
- <details><summary>Tasks ({query.data?.tasks?.length||0})</summary>{(query.data?.tasks||[]).map(t=><div className="pipeline-item" key={t.id}>{t.title} · {t.state||"open"} · {date(t.due_at,zone)}<Button variant="outline" disabled={busy} onClick={()=>void save(`/tasks/${encodeURIComponent(t.id)}`,{state:t.state==="done"?"open":"done"})}>{t.state==="done"?"Reopen":"Mark done"}</Button></div>)}<form className="pipeline-form" onSubmit={e=>{e.preventDefault();void save("/tasks",{title:task.trim(),...(due?{due_at:due}:{})},()=>{setTask("");setDue("")})}}><label>Task title<input disabled={busy} required value={task} onChange={e=>setTask(e.target.value)}/></label><label>Due date (optional)<input disabled={busy} type="date" value={due} onChange={e=>setDue(e.target.value)}/></label><Button disabled={busy||!task.trim()}>Add task</Button></form></details>
- <details><summary>Notes and external contact</summary><form className="pipeline-form" onSubmit={e=>{e.preventDefault();void save("/notes",{text:note.trim()},()=>setNote(""))}}><label>Note<textarea disabled={busy} required value={note} onChange={e=>setNote(e.target.value)}/></label><Button disabled={busy||!note.trim()}>Save note</Button></form><form className="pipeline-form" onSubmit={e=>{e.preventDefault();void save("/contact",{note:contact.trim(),at:new Date(at).toISOString(),expects_reply:expects},()=>{setContact("");setAt("");setExpects(false)})}}><label>Contact time ({Intl.DateTimeFormat().resolvedOptions().timeZone})<input disabled={busy} type="datetime-local" required value={at} onChange={e=>setAt(e.target.value)}/></label><label>Contact note<textarea disabled={busy} required value={contact} onChange={e=>setContact(e.target.value)}/></label><label className="pipeline-checkbox"><input disabled={busy} type="checkbox" checked={expects} onChange={e=>setExpects(e.target.checked)}/>Expecting a reply</label><Button disabled={busy||!contact.trim()||!at}>Log external contact</Button></form></details>
- <details><summary>Sync status</summary>{["calendar","mail"].map(kind=>{const sync=o.sync_freshness?.[kind];return <div className="pipeline-item" key={kind}><h3>{kind==="calendar"?"Calendar":"Mail"}</h3><p>Last successful sync: {sync?.last_success?date(sync.last_success,zone):"Unknown"}</p>{sync?.error&&<p role="status">Latest sync error: {sync.error}</p>}{!sync?.last_success&&<p>Coverage is unknown. Missing evidence does not establish an opportunity outcome or a reply obligation.</p>}</div>})}</details><details><summary>Evidence and chronological history</summary>{(query.data?.sent||[]).length>0&&<section aria-label="Delivery-backed sends"><h3>Sent through OfferPath</h3>{(query.data?.sent||[]).map(sent=><div key={sent.operation} className="pipeline-item"><strong>{sent.label||"Sent through OfferPath"}</strong><p>{date(sent.sent_at,zone)}</p><small>Recorded by OfferPath delivery; separate from manually logged external contact.</small></div>)}</section>}{(query.data?.messages||[]).map(m=><div className="pipeline-item" key={m.id}><strong>{m.title}</strong><p>{date(m.occurred_at,zone)} · {m.from_addr}</p><p>{m.summary}</p><Button variant="outline" onClick={()=>setMessage(m.id)}>Read saved message</Button><Button variant="ghost" disabled={busy} onClick={()=>void save("/evidence",{action:"unlink",kind:"message",source_id:m.id})}>Unlink message</Button></div>)}<ol>{[...(query.data?.history||[])].sort((a,b)=>(a.at||a.created_at||a.occurred_at||"").localeCompare(b.at||b.created_at||b.occurred_at||"")).map((h,i)=><li key={h.id??i}><small>{date(h.at||h.created_at||h.occurred_at,zone)}</small><p>{h.summary||h.text||historyLabel(h.action||h.kind)}</p>{(h.detail??h.data)!=null&&<details><summary>Recorded details</summary><HistoryData value={h.detail??h.data}/></details>}</li>)}</ol></details><AdvancedCorrections opportunity={o} detail={query.data!} busy={busy} save={save}/><Dialog open={message!==null} onOpenChange={open=>{if(!open)setMessage(null)}}>{message!==null&&<MessageDetails id={message}/>}</Dialog></div>
+/** One calm visual language for "where is this process": tone, icon, short name and how far along it is. */
+const STAGE_STEPS = 5
+const STAGE_INFO: Record<string, { label: string; step: number; tone: string; icon: LucideIcon; help: string }> = {
+  screening: { label: "Screen", step: 1, tone: "is-screen", icon: Phone, help: "First conversation with a recruiter" },
+  assessment: { label: "Assessment", step: 2, tone: "is-assess", icon: ClipboardCheck, help: "Take-home or online assessment" },
+  technical: { label: "Technical", step: 3, tone: "is-tech", icon: Code2, help: "Technical, coding or system design interview" },
+  hiring_manager: { label: "Manager", step: 3, tone: "is-tech", icon: Users, help: "Interview with the hiring manager" },
+  final: { label: "Final", step: 4, tone: "is-final", icon: Flag, help: "Final round or onsite" },
+  offer: { label: "Offer", step: 5, tone: "is-offer", icon: Trophy, help: "An offer was made" },
 }
-function MeetingSummary({event,zone}:{event:Meeting;zone:string}){return <div><strong>{event.title}</strong><p>{date(event.start_at,zone)} · {event.stage||"Stage not confirmed"}</p><p>Booking: {event.provider_state||"Unknown"} · {event.temporal||"Timing not confirmed"}</p>{safeUrl(event.meeting_url)&&<a href={safeUrl(event.meeting_url)} target="_blank" rel="noreferrer">Open meeting</a>}</div>}
-function EvidenceReview({opportunities}:{opportunities:Opportunity[]}){
- const client=useQueryClient();const [search,setSearch]=useState("");const [q,setQ]=useState("");const [offset,setOffset]=useState(0);const limit=50
- const targets=useQuery({queryKey:["pipeline","link-targets"],queryFn:async ({ signal }) =>{const results=await Promise.all(["active","closed","archived"].map(view=>request<Listing>(`/api/pipeline?view=${view}`, { signal })));return [...new Map(results.flatMap(r=>r.opportunities||[]).map(o=>[o.id,o])).values()]}})
- const params=new URLSearchParams({q,limit:String(limit),offset:String(offset)})
- const query=useQuery({queryKey:["pipeline","review",q,offset],queryFn:({ signal }) =>request<{items:Evidence[];total:number}>(`/api/pipeline/review?${params}`, { signal })})
- return <div><form className="pipeline-buttons pipeline-review-search" onSubmit={e=>{e.preventDefault();setOffset(0);setQ(search.trim())}}><label>Search evidence<input type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Company, role or title"/></label><Button variant="outline" type="submit">Search evidence</Button></form>{query.isPending&&<p role="status" className="inline-loading">Loading evidence…</p>}<ErrorMessage error={query.error}/>{query.isError&&<Button onClick={()=>void query.refetch()}>Try again</Button>}{query.data&&<p role="status">{query.data.total?`${query.data.items.length?`${offset+1}–${Math.min(offset+query.data.items.length,query.data.total)}`:"0 shown"} of ${query.data.total} items`:"No evidence matches this search."}</p>}{!query.isPending&&!query.isError&&!query.data?.items?.length&&!q&&<p>No evidence awaiting review.</p>}{(query.data?.items||[]).map(item=><ReviewItem key={item.key} item={item} opportunities={targets.data||opportunities} onSaved={()=>{if(query.data?.items.length===1&&offset>0)setOffset(Math.max(0,offset-limit));void client.invalidateQueries({queryKey:["pipeline"]})}}/>)}<nav className="pipeline-buttons" aria-label="Evidence pages"><Button variant="outline" disabled={query.isFetching||offset===0} onClick={()=>setOffset(Math.max(0,offset-limit))}>Previous</Button><Button variant="outline" disabled={query.isFetching||!query.data||offset+limit>=query.data.total} onClick={()=>setOffset(offset+limit)}>Next</Button></nav></div>
-}
-function ReviewItem({item,opportunities,onSaved}:{item:Evidence;opportunities:Opportunity[];onSaved:()=>void}){const write=usePipelineWrite();const [company,setCompany]=useState(item.company||"");const [role,setRole]=useState(item.role||"");const [target,setTarget]=useState("");const [busy,setBusy]=useState(false);const [error,setError]=useState<unknown>(null);async function decide(action:string){setBusy(true);setError(null);try{await write("/api/pipeline/review",{key:item.key,action,...(action==="accept"?{company:company.trim(),...(role.trim()?{role:role.trim()}:{})}:{}),...(action==="link"?{target_id:target,revision:opportunities.find(o=>o.id===target)?.revision}:{})});onSaved()}catch(e){setError(e)}finally{setBusy(false)}}return <article className="pipeline-item"><h3>{item.title}</h3><p>{item.account_label||"Unknown profile"} · {date(item.occurred_at)}</p><p>{item.reason}</p>{(!item.account_id||item.kind==="legacy")&&<p>Reconcile this legacy choice manually by adding or editing its real opportunities, then dismiss this acknowledgment. Legacy choices cannot be accepted or linked as evidence.</p>}{item.legacy_key&&<p>Legacy suggestion{item.legacy_pinned?" · Pinned":""}{item.legacy_hidden?" · Hidden":""}. Review before confirming.</p>}<label>Company<input value={company} onChange={e=>setCompany(e.target.value)}/></label><label>Role (optional)<input value={role} onChange={e=>setRole(e.target.value)}/></label><div className="pipeline-buttons"><Button disabled={busy||!company.trim()||!item.account_id||item.kind==="legacy"} onClick={()=>void decide("accept")}>Accept as new opportunity</Button><Button variant="ghost" disabled={busy} onClick={()=>void decide("dismiss")}>Dismiss evidence</Button></div><label>Link to existing opportunity<select value={target} onChange={e=>setTarget(e.target.value)}><option value="">Choose opportunity</option>{opportunities.filter(o=>o.account_id===item.account_id).map(o=><option key={o.id} value={o.id}>{identity(o)}</option>)}</select></label><Button disabled={busy||!target||item.kind==="legacy"} variant="outline" onClick={()=>void decide("link")}>Confirm link</Button><ErrorMessage error={error}/></article>}
-function AdvancedCorrections({opportunity,detail,busy,save}:{opportunity:Opportunity;detail:Detail;busy:boolean;save:(path:string,body:object,done?:()=>void)=>Promise<void>}){
- const [open,setOpen]=useState(false);const [kind,setKind]=useState("event");const [source,setSource]=useState("");const [merge,setMerge]=useState("");const [confirmed,setConfirmed]=useState(false);const [company,setCompany]=useState("");const [role,setRole]=useState("");const [events,setEvents]=useState<number[]>([]);const [messages,setMessages]=useState<number[]>([]);const [tasks,setTasks]=useState<string[]>([])
- const targets=useQuery({queryKey:["pipeline","correction-targets",opportunity.account_id],enabled:open,queryFn:async ({ signal }) =>{const result=await Promise.all(["active","closed","archived"].map(view=>request<Listing>(`/api/pipeline?view=${view}&account_id=${opportunity.account_id}`, { signal })));return [...new Map(result.flatMap(r=>r.opportunities||[]).filter(o=>o.id!==opportunity.id&&o.account_id===opportunity.account_id).map(o=>[o.id,o])).values()]}})
- const selected=targets.data?.find(o=>o.id===merge)
- const toggle=<T,>(values:T[],value:T)=>values.includes(value)?values.filter(v=>v!==value):[...values,value]
- return <details onToggle={e=>setOpen(e.currentTarget.open)}><summary>Advanced corrections</summary><section><h3>Link or move evidence</h3><form className="pipeline-form" onSubmit={e=>{e.preventDefault();void save("/evidence",{action:"link",kind,source_id:Number(source)})}}><label>Source type<select disabled={busy} value={kind} onChange={e=>setKind(e.target.value)}><option value="event">Meeting</option><option value="message">Message</option></select></label><label>Saved source ID<input disabled={busy} required type="number" min="1" step="1" value={source} onChange={e=>setSource(e.target.value)}/></label><Button disabled={busy||!source}>Confirm evidence link</Button></form></section>
- <section><h3>Merge into this opportunity</h3><p>This retains {identity(opportunity)} and its ID. The selected opportunity’s evidence and tasks move here, and its old ID redirects here. Conflicting outcomes must be resolved explicitly before merging.</p><ErrorMessage error={targets.error}/>{targets.isPending&&open&&<p role="status" className="inline-loading">Loading same-profile opportunities…</p>}<form className="pipeline-form" onSubmit={e=>{e.preventDefault();if(selected)void save("/merge",{source_id:selected.id,source_revision:selected.revision},()=>{setMerge("");setConfirmed(false)})}}><label>Opportunity to merge<select disabled={busy} required value={merge} onChange={e=>{setMerge(e.target.value);setConfirmed(false)}}><option value="">Choose from this profile</option>{(targets.data||[]).map(o=><option key={o.id} value={o.id}>{identity(o)} · {o.status}</option>)}</select></label>{selected&&<p>Source: {selected.status} · {selected.stage}; retained opportunity: {opportunity.status} · {opportunity.stage}.</p>}<label className="pipeline-checkbox"><input disabled={busy} type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>I reviewed both opportunities and want to combine them.</label><Button variant="outline" disabled={busy||!selected||!confirmed}>Confirm merge</Button></form></section>
- <section><h3>Split selected evidence into a new opportunity</h3><p>Only checked items move.</p><form className="pipeline-form" onSubmit={e=>{e.preventDefault();void save("/split",{company:company.trim(),...(role.trim()?{role:role.trim()}:{}),event_ids:events,message_ids:messages,task_ids:tasks},()=>{setCompany("");setRole("");setEvents([]);setMessages([]);setTasks([])})}}><label>New company<input disabled={busy} required maxLength={253} value={company} onChange={e=>setCompany(e.target.value)}/></label><label>New role (optional)<input disabled={busy} maxLength={300} value={role} onChange={e=>setRole(e.target.value)}/></label><fieldset><legend>Evidence to move</legend>{(detail.events||[]).map(event=><label className="pipeline-checkbox" key={`e${event.id}`}><input disabled={busy} type="checkbox" checked={events.includes(event.id)} onChange={()=>setEvents(toggle(events,event.id))}/>Meeting #{event.id}: {event.title} · {date(event.start_at,opportunity.timezone)}</label>)}{(detail.messages||[]).map(message=><label className="pipeline-checkbox" key={`m${message.id}`}><input disabled={busy} type="checkbox" checked={messages.includes(message.id)} onChange={()=>setMessages(toggle(messages,message.id))}/>Message #{message.id}: {message.title}</label>)}{(detail.tasks||[]).map(task=><label className="pipeline-checkbox" key={`t${task.id}`}><input disabled={busy} type="checkbox" checked={tasks.includes(task.id)} onChange={()=>setTasks(toggle(tasks,task.id))}/>Task: {task.title}</label>)}</fieldset><Button variant="outline" disabled={busy||!company.trim()||!(events.length||messages.length||tasks.length)}>Create split opportunity</Button></form></section></details>
+const STAGE_BY_LABEL: Record<string, string> = { Screening: "screening", Assessment: "assessment", Technical: "technical", "Hiring manager": "hiring_manager", "Final round": "final", Offer: "offer", Interview: "interview", Engaged: "engaged" }
+function StageBadge({ stage, compact = false, manual = false }: { stage: string; compact?: boolean; manual?: boolean }) {
+  // Every track starts with a screen; there is no separate "interview" stage.
+  const info = STAGE_INFO[stage] || STAGE_INFO.screening
+  const Icon = info.icon
+  const where = `step ${info.step} of ${STAGE_STEPS}`
+  return <span className={`pb-stage ${info.tone}${compact ? " is-compact" : ""}`} title={`${info.help}${manual ? " · set by you" : ""}`} aria-label={`Stage: ${info.label}, ${where}`}>
+    <Icon size={12} aria-hidden="true" /><span className="pb-stage-name">{info.label}</span>
+    {!compact && <span className="pb-stage-track" aria-hidden="true">{Array.from({ length: STAGE_STEPS }, (_, i) => <i key={i} className={i < info.step ? "is-on" : ""} />)}</span>}
+  </span>
 }
 
-function historyLabel(kind?:string){const names:Record<string,string>={created:"Opportunity created",updated:"Opportunity updated",attendance:"Attendance recorded",note:"Note added",contact:"External contact logged",task:"Task added",task_updated:"Task updated",linked:"Evidence linked",unlinked:"Evidence unlinked",merged_into:"Merged into another opportunity",merged_from:"Opportunity merged here",split_to:"Evidence moved to a new opportunity",split_from:"Created from selected evidence"};return kind?names[kind]||kind.replaceAll("_"," "):"Opportunity updated"}
-function HistoryData({value}:{value:unknown}){if(typeof value==="string")return <p>{value}</p>;if(!value||typeof value!=="object")return null;return <dl className="pipeline-audit">{Object.entries(value).filter(([key])=>!["operation","revision"].includes(key)).map(([key,item])=><div key={key}><dt>{key.replaceAll("_"," ")}</dt><dd>{item&&typeof item==="object"?<HistoryData value={item}/>:String(item??"Not set")}</dd></div>)}</dl>}
+const dayKey = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: zone(), year: "numeric", month: "2-digit", day: "2-digit" }).format(d)
+/** How close a meeting is: drives the strongest badge on the row. */
+function meetingUrgency(meeting: Meeting | null | undefined): "now" | "today" | "tomorrow" | null {
+  if (!meeting?.start_at || meeting.state === "cancelled") return null
+  if (meeting.state === "in_progress") return "now"
+  const start = new Date(meeting.start_at)
+  if (start.getTime() - Date.now() <= 15 * 60_000 && start.getTime() > Date.now()) return "now"
+  const key = dayKey(start)
+  return key === dayKey(new Date()) ? "today" : key === dayKey(new Date(Date.now() + 86400000)) ? "tomorrow" : null
+}
+const daysLeft = (value: string) => Math.max(0, Math.ceil((new Date(value).getTime() - Date.now()) / 86400000))
+const meetingTime = (value: string | null) => when(value, { hour: "numeric", minute: "2-digit" })
+/** Where the meeting happens, without dumping a raw link or invitation text into the row. */
+function meetingPlace(meeting: Meeting) {
+  const text = (meeting.location || "").trim()
+  const link = meeting.meeting_url || (/^https?:\/\//i.test(text) ? text : "")
+  if (link) {
+    const host = (() => { try { return new URL(link).hostname } catch { return "" } })()
+    return /zoom\./.test(host) ? "Zoom" : /teams\.(microsoft|live)/.test(host) ? "Microsoft Teams" : /meet\.google/.test(host) ? "Google Meet" : /webex/.test(host) ? "Webex" : "Online meeting"
+  }
+  if (text && text.length <= 48 && !/click|join|link/i.test(text)) return text
+  return text ? "Online meeting" : "On the calendar"
+}
+const meetingTitle = (meeting: Meeting) => meeting.stage === "Interview" ? "Interview" : `${meeting.stage} interview`
+
+function Timing({ action, meeting: shown, opp }: { action: Action | null; meeting?: Meeting | null; opp?: Opportunity }) {
+  // A Join action is about the interview itself: show how close it is, not a "due" time.
+  const meeting = action?.type === "join" ? opp?.next_interview : shown
+  if (action?.type === "join") action = null
+  if (action?.timing === "overdue") return <span className="pb-badge is-danger"><Clock3 size={12} aria-hidden="true" />Overdue · {when(action.due_at, { month: "short", day: "numeric" })}</span>
+  if (action?.timing === "due_soon") return <span className="pb-badge is-warning"><Clock3 size={12} aria-hidden="true" />Due {relativeDay(action.due_at)}</span>
+  const urgency = meetingUrgency(meeting)
+  if (urgency === "now") return <span className="pb-badge is-live"><span className="pb-pulse" aria-hidden="true" />{meeting?.state === "in_progress" ? "Happening now" : `Starts ${meetingTime(meeting!.start_at)}`}</span>
+  if (urgency === "today") return <span className="pb-badge is-today"><CalendarDays size={12} aria-hidden="true" />Today · {meetingTime(meeting!.start_at)}</span>
+  if (urgency === "tomorrow") return <span className="pb-badge is-tomorrow"><CalendarDays size={12} aria-hidden="true" />Tomorrow · {meetingTime(meeting!.start_at)}</span>
+  if (action?.timing === "later") return <span className="pb-timing"><Clock3 size={13} aria-hidden="true" />Due {when(action.due_at, { month: "short", day: "numeric" })}</span>
+  if (meeting?.start_at) return <span className="pb-timing"><CalendarDays size={13} aria-hidden="true" />{relativeDay(meeting.start_at)}</span>
+  if (opp?.outcome === "no_response") return <span className="pb-badge is-closed">No response</span>
+  if (opp?.outcome === "rejected") return <span className="pb-badge is-closed">Rejected</span>
+  if (opp?.outcome_label) return <span className="pb-badge is-closed">{opp.outcome_label}</span>
+  if (opp?.awaiting_reply_until && !action) {
+    const left = daysLeft(opp.awaiting_reply_until)
+    return <span className={`pb-badge ${left <= 3 ? "is-warning" : "is-waiting"}`} title={`With no reply by ${when(opp.awaiting_reply_until, { month: "short", day: "numeric" })}, this track ends as No response${opp.awaiting_after_final ? " (final rounds wait 30 days)" : ""}.`}>
+      <Clock3 size={12} aria-hidden="true" />{left === 0 ? "Reply due today" : `Reply due in ${left}d`}</span>
+  }
+  if (action?.suggested) return <span className="pb-timing is-quiet">Suggested</span>
+  return <span className="pb-timing is-quiet">No deadline</span>
+}
+
+/** The one contextual action a row offers: open the source email, or join a valid meeting. */
+function ActionButton({ action, opp, onOpenMessage, onInspect }: { action: Action | null; opp: Opportunity; onOpenMessage: (id: number) => void; onInspect: () => void }) {
+  const meeting = opp.next_interview
+  const hot = meetingUrgency(meeting) === "now" || meetingUrgency(meeting) === "today"
+  if (action?.type === "join" && meeting?.meeting_url) return <Button asChild size="sm" variant={hot ? "default" : "outline"}><a href={meeting.meeting_url} target="_blank" rel="noopener noreferrer" onClick={event => event.stopPropagation()}>Join<ExternalLink size={13} aria-hidden="true" /></a></Button>
+  if (action && action.trigger_kind !== "event") {
+    const label = action.type === "schedule" ? "Schedule" : action.type === "assessment" ? "Open" : action.type === "reply" ? "Reply" : action.type === "review_offer" ? "Review" : "Open"
+    return <Button size="sm" variant="outline" onClick={event => { event.stopPropagation(); onOpenMessage(action.trigger_source_id) }} title="Open the email this action comes from">{label}</Button>
+  }
+  if (!action && meeting?.meeting_url) return <Button asChild size="sm" variant={hot ? "default" : "outline"}><a href={meeting.meeting_url} target="_blank" rel="noopener noreferrer" onClick={event => event.stopPropagation()}>Join<ExternalLink size={13} aria-hidden="true" /></a></Button>
+  return <Button size="sm" variant="ghost" onClick={event => { event.stopPropagation(); onInspect() }}>Details</Button>
+}
+
+function Row({ opp, alias, selected, onSelect, onOpenMessage, mode }: { opp: Opportunity; alias: string; selected: boolean; onSelect: () => void; onOpenMessage: (id: number) => void; mode: "action" | "interview" | "status" }) {
+  const action = mode === "interview" ? null : opp.next_action
+  const meeting = opp.next_interview
+  const headline = mode === "interview" && meeting ? meetingTitle(meeting) : action ? action.title : opp.outcome === "no_response" ? "No reply after the last interview" : opp.outcome_label || (opp.condition === "inactive" ? "No recent activity" : meeting ? meetingTitle(meeting) : opp.awaiting_reply_until ? "Waiting for a reply" : "Waiting on the employer")
+  const detail = mode === "interview" && meeting ? meetingPlace(meeting) : action ? action.reason : opp.awaiting_reply_until && !opp.outcome ? `Ends as No response ${when(opp.awaiting_reply_until, { month: "short", day: "numeric" })}${opp.awaiting_after_final ? " · final round" : ""}` : opp.outcome_label ? `Since ${when(opp.last_activity_at, { month: "short", day: "numeric" })}` : `Last activity ${when(opp.last_activity_at, { month: "short", day: "numeric" })}`
+  return <li className={`pb-row${selected ? " is-selected" : ""}${opp.tracked ? "" : " is-excluded"}${meetingUrgency(meeting) === "now" ? " is-live" : meetingUrgency(meeting) === "today" ? " is-today" : action?.timing === "overdue" ? " is-overdue" : ""}`}>
+    <button type="button" className="pb-row-main" aria-current={selected ? "true" : undefined} onClick={onSelect} aria-label={`${opp.company}${opp.role ? `, ${opp.role}` : ""}, ${opp.candidate}`}>
+      <span className="pb-mark" aria-hidden="true">{(opp.company || "?").charAt(0).toUpperCase()}</span>
+      <span className="pb-identity"><strong>{opp.company}</strong><small><span className="pb-stage-mini"><StageBadge stage={opp.stage} compact /></span><span className="pb-role">{opp.role || "Role not stated"}</span></small></span>
+      <span className="pb-candidate" title={opp.candidate_email}><UserRound size={13} aria-hidden="true" />{alias}</span>
+      <StageBadge stage={opp.stage} manual={opp.stage_source === "manual"} />
+      <span className="pb-next"><strong>{headline}</strong><small>{detail}</small></span>
+      <Timing action={action} meeting={mode === "action" ? null : meeting} opp={opp} />
+    </button>
+    <span className="pb-row-action"><ActionButton action={action} opp={opp} onOpenMessage={onOpenMessage} onInspect={onSelect} /></span>
+  </li>
+}
+
+function Section({ icon, title, note, count, children, tone }: { icon: ReactNode; title: string; note: string; count: number; children: ReactNode; tone?: string }) {
+  return <section className={`pb-section${tone ? ` ${tone}` : ""}`} aria-label={title}>
+    <header><span className="pb-section-icon" aria-hidden="true">{icon}</span><h2>{title}</h2><span className="pb-count">{count}</span><p>{note}</p></header>
+    <ul>{children}</ul>
+  </section>
+}
+
+export default function InterviewPipelinePage() {
+  const client = useQueryClient()
+  const toast = useToast()
+  const [view, setView] = usePageState("interview-pipeline-board", "view", "needs_action", v => VIEWS.some(([id]) => id === v))
+  const [mode, setMode] = usePageState("interview-pipeline-board", "companies", "tracked", v => MODES.some(([id]) => id === v))
+  const [account, setAccount] = usePageState("interview-pipeline-board", "account", "")
+  const [q, setQ] = usePageState("interview-pipeline-board", "q", "")
+  const [selected, setSelected] = useState<string | null>(null)
+  const [messageId, setMessageId] = useState<number | null>(null)
+  const [reviewOpen, setReviewOpen] = useState(false)
+  const [search, setSearch] = useState(q)
+  useEffect(() => { const timer = setTimeout(() => setQ(search.trim()), 250); return () => clearTimeout(timer) }, [search])
+  const params = new URLSearchParams({ companies: mode, ...(account ? { account_id: account } : {}), ...(q ? { q } : {}) })
+  const query = useQuery({ queryKey: ["pipeline-board", params.toString()], queryFn: ({ signal }) => request<Board>(`/api/pipeline-board?${params}`, { signal }), refetchInterval: 60_000, placeholderData: previous => previous })
+  const data = query.data
+  const aliases = useMemo(() => accountAliases(data?.accounts || []), [data?.accounts])
+  const listRef = useRef<HTMLDivElement>(null)
+  const rows = (data?.opportunities || []).filter(o => o.views.includes(view))
+  const current = data?.opportunities.find(o => o.id === selected) || null
+  const refresh = () => client.invalidateQueries({ queryKey: ["pipeline-board"] })
+  const searchRef = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => { if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") { event.preventDefault(); searchRef.current?.focus() } }
+    window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey)
+  }, [])
+
+  const upcomingRows = view === "needs_action" ? (data?.opportunities || []).filter(o => o.views.includes("upcoming") && !o.views.includes("needs_action")) : []
+  const emptyText = !data ? "" : q || account ? "No opportunities match these filters." : mode === "excluded" ? "No opportunities at excluded companies." : view === "needs_action" ? "You're caught up. Nothing needs your attention right now." : view === "upcoming" ? "No interviews are scheduled." : view === "offers" ? "No offers to review." : "No opportunities in this view."
+  const [, viewLabel, ViewIcon] = VIEWS.find(([id]) => id === view) || VIEWS[0]
+  const rowMode = (v: string) => v === "upcoming" ? "interview" : v === "needs_action" ? "action" : "status"
+
+  return <div className="page-wrap pb-page">
+    <header className="pb-head">
+      <div><h1>Interview pipeline</h1><p>Recruitment processes built from your emails and interview calendar.</p></div>
+      {data && data.exceptions.length > 0 && <Button variant="outline" size="sm" onClick={() => setReviewOpen(true)}><Sparkles size={15} aria-hidden="true" />Review evidence<span className="pb-count">{data.exceptions.length}</span></Button>}
+    </header>
+    <div className="pb-toolbar">
+      <div className="pb-tabs" role="tablist" aria-label="Pipeline views">{VIEWS.map(([id, label, Icon]) => <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => setView(id)}><Icon size={15} aria-hidden="true" />{label}<span className="pb-count">{data?.counts[id] ?? "–"}</span></button>)}</div>
+      <div className="pb-modes" role="group" aria-label="Company feedback"><span className="pb-modes-label" title="Companies with warning feedback from any admin are excluded. Change feedback from an interview's details on the Interview calendar.">Company feedback</span>
+        {MODES.map(([id, label]) => <button key={id} type="button" aria-pressed={mode === id} onClick={() => setMode(id)}>{label} ({data?.company_counts[id] ?? "–"})</button>)}</div>
+    </div>
+    <div className="pb-filters">
+      <label className="pb-search"><Search size={15} aria-hidden="true" /><input ref={searchRef} type="search" aria-label="Search company, role or candidate" placeholder="Search company, role or candidate…" value={search} onChange={e => setSearch(e.target.value)} /><kbd>Ctrl K</kbd></label>
+      <span className="od-select"><select aria-label="Profile" value={account} onChange={e => setAccount(e.target.value)}><option value="">All profiles</option>{data?.accounts.map(a => <option key={a.id} value={a.id}>{a.label}</option>)}</select></span>
+      {query.isFetching && data && <span className="pb-updating" role="status">Updating…</span>}
+    </div>
+    {data?.system.map(note => <p key={note.kind} className="pb-system" role="status"><AlertTriangle size={14} aria-hidden="true" />{note.text}</p>)}
+    {query.error && !data ? <div className="pb-empty" role="alert"><strong>Could not load the pipeline.</strong><span>{query.error.message}</span><Button size="sm" variant="outline" onClick={() => void query.refetch()}>Try again</Button></div>
+      : !data ? <Loading label="Building the pipeline from your evidence…" />
+      : <div className={`pb-body${current ? " has-inspector" : ""}`}>
+        <div className="pb-list" ref={listRef}>
+          {rows.length === 0 && upcomingRows.length === 0 ? <div className="pb-empty"><Check size={20} aria-hidden="true" /><strong>{emptyText}</strong>{view === "needs_action" && !q && !account && mode === "tracked" && <span>{data.counts.in_progress} opportunities are in progress. <button type="button" className="pb-link" onClick={() => setView("in_progress")}>View them</button></span>}</div> : <>
+            {rows.length > 0 && <Section icon={<ViewIcon size={16} />} title={viewLabel} count={rows.length} tone={view === "needs_action" ? "is-attention" : undefined}
+              note={view === "needs_action" ? "Items that need your attention, most urgent first." : view === "upcoming" ? "Scheduled interviews, soonest first." : view === "closed" ? "Processes with a final outcome." : view === "offers" ? "Offers that are still open." : view === "in_progress" ? "Open processes with recent activity." : "Every recruitment process in these filters."}>
+              {(view === "upcoming" ? [...rows].sort((a, b) => (a.next_interview?.start_at || "").localeCompare(b.next_interview?.start_at || "")) : rows).map(o => <Row key={o.id} opp={o} alias={aliases[o.account_id] || o.candidate} selected={o.id === selected} onSelect={() => setSelected(o.id === selected ? null : o.id)} onOpenMessage={setMessageId} mode={rowMode(view)} />)}
+            </Section>}
+            {upcomingRows.length > 0 && <Section icon={<CalendarDays size={16} />} title="Upcoming interviews" count={upcomingRows.length} note="Scheduled interviews with nothing for you to do yet.">
+              {[...upcomingRows].sort((a, b) => (a.next_interview?.start_at || "").localeCompare(b.next_interview?.start_at || "")).map(o => <Row key={o.id} opp={o} alias={aliases[o.account_id] || o.candidate} selected={o.id === selected} onSelect={() => setSelected(o.id === selected ? null : o.id)} onOpenMessage={setMessageId} mode="interview" />)}
+            </Section>}
+          </>}
+          <p className="pb-foot">Showing {rows.length + upcomingRows.length} of {data.counts.all} opportunities · <Link to="/interview-processes/manual">Manual opportunities</Link></p>
+        </div>
+        {current && <Inspector opp={current} siblings={(data?.opportunities || []).filter(o => o.account_id === current.account_id && o.id !== current.id)} alias={aliases[current.account_id] || current.candidate} onClose={() => setSelected(null)} onOpenMessage={setMessageId} onChanged={refresh} toast={toast} />}
+      </div>}
+    <Dialog open={messageId !== null} onOpenChange={open => { if (!open) setMessageId(null) }}>{messageId !== null && <MessageDetails id={messageId} />}</Dialog>
+    {reviewOpen && data && <ReviewEvidence items={data.exceptions} opportunities={data.opportunities} onClose={() => setReviewOpen(false)} onChanged={refresh} onOpenMessage={setMessageId} />}
+  </div>
+}
+
+const HISTORY_FIELDS: Record<string, string> = { stage: "Stage", outcome: "Outcome", company: "Company name", merged_into: "Merge" }
+function historyText(h: { kind: string; data: Record<string, string> }) {
+  const d = h.data
+  if (h.kind === "action") return `Action ${d.state === "open" ? "restored" : d.state}`
+  if (h.kind === "merge") return "Another opportunity was merged into this one"
+  if (h.kind === "evidence") return d.decision === "link" ? "Evidence linked" : "Evidence marked not relevant"
+  if (h.kind === "correction") {
+    const field = HISTORY_FIELDS[d.field] || d.field
+    if (d.field === "merged_into") return d.value ? "Merged into another opportunity" : "Merge undone"
+    return d.value ? `${field} set to “${STAGES.find(s => s[0] === d.value)?.[1] || OUTCOMES.find(s => s[0] === d.value)?.[1] || d.value}”` : `${field} returned to the evidence`
+  }
+  return h.kind
+}
+
+function Inspector({ opp, siblings, alias, onClose, onOpenMessage, onChanged, toast }: { opp: Opportunity; siblings: Opportunity[]; alias: string; onClose: () => void; onOpenMessage: (id: number) => void; onChanged: () => void; toast: ReturnType<typeof useToast> }) {
+  const [tab, setTab] = useState<"timeline" | "interviews" | "notes" | "history">("timeline")
+  const [note, setNote] = useState("")
+  const renamed = opp.company_source === "manual" ? opp.company : ""
+  const [name, setName] = useState(renamed)
+  const [mergeTarget, setMergeTarget] = useState("")
+  useEffect(() => { setName(opp.company_source === "manual" ? opp.company : ""); setMergeTarget("") }, [opp.id, opp.company, opp.company_source])
+  const extras = useQuery({ queryKey: ["pipeline-extras", opp.id], queryFn: ({ signal }) => request<{ notes: { id: number; text: string; at: string }[]; history: { at: string; kind: string; data: Record<string, string> }[] }>(`/api/pipeline-board/${opp.id}/extras`, { signal }) })
+  const post = useMutation({
+    mutationFn: ({ url, body }: { url: string; body: unknown }) => request(url, { method: "POST", body: JSON.stringify(body) }),
+    onSuccess: () => { onChanged(); void extras.refetch() },
+    onError: (error: Error) => toast(error.message, "error"),
+  })
+  const act = (action: Action, state: string, until?: string) => post.mutate({ url: `/api/pipeline-board/actions/${action.id}`, body: { opportunity_id: opp.id, state, until } })
+  const fix = (field: "stage" | "outcome" | "company" | "merged_into", value: string, current: string, target = opp.id) => post.mutate({ url: `/api/pipeline-board/${target}/correction`, body: { field, value, expected: current } })
+  const primary = opp.next_action
+  const others = opp.all_actions.filter(a => a.id !== primary?.id)
+  const stageFix = opp.stage_source === "manual" ? opp.stage : ""
+  const outcomeFix = opp.outcome_source === "manual" ? opp.outcome || "open" : ""
+  const [confirmReject, setConfirmReject] = useState(false)
+  useEffect(() => { setConfirmReject(false) }, [opp.id])
+  useEffect(() => { if (!confirmReject) return; const t = window.setTimeout(() => setConfirmReject(false), 5000); return () => window.clearTimeout(t) }, [confirmReject])
+  const closed = opp.condition === "closed"
+  // Rejecting is the admin's decision; reopening returns to the evidence (or overrides an evidence-based ending).
+  const reject = () => { if (!confirmReject) { setConfirmReject(true); return } setConfirmReject(false); fix("outcome", "rejected", outcomeFix) }
+  const reopen = () => fix("outcome", opp.outcome_source === "manual" ? "" : "open", outcomeFix)
+  useEffect(() => { setTab("timeline") }, [opp.id])
+  return <aside className="pb-inspector" aria-label={`${opp.company} details`}>
+    <header className="pb-insp-head">
+      <span className="pb-mark is-large" aria-hidden="true">{opp.company.charAt(0).toUpperCase()}</span>
+      <div><h2>{opp.company}</h2><p>{opp.role || "Role not stated"}</p></div>
+      <Button variant="ghost" size="icon" aria-label="Close details" onClick={onClose}><PanelRightClose size={17} /></Button>
+    </header>
+    {opp.conflict && <p className="pb-system"><AlertTriangle size={14} aria-hidden="true" />{opp.conflict}</p>}
+    {primary ? <div className={`pb-next-card${primary.timing === "overdue" ? " is-overdue" : ""}`}>
+      <span className="pb-eyebrow"><Zap size={13} aria-hidden="true" />Next action{primary.suggested ? " · suggested" : ""}</span>
+      <strong>{primary.title}</strong><p>{primary.reason}</p>
+      <div className="pb-next-actions"><ActionButton action={primary} opp={opp} onOpenMessage={onOpenMessage} onInspect={() => {}} />
+        <Button size="sm" variant="ghost" disabled={post.isPending} onClick={() => act(primary, "done")}>Mark done</Button>
+        <Button size="sm" variant="ghost" disabled={post.isPending} onClick={() => act(primary, "snoozed", new Date(Date.now() + 86400000).toISOString())}>Snooze 1 day</Button>
+        <Button size="sm" variant="ghost" disabled={post.isPending} onClick={() => act(primary, "dismissed")}>Dismiss</Button></div>
+      <Timing action={primary} />
+    </div> : <div className="pb-next-card is-quiet"><span className="pb-eyebrow">Next action</span><strong>{!opp.tracked ? "Not tracked: warning feedback for this company" : opp.outcome === "no_response" ? "Ended: no reply after the last interview" : opp.outcome_label || (opp.condition === "inactive" ? "No recent activity" : opp.awaiting_reply_until ? "Waiting for a reply" : "Waiting on the employer")}</strong>
+      {opp.awaiting_reply_until && !opp.outcome && <Timing action={null} opp={opp} />}
+      <p>{!opp.tracked ? `${opp.suppressed_actions} action${opp.suppressed_actions === 1 ? " is" : "s are"} suppressed. Interviews and history are kept.`
+        : opp.outcome === "no_response" ? "No email or interview followed for 14 days (30 after a final round). A new interview reopens it; you can also set the outcome below."
+        : opp.awaiting_reply_until ? `With no reply by ${when(opp.awaiting_reply_until, { weekday: "short", month: "short", day: "numeric" })}, this ends as No response${opp.awaiting_after_final ? ". Final rounds get 30 days" : ""}.`
+        : "Nothing for you to do right now."}</p></div>}
+    <div className="pb-outcome-bar">
+      {closed ? <>
+        <span>Ended: <strong>{opp.outcome_label}</strong>{opp.outcome_source === "manual" ? " · set by you" : ""}</span>
+        <Button size="sm" variant="outline" disabled={post.isPending} onClick={reopen}>Reopen track</Button>
+      </> : <>
+        <span>{confirmReject ? "Close this track as rejected? Its actions stop." : "Heard back with a no?"}</span>
+        {confirmReject && <Button size="sm" variant="ghost" onClick={() => setConfirmReject(false)}>Cancel</Button>}
+        <Button size="sm" variant="outline" className={`pb-reject${confirmReject ? " is-confirm" : ""}`} disabled={post.isPending} onClick={reject}>
+          <X size={14} aria-hidden="true" />{confirmReject ? "Confirm rejected" : "Mark rejected"}</Button>
+      </>}
+    </div>
+    <dl className="pb-facts">
+      <div><dt>Candidate</dt><dd title={opp.candidate}>{alias}</dd></div>
+      <div><dt>Account</dt><dd title={opp.candidate_email}>{opp.candidate_email}</dd></div>
+      <div><dt>Stage</dt><dd className="pb-stage-dd"><StageBadge stage={opp.stage} manual={opp.stage_source === "manual"} />{opp.stage_source === "manual" ? <small>set by you</small> : null}</dd></div>
+      <div><dt>Outcome</dt><dd>{opp.outcome_label || "Open"}{opp.outcome_source === "manual" ? " · set by you" : ""}{opp.reopened ? " · reopened by new activity" : ""}</dd></div>
+      <div><dt>Tracking</dt><dd><span className={`pb-chip ${opp.tracked ? "is-on" : "is-off"}`}>{opp.tracked ? "Tracked" : "Excluded"}</span></dd></div>
+      <div><dt>Last activity</dt><dd>{when(opp.last_activity_at)}</dd></div>
+    </dl>
+    {others.length > 0 && <div className="pb-other-actions"><h3>Other actions</h3><ul>{others.map(a => <li key={a.id}><span>{a.title}{a.state !== "open" ? ` · ${a.state}` : ""}</span>{a.state === "open" ? <Button size="sm" variant="ghost" onClick={() => act(a, "done")}>Mark done</Button> : <Button size="sm" variant="ghost" onClick={() => act(a, "open")}>Restore</Button>}</li>)}</ul></div>}
+    <div className="pb-insp-tabs" role="tablist" aria-label="Opportunity details">
+      {([["timeline", `Timeline (${opp.timeline.length})`], ["interviews", `Interviews (${opp.interviews.length})`], ["notes", `Notes (${extras.data?.notes.length ?? 0})`], ["history", "History"]] as const).map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>{label}</button>)}
+    </div>
+    <div className="pb-insp-panel" role="tabpanel">
+      {tab === "timeline" && <ol className="pb-timeline">{opp.timeline.map(e => <li key={e.key}>
+        <span className="pb-tl-icon" aria-hidden="true">{e.source === "calendar" ? <CalendarDays size={14} /> : <Mail size={14} />}</span>
+        <div><strong>{e.label}</strong><small>{e.source === "email" ? <button type="button" className="pb-link" onClick={() => onOpenMessage(e.source_id)}>{e.title}</button> : e.title}</small></div>
+        <time dateTime={e.at || undefined}>{when(e.at)}</time></li>)}</ol>}
+      {tab === "interviews" && (opp.interviews.length ? <ul className="pb-meetings">{opp.interviews.map(m => <li key={m.id}><div><strong><StageBadge stage={STAGE_BY_LABEL[m.stage] || "screening"} compact /></strong><small>{when(m.start_at, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</small></div>
+          <span className={`pb-chip is-${m.state}`}>{m.state === "elapsed" ? "Took place?" : m.state === "in_progress" ? "Now" : m.state === "cancelled" ? "Cancelled" : "Scheduled"}</span>
+          {m.meeting_url && m.state !== "cancelled" && m.state !== "elapsed" && <a className="pb-link" href={m.meeting_url} target="_blank" rel="noopener noreferrer">Join<ExternalLink size={12} aria-hidden="true" /></a>}</li>)}</ul>
+        : <p className="pb-muted">No interviews on the calendar yet.</p>)}
+      {tab === "notes" && <div className="pb-notes">
+        <form onSubmit={e => { e.preventDefault(); if (note.trim()) post.mutate({ url: `/api/pipeline-board/${opp.id}/notes`, body: { text: note } }, { onSuccess: () => setNote("") }) }}>
+          <textarea aria-label="Add a note" rows={2} maxLength={4000} value={note} onChange={e => setNote(e.target.value)} placeholder="Add a note for this opportunity" />
+          <Button size="sm" disabled={!note.trim() || post.isPending}>Save note</Button></form>
+        <ul>{extras.data?.notes.map(n => <li key={n.id}><p>{n.text}</p><time>{when(n.at)}</time></li>)}</ul>
+      </div>}
+      {tab === "history" && (extras.data?.history.length ? <ul className="pb-history">{extras.data.history.map((h, i) => <li key={i}><span>{historyText(h)}</span><time>{when(h.at)}</time></li>)}</ul>
+        : <p className="pb-muted">No decisions recorded yet. Corrections, merges and action changes appear here.</p>)}
+    </div>
+    <details className="pb-corrections"><summary>Correct this opportunity</summary>
+      <label>Stage<span className="od-select"><select value={stageFix} disabled={post.isPending} onChange={e => fix("stage", e.target.value, stageFix)}>{STAGES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></span></label>
+      <label>Outcome<span className="od-select"><select value={outcomeFix} disabled={post.isPending} onChange={e => fix("outcome", e.target.value, outcomeFix)}>{OUTCOMES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></span></label>
+      <form className="pb-fix-row" onSubmit={e => { e.preventDefault(); if (name.trim() !== renamed) fix("company", name.trim(), renamed) }}>
+        <label htmlFor={`pb-name-${opp.id}`}>Company name</label>
+        <input id={`pb-name-${opp.id}`} value={name} maxLength={120} placeholder={opp.company} onChange={e => setName(e.target.value)} />
+        <Button size="sm" variant="outline" disabled={post.isPending || name.trim() === renamed}>{name.trim() || !renamed ? "Rename" : "Use calendar name"}</Button>
+      </form>
+      {siblings.length > 0 && <div className="pb-fix-row">
+        <label htmlFor={`pb-merge-${opp.id}`}>Same process as</label>
+        <span className="od-select"><select id={`pb-merge-${opp.id}`} value={mergeTarget} onChange={e => setMergeTarget(e.target.value)}><option value="">Choose opportunity…</option>{siblings.map(o => <option key={o.id} value={o.id}>{o.company} · {o.role || "role not stated"}</option>)}</select></span>
+        <Button size="sm" variant="outline" disabled={!mergeTarget || post.isPending} onClick={() => fix("merged_into", mergeTarget, "")}>Merge</Button>
+      </div>}
+      {opp.merged_from?.length ? <ul className="pb-merged">{opp.merged_from.map(m => <li key={m.id}><span>Merged in: {m.company}{m.role ? ` · ${m.role}` : ""}</span>
+        <Button size="sm" variant="ghost" disabled={post.isPending} onClick={() => fix("merged_into", "", opp.id, m.id)}>Undo merge</Button></li>)}</ul> : null}
+      <p className="pb-muted">Your correction holds until newer evidence arrives. To stop tracking this company, give it warning feedback on the Interview calendar.</p>
+    </details>
+  </aside>
+}
+
+function ReviewEvidence({ items, opportunities, onClose, onChanged, onOpenMessage }: { items: Exception_[]; opportunities: Opportunity[]; onClose: () => void; onChanged: () => void; onOpenMessage: (id: number) => void }) {
+  const toast = useToast()
+  const [choice, setChoice] = useState<Record<string, string>>({})
+  const decide = useMutation({
+    mutationFn: ({ key, decision, opportunity_id }: { key: string; decision: string; opportunity_id?: string }) => request(`/api/pipeline-board/evidence/${encodeURIComponent(key)}`, { method: "POST", body: JSON.stringify({ decision, opportunity_id }) }),
+    onSuccess: onChanged, onError: (error: Error) => toast(error.message, "error"),
+  })
+  const name = (id: string) => { const o = opportunities.find(x => x.id === id); return o ? `${o.company} · ${o.role || "role not stated"}` : id }
+  return <div className="pb-review" role="dialog" aria-modal="false" aria-label="Review evidence">
+    <header><div><h2>Review evidence</h2><p>These couldn't be matched to one opportunity automatically. Nothing was guessed.</p></div><Button variant="ghost" size="icon" aria-label="Close review" onClick={onClose}><X size={17} /></Button></header>
+    <ul>{items.map(x => <li key={x.key}>
+      <div><strong>{x.company}{x.role ? ` · ${x.role}` : ""}</strong><small>{x.reason} · {x.candidate} · {when(x.at)}</small>
+        {x.kind !== "event" && <button type="button" className="pb-link" onClick={() => onOpenMessage(x.source_id)}>{x.title}</button>}</div>
+      <div className="pb-review-actions">
+        {x.candidates.length > 0 && <span className="od-select"><select aria-label={`Opportunity for ${x.title}`} value={choice[x.key] || ""} onChange={e => setChoice(c => ({ ...c, [x.key]: e.target.value }))}><option value="">Choose opportunity…</option>{x.candidates.map(id => <option key={id} value={id}>{name(id)}</option>)}</select></span>}
+        {x.candidates.length > 0 && <Button size="sm" variant="outline" disabled={!choice[x.key] || decide.isPending} onClick={() => decide.mutate({ key: x.key, decision: "link", opportunity_id: choice[x.key] })}>Link</Button>}
+        <Button size="sm" variant="ghost" disabled={decide.isPending} onClick={() => decide.mutate({ key: x.key, decision: "dismiss" })}>Not relevant</Button>
+      </div></li>)}</ul>
+  </div>
+}

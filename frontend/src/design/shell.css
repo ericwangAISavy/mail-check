@@ -7,8 +7,7 @@
 
  /* Global header */
  :root body .app-header { background:var(--background); border:0; border-image:none; box-shadow:none; backdrop-filter:none; }
- :root body .app-frame .app-header .brand-lockup { gap:9px; }
- :root body .app-frame .app-header .brand-mark { width:24px; height:24px; filter:none; box-shadow:none; }
+ .app-header .header-brand-content { display:inline-flex; align-items:center; gap:4px; }
  :root body .app-frame .app-header .brand-word { font-size:15.5px; font-weight:650; font-style:normal; letter-spacing:-.025em; }
  :root body .app-frame .app-header .brand-word span { font-weight:650; color:var(--primary); text-shadow:none; }
  :root body .app-frame .app-header .crumb { gap:7px; font-size:13px; }

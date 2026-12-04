@@ -100,3 +100,11 @@
  :root body .app-frame .triage-page .triage-split { display:block; }
 }
 @media screen and (forced-colors:active) { :root body .app-frame .triage-split .mail-row.mail-selected { outline:2px solid Highlight; outline-offset:-2px; } }
+
+/* Unclassified mail: a quiet chip among the header tools. */
+:root body .app-frame .triage-waiting { display:inline-flex; align-items:center; gap:6px; height:28px; padding:0 3px 0 10px; border:1px solid var(--border); border-radius:999px; color:var(--muted-foreground); font-size:12px; font-weight:500; white-space:nowrap; font-variant-numeric:tabular-nums; }
+:root body .app-frame .triage-waiting > svg { color:var(--purple,var(--primary)); }
+:root body .app-frame .triage-waiting button { display:grid; place-items:center; width:22px; height:22px; padding:0; border:0; border-radius:50%; background:transparent; color:inherit; cursor:pointer; }
+:root body .app-frame .triage-waiting button:hover:not(:disabled) { background:var(--muted); color:var(--foreground); }
+:root body .app-frame .triage-waiting button:focus-visible { outline:2px solid var(--ring); outline-offset:1px; }
+:root body .app-frame .triage-waiting button:disabled { opacity:.45; cursor:default; }

@@ -36,6 +36,19 @@ def save(conn,workspace,author,company,tags):
             (workspace,author,key,json.dumps(chosen),time.time()))
 
 
+def negative_keys(conn):
+    """Company keys any admin has given warning feedback (every badge except "normal").
+    This is the same rule as the calendar's warning icon."""
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='interview_company_feedback'").fetchone():
+        return set()
+    keys=set()
+    for key,raw in conn.execute('SELECT company_key,tags FROM interview_company_feedback'):
+        try:tags=json.loads(raw)
+        except (ValueError,TypeError):continue
+        if isinstance(tags,list) and any(tag in OPTIONS and tag!='normal' for tag in tags):keys.add(key)
+    return keys
+
+
 def summary(conn,companies,workspace,author):
     keys={name:company_key(name) for name in companies}
     grouped={key:{'tags':set(),'mine':[]} for key in keys.values()}

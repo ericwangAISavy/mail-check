@@ -31,6 +31,7 @@ export interface Snapshot {
   row_dates?: (string | null)[];
   /** Seconds since the epoch when each row first held a job; null for blank rows. */
   row_created?: (number | null)[];
+  row_link_updated?: (number | null)[];
   columns: SheetColumn[];
   title: string;
   revision: string;
@@ -77,7 +78,7 @@ export interface Tab {
   refreshed_at: number;
   archived?: boolean;
   /** Server counts for this sheet's work queue. */
-  queue?: QueueCounts | null;
+  queue?: Omit<QueueCounts, "one_page"> | null;
 }
 export interface Book {
   removed_at?: string | null;
@@ -147,6 +148,12 @@ export function jobAddedAt(snapshot: Snapshot, row: number): number | null {
 
 export type JobAgeOrder = "asc" | "desc";
 
+export function compareJobRecency(snapshot: Snapshot, left: number, right: number, reverse: boolean, leftCreated: number, rightCreated: number) {
+  const leftDate = (snapshot.row_link_updated?.[left] ?? leftCreated / 1000);
+  const rightDate = (snapshot.row_link_updated?.[right] ?? rightCreated / 1000);
+  return (reverse ? leftDate - rightDate : rightDate - leftDate) || left - right;
+}
+
 export function compareJobAge(snapshot: Snapshot, leftRow: number, rightRow: number, order: JobAgeOrder) {
   const left = jobAddedAt(snapshot, leftRow), right = jobAddedAt(snapshot, rightRow);
   if (left == null || right == null) return left == null ? right == null ? leftRow - rightRow : 1 : -1;
@@ -159,9 +166,20 @@ export const QUEUE_LIFETIME_MS = 7 * 24 * 3600_000
 export const QUEUE_WARNING_MS = 48 * 3600_000
 export type QueueStatus = "todo" | "completed" | "expired" | "all"
 export type QueueFocus = "new" | "carryover" | "expiring"
-export interface QueueView { status: QueueStatus; focus: QueueFocus | null; now: number; dayStart: number; keep?: ReadonlySet<string>; ageOrder?: JobAgeOrder; /** Flip the default order (To do oldest first, history newest first). */ reverse?: boolean }
-export interface RowLifecycle { job: boolean; done: boolean; expired: boolean; expiring: boolean; isNew: boolean; created: number }
-export interface QueueCounts { todo: number; new_today: number; carryover: number; expiring: number; completed: number; expired: number; all: number }
+export interface QueueView { status: QueueStatus; focus: QueueFocus | null; onlyOnePage?: boolean; now: number; dayStart: number; keep?: ReadonlySet<string>; ageOrder?: JobAgeOrder; /** Flip the default newest-updated-first order. */ reverse?: boolean }
+export interface RowLifecycle { job: boolean; done: boolean; expired: boolean; expiring: boolean; isNew: boolean; onePage: boolean; created: number }
+export interface QueueCounts { todo: number; new_today: number; carryover: number; expiring: number; one_page: number; completed: number; expired: number; all: number }
+
+// Keep the supported hosts aligned with mailcheck/job_links.py.
+function isOnePageLink(value: string) {
+  if (!value) return false
+  try {
+    const host = new URL(value).hostname
+    return ["greenhouse.io", "ashbyhq.com"].some(domain => host === domain || host.endsWith(`.${domain}`))
+  } catch {
+    return false
+  }
+}
 
 export function rowLifecycle(snapshot: Snapshot, row: number, value: (row: number, col: number) => string, now: number, dayStart: number): RowLifecycle {
   const job = snapshot.columns.some((column, col) => column.kind !== "check" && value(row, col).trim() !== "")
@@ -169,7 +187,8 @@ export function rowLifecycle(snapshot: Snapshot, row: number, value: (row: numbe
   const created = createdAt(snapshot, row, now)
   const left = created + QUEUE_LIFETIME_MS - now
   const expired = !done && left <= 0
-  return { job, done, expired, expiring: !done && !expired && left <= QUEUE_WARNING_MS, isNew: created >= dayStart, created }
+  const onePage = job && !done && !expired && snapshot.columns.some((column, col) => column.kind === "link" && isOnePageLink(value(row, col).trim()))
+  return { job, done, expired, expiring: !done && !expired && left <= QUEUE_WARNING_MS, isNew: created >= dayStart, onePage, created }
 }
 
 /** When a job started its seven days. When the server sends no stamps at all (an
@@ -194,23 +213,24 @@ function draftValues(snapshot: Snapshot, changes: Change[]) {
   return (r: number, c: number) => draft.get(`${r}:${c}`) ?? String(snapshot.rows[r]?.[c]?.value ?? "")
 }
 
-function inQueue(life: RowLifecycle, queue: QueueView) {
-  if (!life.job) return queue.status === "todo" || queue.status === "all" // blank input rows
+export function inQueue(life: RowLifecycle, {status, focus, onlyOnePage}: Pick<QueueView, "status" | "focus" | "onlyOnePage">) {
+  if (onlyOnePage && status === "todo" && !life.onePage) return false
+  if (!life.job) return status === "todo" || status === "all" // blank input rows
   const todo = !life.done && !life.expired
-  const status = queue.status === "all" || (queue.status === "todo" ? todo : queue.status === "completed" ? life.done : life.expired)
-  if (!status || !queue.focus) return status
-  return todo && (queue.focus === "expiring" ? life.expiring : queue.focus === "new" ? life.isNew : !life.isNew)
+  const matchesStatus = status === "all" || (status === "todo" ? todo : status === "completed" ? life.done : life.expired)
+  if (!matchesStatus || !focus) return matchesStatus
+  return todo && {expiring: life.expiring, new: life.isNew, carryover: !life.isNew}[focus]
 }
 
 export function queueCounts(snapshot: Snapshot, changes: Change[], now: number, dayStart: number): QueueCounts {
-  const value = draftValues(snapshot, changes), counts: QueueCounts = { todo: 0, new_today: 0, carryover: 0, expiring: 0, completed: 0, expired: 0, all: 0 }
+  const value = draftValues(snapshot, changes), counts: QueueCounts = { todo: 0, new_today: 0, carryover: 0, expiring: 0, one_page: 0, completed: 0, expired: 0, all: 0 }
   for (let row = 1; row < snapshot.rows.length; row++) {
     const life = rowLifecycle(snapshot, row, value, now, dayStart)
     if (!life.job) continue
     counts.all++
     if (life.done) counts.completed++
     else if (life.expired) counts.expired++
-    else { counts.todo++; if (life.isNew) counts.new_today++; else counts.carryover++; if (life.expiring) counts.expiring++ }
+    else { counts.todo++; if (life.isNew) counts.new_today++; else counts.carryover++; if (life.expiring) counts.expiring++; if (life.onePage) counts.one_page++ }
   }
   return counts
 }
@@ -433,7 +453,7 @@ export function visibleRows(
     .map((_, i) => i + 1)
     .filter(
       (r) =>
-        (!queue || inQueue(lifecycle(r), queue) || !!queue.keep?.has(snapshot.row_ids[r])) &&
+        (!queue || inQueue(lifecycle(r), queue) || (!(queue.onlyOnePage && queue.status === "todo") && !!queue.keep?.has(snapshot.row_ids[r]))) &&
         (!view.day ||
           !snapshot.row_dates ||
           snapshot.row_dates[r] ===
@@ -451,14 +471,12 @@ export function visibleRows(
     const order = queue.ageOrder;
     rows.sort((a, b) => compareJobAge(snapshot, a, b, order));
   } else if (queue && view.direction === "none") {
-    // To do runs oldest first, so jobs closest to expiring lead; history runs newest
-    // first. Row position breaks ties, and blank input rows stay last.
-    const oldestFirst = (queue.status === "todo") !== !!queue.reverse;
+    // Row position breaks ties, and blank input rows stay last.
     rows.sort((a, b) => {
       const left = lifecycle(a), right = lifecycle(b);
       if (left.job !== right.job) return left.job ? -1 : 1;
       if (!left.job) return a - b;
-      return (oldestFirst ? left.created - right.created : right.created - left.created) || a - b;
+      return compareJobRecency(snapshot, a, b, !!queue.reverse, left.created, right.created);
     });
   }
   if (!queue?.ageOrder && view.direction !== "none")

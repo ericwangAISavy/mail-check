@@ -1,6 +1,6 @@
 import asyncio
 import json
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
@@ -71,7 +71,8 @@ def test_tunnel_profile_rejects_direct_public_requests_to_local_hostname(system)
 
 def test_server_pins_proxy_trust_and_removes_banner():
     from mailcheck.web.server import run
-    with patch('mailcheck.web.server.uvicorn.Config') as config, patch('mailcheck.web.server.GracefulServer'):
+    with patch('mailcheck.web.server.uvicorn.Config') as config, patch('mailcheck.web.server.GracefulServer') as server:
+        server.return_value.serve = AsyncMock()
         run(object(), host='127.0.0.1', port=52400)
         options = config.call_args.kwargs
         assert options['server_header'] is False

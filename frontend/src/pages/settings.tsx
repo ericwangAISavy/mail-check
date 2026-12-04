@@ -10,6 +10,9 @@ import { Badge } from "@/components/ui/badge"
 import "./settings.css"
 import { EmptyState, Loading, PageHeading, Switch, useToast } from "@/components/common"
 import { useAuth } from "@/components/auth"
+import { AvatarSettings } from "@/components/avatar-settings"
+import { MyLocation } from "@/components/my-location"
+import { useAccountAvatars } from "@/components/account-avatar"
 import { AppearanceSettings } from "@/components/appearance-settings"
 import {
   bidderAlertScope, DESKTOP_ALERT, setBidderAlertPreference, showBidderMailAlert,
@@ -129,21 +132,26 @@ function BidderNotificationSettings() {
 export function PersonalSettingsPage() {
   const { role } = useAuth()
   const bidder = role === "bidder"
+  const { supported: avatarSupported } = useAccountAvatars()
   const sections = [["appearance", "Appearance"], ["notifications", "Notifications"]]
+  if (avatarSupported) sections.unshift(["profile-photo", "Profile photo"])
   if (!bidder) sections.unshift(["sign-in", "Sign-in"])
   return <div className="page-wrap settings-page personal-settings">
     <PageHeading title="Settings" description={bidder ? "Your appearance and new mail alerts." : "Your sign-in, appearance and alerts. Workspace settings are managed by the owner."} />
     <div className="settings-layout"><nav className="settings-nav" aria-label="Settings sections">{sections.map(([id, label]) => <a href={`#${id}`} key={id}>{label}</a>)}</nav>
       <div className="settings-sections"><div className="settings-form-sections">
         {!bidder && <PasswordSettings />}
+        <AvatarSettings />
         <AppearanceSettings />
         {bidder ? <BidderNotificationSettings /> : <NotificationSettings />}
+        {bidder && <MyLocation />}
       </div></div>
     </div>
   </div>
 }
 
 export default function SettingsPage({ bootstrap }: { bootstrap: Bootstrap }) {
+  const { supported: avatarSupported } = useAccountAvatars()
   const queryClient = useQueryClient()
   const toast = useToast()
   const { data, isPending, error } = useQuery({ queryKey: ["settings"], queryFn: ({ signal }) => api.settings(signal) })
@@ -201,10 +209,11 @@ export default function SettingsPage({ bootstrap }: { bootstrap: Bootstrap }) {
   return <div className="page-wrap settings-page">
     <PageHeading title="Settings" description="Make OfferPath feel at home on your machine." action={<Button onClick={() => save.mutate(settings)} disabled={!dirty || save.isPending || !validIntervals}><Save size={15} />{save.isPending ? "Saving…" : dirty ? "Save changes" : "All saved"}</Button>} />
     {!bootstrap.readiness.model || !bootstrap.readiness.accounts ? <Card className="setup-checklist"><span className="setup-icon"><Sparkles size={17} /></span><div><p className="eyebrow">A SMALL FIRST-RUN CHECKLIST</p><h2>Three little steps to begin</h2><p>Connect a model, add a mailbox, and run your first check when you’re ready.</p><div className="checklist-steps"><a href="#model"><span className={bootstrap.readiness.model ? "step-done" : ""}>{bootstrap.readiness.model ? <Check size={13} /> : "1"}</span>Connect Ollama</a><a href="/accounts"><span className={bootstrap.readiness.accounts ? "step-done" : ""}>{bootstrap.readiness.accounts ? <Check size={13} /> : "2"}</span>Connect a mailbox</a><a href="/"><span>3</span>Review your triage</a></div></div></Card> : null}
-    <div className="settings-layout"><nav className="settings-nav" aria-label="Settings sections">{[["sign-in", "Sign-in"], ["appearance", "Appearance"], ["model", "Model"], ["checking", "Checking"], ["notifications", "Notifications"], ["outlook", "Outlook"], ["rules", "Local rules"], ["privacy", "Privacy"]].map(([id, label]) => <a href={`#${id}`} key={id}>{label}</a>)}</nav>
+    <div className="settings-layout"><nav className="settings-nav" aria-label="Settings sections">{[["sign-in", "Sign-in"], ...(avatarSupported ? [["profile-photo", "Profile photo"]] : []), ["appearance", "Appearance"], ["model", "Model"], ["checking", "Checking"], ["notifications", "Notifications"], ["outlook", "Outlook"], ["rules", "Local rules"], ["privacy", "Privacy"]].map(([id, label]) => <a href={`#${id}`} key={id}>{label}</a>)}</nav>
       <div className="settings-sections">
         <div className="settings-form-sections">
         <PasswordSettings />
+        <AvatarSettings />
         <AppearanceSettings />
         <section id="model" className="settings-section"><div className="settings-section-title"><span className="section-symbol"><Sparkles size={17} /></span><div><h2>Model</h2><p>Choose where classification runs.</p></div>{bootstrap.readiness.model && <Badge variant="default"><span className="status-dot" />Connected</Badge>}</div><Card className="settings-card"><Field label="Ollama server URL" hint="Enter the server root. Do not include /v1 or /api/chat."><input autoComplete="url" value={settings.llm.base_url} onChange={(e) => update("llm", "base_url", e.target.value)} placeholder="http://localhost:11434" /></Field><Field label="Model" hint={activeModel.data?.message || "Detected automatically."}><input readOnly aria-readonly="true" value={activeModel.data?.model || (activeModel.isFetching ? "Detecting…" : "No model detected")} /></Field><details className="advanced-field"><summary>Advanced inference settings</summary><div className="settings-grid"><Field label="Context size" hint="Larger contexts may need more server memory."><input type="number" min="1024" max="262144" value={settings.llm.num_ctx} onChange={(e) => update("llm", "num_ctx", Number(e.target.value))} /></Field><Field label="Request timeout · seconds"><input type="number" min="5" max="60" value={settings.llm.timeout_seconds} onChange={(e) => update("llm", "timeout_seconds", Number(e.target.value))} /></Field><Field label="Classification deadline · seconds"><input type="number" min="5" max="300" value={settings.llm.classification_deadline_seconds} onChange={(e) => update("llm", "classification_deadline_seconds", Number(e.target.value))} /></Field><Field label="Keep model loaded"><input value={settings.llm.keep_alive} onChange={(e) => update("llm", "keep_alive", e.target.value)} placeholder="5m" /></Field><Field label="Emails per request"><input type="number" min="1" max="32" value={settings.llm.batch_size} onChange={(e) => update("llm", "batch_size", Number(e.target.value))} /></Field><Field label="Body characters sent to model"><input type="number" min="200" max="8000" value={settings.llm.max_body_chars} onChange={(e) => update("llm", "max_body_chars", Number(e.target.value))} /></Field></div><div className="switch-row"><div><strong>Enable model thinking</strong><small>May improve results with supported models and increase run time.</small></div><Switch checked={settings.llm.think} label="Enable model thinking" onChange={(checked) => update("llm", "think", checked)} /></div></details><Button variant="outline" size="sm" disabled={testing || !settings.llm.base_url || modelDirty} title={modelDirty ? "Save model changes before testing this connection." : undefined} onClick={() => void testModel()}>{testing ? <LoaderCircle className="spin" /> : <Wifi size={15} />}{testing ? "Testing connection…" : "Test connection"}</Button>{modelDirty && <p className="form-hint">Save model changes before testing this connection.</p>}</Card></section>
         <section id="checking" className="settings-section"><div className="settings-section-title"><span className="section-symbol"><LoaderCircle size={17} /></span><div><h2>Checking</h2><p>Choose a faster rhythm for the owner and a lighter schedule for other admins.</p></div></div><Card className="settings-card"><div className="switch-row"><div><strong>Check automatically</strong><small>Scheduled mail checks for all workspaces.</small></div><Switch checked={settings.watch.auto_check} label="Check automatically" onChange={(checked) => update("watch", "auto_check", checked)} /></div><WorkspaceCheckIntervals ownerMinutes={settings.watch.interval_minutes} otherMinutes={settings.watch.other_interval_minutes ?? 10} enabled={settings.watch.auto_check} onChange={(key,value)=>update("watch",key,value)}/><div className="settings-grid"><Field label="Mail check range" hint={(settings.check.mode||"lookback")==="since_last"?"Each check continues from the last one.":"Each check reads the full lookback window."}><select value={settings.check.mode||"lookback"} onChange={e=>update("check","mode",e.target.value)}><option value="lookback">Fixed lookback window</option><option value="since_last">Since last successful check</option></select></Field><Field label={(settings.check.mode||"lookback")==="since_last"?"First check lookback · days":"Look back · days"} hint="Used by manual and automatic mail checks."><input type="number" min="1" max="3650" value={settings.check.lookback_days} onChange={(e) => update("check", "lookback_days", Number(e.target.value))} /></Field><Field label="Keep local mail · days" hint="Older mail is removed from this computer on a future check."><input type="number" min="1" max="3650" value={settings.check.retain_days} onChange={(e) => update("check", "retain_days", Number(e.target.value))} /></Field></div></Card></section>

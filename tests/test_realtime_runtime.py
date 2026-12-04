@@ -389,6 +389,20 @@ def test_permanent_unclassified_mail_waits_for_manual_retry(setup, monkeypatch):
     assert not broker.jobs
 
 
+def test_rule_confirmations_schedule_verification_without_pending_classification(setup, monkeypatch):
+    runtime, path, aid, broker = setup
+    with db.session(path) as conn:
+        pk = db.upsert_message(conn, message(aid))
+        db.save_classification(conn, pk, Classification('application_ack'), 'test-model', 'test')
+    runtime.reconcile()
+    assert ('classify', aid, 'reconcile') in broker.jobs
+    monkeypatch.setattr('mailcheck.realtime.runtime.pipeline.reclassify',
+                        lambda *a, **k: pytest.fail('already classified confirmation'))
+    runtime.classify_account(aid)
+    with db.session(path) as conn:
+        assert not conn.execute('SELECT 1 FROM sourcing_pending_verification').fetchone()
+
+
 def test_failed_initial_fetch_keeps_durable_window_beyond_lookback(setup, monkeypatch):
     from datetime import timedelta
     runtime, path, aid, broker = setup

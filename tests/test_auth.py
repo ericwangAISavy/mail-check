@@ -1,5 +1,6 @@
 """Authentication and authorization use the real file store and real HTTP cookies."""
 import json
+import os
 import stat
 import tempfile
 import time
@@ -48,7 +49,8 @@ class AuthTests(unittest.TestCase):
         path = self.root / "web-auth.json"
         data = json.loads(path.read_text())
         self.assertEqual(set(data["users"]), {"admin"})
-        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        if os.name != 'nt':  # Windows has no POSIX mode bits; the profile folder's ACL protects the file.
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
         for role in ("admin",):
             self.assertNotEqual(data["users"][role]["hash"], role)
             self.assertEqual(len(data["users"][role]["hash"]), 64)

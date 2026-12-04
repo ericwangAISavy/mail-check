@@ -8,6 +8,7 @@ import { cumulativeActivity } from "@/lib/cumulative-activity"
 import { request } from "@/lib/api"
 import { Button } from "@/components/ui/button"
 import { BidderChartTooltip } from "./bidder-chart-tooltip"
+import { LocationTimeline } from "./bidder-location-timeline"
 
 type Check = { at: string; new_checks: number; checked_total: number | null }
 type Bidder = { id: number; name: string; hourly: number[]; daily: number[]; checked_daily?:number[]; without_time_daily?:number[]; heatmap: number[][]; new_checks: number; active_half_hours: number; last_detected: string | null; latest_check: Check | null; previous_check: Check | null }
@@ -32,7 +33,9 @@ export default function BidderActivity({ week, selected, onSelect,readOnly=false
     const timer = globalThis.setInterval(() => setNow(Date.now()), 1000)
     return () => globalThis.clearInterval(timer)
   }, [])
-  const [mode, setMode] = usePageState<"checks" | "days" | "confirmed">("/payments", "activity-mode", "confirmed", value => ["checks", "days", "confirmed"].includes(value))
+  const [selectedMode, setMode] = usePageState<"checks" | "days" | "confirmed" | "location">("/payments", "activity-mode", "confirmed", value => ["checks", "days", "confirmed", "location"].includes(value))
+  // Where bidders connect from is for admins only; viewers fall back to the first tab.
+  const mode = readOnly && selectedMode === "location" ? "confirmed" : selectedMode
   const [display, setDisplay] = usePageState<"cumulative" | "interval">("/payments", "activity-display", "cumulative", value => ["cumulative", "interval"].includes(value))
   const cumulative = display === "cumulative"
   const [day, setDay] = usePageState("/payments", "activity-day", "", value => isPageDate(value, true))
@@ -126,6 +129,24 @@ export default function BidderActivity({ week, selected, onSelect,readOnly=false
       </div>
     </header>
     {query.isPending ? <p role="status" className="inline-loading">Loading bidder activity…</p> : query.error ? <div role="alert">Could not load activity. <Button variant="outline" size="sm" onClick={() => void query.refetch()}>Retry activity</Button></div> : <>
+      {mode === "location" ? <>
+        <div className="bm-analytics-summary">
+          <div className="bm-segment" role="group" aria-label="Activity graph period">
+            <button type="button" aria-pressed={false} onClick={() => setMode("confirmed")}>Confirmation time</button>
+            <button type="button" aria-pressed={false} onClick={() => setMode("checks")}>Check runs</button>
+            <button type="button" aria-pressed={false} onClick={() => setMode("days")}>By day</button>
+            <button type="button" aria-pressed={true}>Location</button>
+          </div>
+          <div className="bm-analytics-nav">
+            <Button variant="ghost" size="icon" disabled={!window} aria-label="Previous activity day" onClick={() => moveDay(-1)}><ChevronLeft size={16} /></Button>
+            <DayPicker value={window?.date || day} onChange={setDay} />
+            <Button variant="ghost" size="icon" disabled={!window} aria-label="Next activity day" onClick={() => moveDay(1)}><ChevronRight size={16} /></Button>
+            <Button variant="ghost" size="sm" onClick={() => setDay("")}>Today</Button>
+          </div>
+        </div>
+        <LocationTimeline day={window?.date || day} now={now} confirmations={window?.confirmations || []}
+          bidders={(valid ? data.bidders : []).filter(b => !selected || b.id === Number(selected))} />
+      </> : <>
       {group === "accounts" && <p className="bm-note">Checked links across {selected ? "the selected bidder’s account tabs" : "all assigned bidders’ account tabs"}; shared-account counts may overlap.</p>}
       <div className="bm-analytics-top">
         <div className="bm-analytics-summary">
@@ -133,6 +154,7 @@ export default function BidderActivity({ week, selected, onSelect,readOnly=false
             <button type="button" aria-pressed={mode === "confirmed"} onClick={() => setMode("confirmed")}>Confirmation time</button>
             <button type="button" aria-pressed={mode === "checks"} onClick={() => setMode("checks")}>Check runs</button>
             <button type="button" aria-pressed={mode === "days"} onClick={() => setMode("days")}>By day</button>
+            {!readOnly && <button type="button" aria-pressed={false} onClick={() => setMode("location")}>Location</button>}
           </div>
           <div className="bm-kpi-row">
             <div className="bm-kpi">
@@ -168,6 +190,7 @@ export default function BidderActivity({ week, selected, onSelect,readOnly=false
       </ComposedChart></ResponsiveContainer></div></div> : <div className="activity-empty"><Activity size={26} /><strong>{mode === "checks" ? "No check runs in this day" : mode === "days" ? "No checked applications for this week" : "No confirmations in this day"}</strong><span>{mode === "checks" ? "No check runs yet." : "No matched confirmations for this day."}</span></div>}
       {mode === "checks" && points.length > 0 && <details className="activity-run-details"><summary>View all {points.length} check-run checkpoints</summary><div className="payment-table-scroll"><table className="activity-table"><thead><tr><th>Chicago time</th><th>Check source</th>{bidders.map(b => <th key={b.id}>{b.name}</th>)}</tr></thead><tbody>{points.map((point, i) => <tr key={i}><th>{exactTime(point.at)}</th><td>{point.source}</td>{bidders.map(b => <td key={b.id}>{point.counts[String(b.id)] || 0}</td>)}</tr>)}</tbody></table></div></details>}
       <footer className="bm-analytics-foot"><span><Clock3 size={14} aria-hidden="true" />{mode === "days" ? "Checked applications per day" : mode === "checks" ? "Check run time" : "Confirmation receipt time"}</span><span><Globe size={14} aria-hidden="true" />America/Chicago{zoneName ? ` (${zoneName})` : ""}</span></footer>
+      </>}
     </>}
   </section>
 }

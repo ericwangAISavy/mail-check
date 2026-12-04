@@ -7,6 +7,8 @@ from urllib.parse import urlsplit
 
 from starlette.responses import JSONResponse
 
+from ..avatars import ENCODED_SIZE
+
 BODY_LIMIT = 4_000_000
 AUTH_BODY_LIMIT = 16_384
 BODY_IDLE_SECONDS = 15
@@ -103,6 +105,8 @@ class HTTPBoundary:
 
         lengths = [value for key, value in scope['headers'] if key.lower() == b'content-length']
         limit = AUTH_BODY_LIMIT if scope['path'].startswith('/api/auth/') else BODY_LIMIT
+        if scope['method'] == 'POST' and scope['path'] == '/api/auth/avatars':
+            limit = ENCODED_SIZE + 256  # Allow the fixed-size image and its JSON envelope.
         if lengths:
             if len(lengths) != 1 or not lengths[0].isdigit():
                 return await deny(400, 'Invalid Content-Length header.')

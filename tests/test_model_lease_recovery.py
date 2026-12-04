@@ -18,8 +18,8 @@ def test_interrupted_worker_validation_returns_model_slot(tmp_path, monkeypatch,
     store = ControlStore(tmp_path / 'control', auth)
     pool = SimpleNamespace(authenticate_worker=lambda token: 'legacy')
     app = create_gateway(store=store, pool=pool, start_workers=False)
-    acquire = next(r.endpoint for r in app.routes if r.path == '/_internal/model/acquire')
-    release = next(r.endpoint for r in app.routes if r.path == '/_internal/model/release')
+    acquire = next(r.endpoint for r in app.routes if getattr(r, 'path', None) == '/_internal/model/acquire')
+    release = next(r.endpoint for r in app.routes if getattr(r, 'path', None) == '/_internal/model/release')
 
     async def scenario():
         validating = asyncio.Event()

@@ -1,84 +1,138 @@
-import { PageStateProvider } from "@/lib/page-state"
-import "@testing-library/jest-dom/vitest"
-import {afterEach,beforeEach,expect,it,vi} from "vitest"
-import {cleanup,fireEvent,render,screen,waitFor,within} from "@testing-library/react"
-import {MemoryRouter} from "react-router-dom"
-import {QueryClient,QueryClientProvider} from "@tanstack/react-query"
-import {ApiError,request} from "@/lib/api"
-import InterviewPipelinePage from "./interview-pipeline"
-vi.mock("@/lib/api",async importOriginal=>({...await importOriginal<typeof import("@/lib/api")>(),request:vi.fn()}))
-const opportunity={id:"opp-1",revision:3,account_id:1,account_label:"Work",company:"Acme",role:null,status:"Active",stage:"Not confirmed",actions:[]}
-let writes:{url:string;body:any}[]=[]
-let fail=false
-beforeEach(()=>{writes=[];fail=false;vi.mocked(request).mockImplementation(async(url,init)=>{if(init?.method==="POST"){const body=JSON.parse(String(init.body));writes.push({url,body});if(fail)throw new ApiError("Changed",409);return opportunity as never}if(url==="/api/pipeline/opp-1")return {opportunity,events:[{id:12,title:"Interview",start_at:"2026-10-01T15:00:00Z",provider_state:"Cancelled",temporal:"Ended",attendance:"Unconfirmed"}],tasks:[],history:[]} as never;if(url.startsWith("/api/pipeline/review?"))return {items:[{key:"event:12",kind:"event",account_id:1,account_label:"Work",title:"Recruiter meeting",reason:"Review company identity"}],total:1} as never;return {opportunities:[opportunity],accounts:[{id:1,label:"Work"}],review_count:1,activated:false} as never})})
-afterEach(cleanup)
-function mount(persist=false){const client=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});const page=<QueryClientProvider client={client}><MemoryRouter><InterviewPipelinePage/></MemoryRouter></QueryClientProvider>;return render(persist?<PageStateProvider scope="pipeline-invalid-test">{page}</PageStateProvider>:page)}
-it("renders concise columns, explicit unknown role, and server filters",async()=>{mount();await screen.findByRole("button",{name:"Acme"});expect(screen.getByText("Role not confirmed")).toBeInTheDocument();expect(screen.getAllByRole("columnheader").map(e=>e.textContent)).toEqual(["Opportunity","Profile","Stage / status","Next action"]);fireEvent.click(screen.getByRole("button",{name:"Upcoming"}));await waitFor(()=>expect(request).toHaveBeenCalledWith("/api/pipeline?view=upcoming&q=", {signal: expect.any(AbortSignal)}));expect(writes).toHaveLength(0)})
-it("creates only with explicit profile and company",async()=>{mount();await screen.findByRole("button",{name:"Acme"});fireEvent.click(screen.getByRole("button",{name:"Add opportunity"}));const dialog=screen.getByRole("dialog");fireEvent.change(within(dialog).getByLabelText("Profile"),{target:{value:"1"}});fireEvent.change(within(dialog).getByLabelText("Company"),{target:{value:"New company"}});fireEvent.click(within(dialog).getByRole("button",{name:"Add opportunity"}));await waitFor(()=>expect(writes).toHaveLength(1));expect(writes[0].body).toMatchObject({account_id:1,company:"New company"});await waitFor(()=>expect(screen.getByRole("button",{name:"All active"})).toHaveAttribute("aria-pressed","true"));expect(writes[0].body.operation).toMatch(/^[0-9a-f-]{36}$/)})
-it("preserves edit drafts after conflicts and separates booking from attendance",async()=>{mount();fireEvent.click(await screen.findByRole("button",{name:"Acme"}));await screen.findByText("Acme · Role not confirmed");fireEvent.click(screen.getByText("Edit opportunity"));fireEvent.change(screen.getByLabelText("Company"),{target:{value:"Draft company"}});fail=true;fireEvent.click(screen.getByRole("button",{name:"Save changes"}));await screen.findByRole("alert");expect(screen.getByLabelText("Company")).toHaveValue("Draft company");expect(writes[0].body).toMatchObject({revision:3,changes:{company:"Draft company"}});fireEvent.click(screen.getByText("Meetings and attendance (1)"));expect(screen.getByText("Booking: Cancelled · Ended")).toBeInTheDocument();expect(screen.getByLabelText("Attendance for Interview")).toHaveValue("Unconfirmed");fail=false;fireEvent.change(screen.getByLabelText("Attendance for Interview"),{target:{value:"Attended"}});await waitFor(()=>expect(writes).toHaveLength(2));expect(writes[1].body).toMatchObject({revision:3,event_id:12,attendance:"Attended",start_at:"2026-10-01T15:00:00Z"});expect(writes[1].body).not.toHaveProperty("status")})
-it("requires identity confirmation to accept unassigned evidence",async()=>{mount();fireEvent.click(await screen.findByRole("button",{name:"Review evidence (1)"}));await screen.findByText("Review company identity");const accept=screen.getByRole("button",{name:"Accept as new opportunity"});expect(accept).toBeDisabled();fireEvent.change(screen.getByLabelText("Company"),{target:{value:"Confirmed company"}});fireEvent.click(accept);await waitFor(()=>expect(writes).toHaveLength(1));expect(writes[0].body).toMatchObject({action:"accept",key:"event:12",company:"Confirmed company"});expect(writes[0].body).not.toHaveProperty("target_id")})
-it("reuses operation UUID for unchanged creation retry and keeps its draft",async()=>{mount();await screen.findByRole("button",{name:"Acme"});fireEvent.click(screen.getByRole("button",{name:"Add opportunity"}));const dialog=screen.getByRole("dialog");fireEvent.change(within(dialog).getByLabelText("Profile"),{target:{value:"1"}});fireEvent.change(within(dialog).getByLabelText("Company"),{target:{value:"Retry company"}});fail=true;fireEvent.click(within(dialog).getByRole("button",{name:"Add opportunity"}));await screen.findByRole("alert");expect(within(dialog).getByLabelText("Company")).toHaveValue("Retry company");fail=false;fireEvent.click(within(dialog).getByRole("button",{name:"Add opportunity"}));await waitFor(()=>expect(writes).toHaveLength(2));expect(writes[0].body.operation).toBe(writes[1].body.operation)})
-it("keeps corrections collapsed and submits selected split evidence with revision",async()=>{mount();fireEvent.click(await screen.findByRole("button",{name:"Acme"}));await screen.findByText("Acme · Role not confirmed");const advanced=screen.getByText("Advanced corrections").closest("details")!;expect(advanced.open).toBe(false);fireEvent.click(screen.getByText("Advanced corrections"));fireEvent.change(screen.getByLabelText("New company"),{target:{value:"Separate role"}});fireEvent.click(screen.getByLabelText(/Meeting #12: Interview/));fireEvent.click(screen.getByRole("button",{name:"Create split opportunity"}));await waitFor(()=>expect(writes).toHaveLength(1));expect(writes[0]).toMatchObject({url:"/api/pipeline/opp-1/split",body:{revision:3,company:"Separate role",event_ids:[12],message_ids:[],task_ids:[]}})})
-it("merges only a selected same-profile opportunity with both revisions",async()=>{const original=vi.mocked(request).getMockImplementation()!;vi.mocked(request).mockImplementation(async(url,init)=>{if(url.includes("account_id=1")&&!init?.method)return {opportunities:[{...opportunity,id:"source",revision:7,company:"Source"},{...opportunity,id:"foreign",account_id:2,company:"Private profile"}]} as never;return original(url,init)});mount();fireEvent.click(await screen.findByRole("button",{name:"Acme"}));await screen.findByText("Acme · Role not confirmed");fireEvent.click(screen.getByText("Advanced corrections"));await screen.findByRole("option",{name:/Source · Role not confirmed/});expect(screen.queryByRole("option",{name:/Private profile/})).toBeNull();fireEvent.change(screen.getByLabelText("Opportunity to merge"),{target:{value:"source"}});expect(screen.getByRole("button",{name:"Confirm merge"})).toBeDisabled();fireEvent.click(screen.getByLabelText("I reviewed both opportunities and want to combine them."));fireEvent.click(screen.getByRole("button",{name:"Confirm merge"}));await waitFor(()=>expect(writes).toHaveLength(1));expect(writes[0].body).toMatchObject({revision:3,source_id:"source",source_revision:7})})
-it("saves timezone and an explicit employer response date, including clearing",async()=>{mount();fireEvent.click(await screen.findByRole("button",{name:"Acme"}));await screen.findByText("Acme · Role not confirmed");fireEvent.click(screen.getByText("Edit opportunity"));fireEvent.change(screen.getByLabelText("Timezone (IANA)"),{target:{value:"America/New_York"}});fireEvent.change(screen.getByLabelText("Employer promised response date (optional)"),{target:{value:"2026-11-05"}});fireEvent.click(screen.getByRole("button",{name:"Save changes"}));await waitFor(()=>expect(writes).toHaveLength(1));expect(writes[0].body.changes).toEqual({timezone:"America/New_York",response_due:"2026-11-05"});await waitFor(()=>expect(screen.getByRole("button",{name:"Save changes"})).toBeDisabled());fireEvent.change(screen.getByLabelText("Employer promised response date (optional)"),{target:{value:"2026-11-06"}});fireEvent.change(screen.getByLabelText("Employer promised response date (optional)"),{target:{value:""}});fireEvent.click(screen.getByRole("button",{name:"Save changes"}));await waitFor(()=>expect(writes).toHaveLength(2));expect(writes[1].body.changes.response_due).toBeNull()})
-it("creates with the displayed IANA timezone and works without crypto.randomUUID",async()=>{const original=Object.getOwnPropertyDescriptor(crypto,"randomUUID");Object.defineProperty(crypto,"randomUUID",{value:undefined,configurable:true});try{mount();await screen.findByRole("button",{name:"Acme"});fireEvent.click(screen.getByRole("button",{name:"Add opportunity"}));const dialog=screen.getByRole("dialog");fireEvent.change(within(dialog).getByLabelText("Profile"),{target:{value:"1"}});fireEvent.change(within(dialog).getByLabelText("Company"),{target:{value:"HTTP company"}});fireEvent.change(within(dialog).getByLabelText("Timezone (IANA)"),{target:{value:"Asia/Tokyo"}});fireEvent.click(within(dialog).getByRole("button",{name:"Add opportunity"}));await waitFor(()=>expect(writes).toHaveLength(1));expect(writes[0].body.timezone).toBe("Asia/Tokyo");expect(writes[0].body.operation).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)}finally{if(original)Object.defineProperty(crypto,"randomUUID",original);else delete (crypto as unknown as Record<string,unknown>).randomUUID}})
-it("shows unknown sync coverage without claiming freshness",async()=>{mount();fireEvent.click(await screen.findByRole("button",{name:"Acme"}));await screen.findByText("Acme · Role not confirmed");fireEvent.click(screen.getByText("Sync status"));expect(screen.getAllByText("Last successful sync: Unknown")).toHaveLength(2);expect(screen.getAllByText(/Coverage is unknown/)).toHaveLength(2)})
-it("pages and searches evidence without hiding later items",async()=>{const original=vi.mocked(request).getMockImplementation()!;vi.mocked(request).mockImplementation(async(url,init)=>{if(url.startsWith("/api/pipeline/review?")){const p=new URLSearchParams(url.split("?")[1]);return {items:[],total:p.get("q")?0:120} as never}return original(url,init)});mount();fireEvent.click(await screen.findByRole("button",{name:"Review evidence (1)"}));await waitFor(()=>expect(screen.getByRole("button",{name:"Next"})).not.toBeDisabled());fireEvent.click(screen.getByRole("button",{name:"Next"}));await waitFor(()=>expect(request).toHaveBeenCalledWith("/api/pipeline/review?q=&limit=50&offset=50", {signal: expect.any(AbortSignal)}));fireEvent.change(screen.getByLabelText("Search evidence"),{target:{value:"Acme"}});fireEvent.click(screen.getByRole("button",{name:"Search evidence"}));await waitFor(()=>expect(request).toHaveBeenCalledWith("/api/pipeline/review?q=Acme&limit=50&offset=0", {signal: expect.any(AbortSignal)}));expect(screen.getByRole("button",{name:"Previous"})).toBeDisabled()})
-it("edits application reference without changing role identity",async()=>{mount();fireEvent.click(await screen.findByRole("button",{name:"Acme"}));await screen.findByText("Acme · Role not confirmed");fireEvent.click(screen.getByText("Edit opportunity"));fireEvent.change(screen.getByLabelText("Application reference (optional)"),{target:{value:"Attempt 2 / REQ-123"}});fireEvent.click(screen.getByRole("button",{name:"Save changes"}));await waitFor(()=>expect(writes).toHaveLength(1));expect(writes[0].body.changes).toEqual({application_ref:"Attempt 2 / REQ-123"})})
-it("labels delivery-backed sends separately and blocks accepting legacy controls",async()=>{const original=vi.mocked(request).getMockImplementation()!;vi.mocked(request).mockImplementation(async(url,init)=>{if(url==="/api/pipeline/opp-1")return {opportunity,sent:[{operation:"send-1",sent_at:"2026-10-01T15:00:00Z",label:"Sent through OfferPath"}]} as never;if(url.startsWith("/api/pipeline/review?"))return {items:[{key:"legacy:1",kind:"legacy",account_id:1,title:"Pinned choice",company:"Acme",reason:"Reconcile"}],total:1} as never;return original(url,init)});mount();fireEvent.click(await screen.findByRole("button",{name:"Acme"}));await screen.findByText("Acme · Role not confirmed");fireEvent.click(screen.getByText("Evidence and chronological history"));expect(screen.getByRole("region",{name:"Delivery-backed sends"})).toBeInTheDocument();fireEvent.click(screen.getByRole("button",{name:"Close"}));fireEvent.click(screen.getByRole("button",{name:"Review evidence (1)"}));await screen.findByText("Pinned choice");expect(screen.getByRole("button",{name:"Accept as new opportunity"})).toBeDisabled();expect(screen.getByRole("button",{name:"Confirm link"})).toBeDisabled()})
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { MemoryRouter } from "react-router-dom"
+import { ToastProvider } from "@/components/common"
+import { request } from "@/lib/api"
+import InterviewPipelinePage, { type Opportunity } from "./interview-pipeline"
 
-it("ignores an unknown persisted opportunity view", async () => {
-  sessionStorage.clear()
-  try {
-    const key = 'offerpath.page-state.v1:' + JSON.stringify(["pipeline-invalid-test", "interview-pipeline", "view"])
-    sessionStorage.setItem(key, JSON.stringify("unknown-view"))
-    mount(true)
-    await screen.findByRole("button", { name: "Acme" })
-    expect(screen.getByRole("button", { name: "Needs attention" })).toHaveAttribute("aria-pressed", "true")
-    expect(request).toHaveBeenCalledWith("/api/pipeline?view=attention&q=", {signal: expect.any(AbortSignal)})
-  } finally {
-    sessionStorage.clear()
-  }
+vi.mock("@/lib/api", async importOriginal => ({ ...await importOriginal<typeof import("@/lib/api")>(), request: vi.fn() }))
+
+const soon = new Date(Date.now() + 3 * 3600_000).toISOString()
+const action = (over = {}) => ({ id: "ac_1", type: "schedule", title: "Schedule interview", owner: "admin", suggested: false, reason: "Recruiter asked you to pick a time", trigger_source_id: 41, trigger_kind: "interview_invite", due_at: null, due_basis: null, timing: null, state: "open", ...over })
+const opp = (over: Partial<Opportunity>): Opportunity => ({
+  id: "op_1", account_id: 1, candidate: "thomas@x.test", candidate_email: "thomas@x.test", company: "Aurelius", role: "AI Engineer",
+  stage: "screening", stage_label: "Screening", stage_source: "evidence", outcome: null, outcome_label: null, outcome_source: null, reopened: false,
+  condition: "active", tracked: true, started_at: null, last_activity_at: "2026-12-01T10:00:00Z", next_interview: null, interviews: [],
+  actions: [action()], all_actions: [action()], suppressed_actions: 0, next_action: action(), conflict: null,
+  timeline: [{ key: "message:1:41", kind: "interview_invite", label: "Interview invitation", at: "2026-12-01T10:00:00Z", discovered_at: null, title: "Let's talk", summary: "", source_id: 41, source: "email" }],
+  evidence_count: 1, views: ["all", "needs_action", "in_progress"], ...over })
+const meeting = { id: 9, company: "Postman", role: "", stage: "Technical", stage_known: true, start_at: soon, end_at: null, state: "upcoming", meeting_url: "https://zoom.us/j/9", location: "" }
+const board = () => ({
+  opportunities: [opp({}), opp({ id: "op_2", company: "Postman", role: "Fullstack", stage: "technical", stage_label: "Technical", actions: [], all_actions: [], next_action: null, next_interview: meeting, interviews: [meeting], views: ["all", "upcoming", "in_progress"] })],
+  counts: { needs_action: 1, upcoming: 1, in_progress: 2, offers: 0, closed: 0, all: 2 }, company_counts: { tracked: 2, excluded: 3, all: 5 },
+  exceptions: [{ key: "event:1:7", reason: "Several open roles at this company; which one is it?", candidates: ["op_1"], kind: "event", source_id: 7, candidate: "thomas@x.test", company: "Aurelius", role: "", title: "Aurelius", at: null }],
+  accounts: [{ id: 1, label: "thomas@x.test", email: "thomas@x.test" }], system: [{ kind: "sync_failure", text: "Mail sync is failing for tim; recent evidence may be missing." }],
+})
+let posts: { url: string; body: unknown }[] = []
+beforeEach(() => {
+  posts = []
+  vi.mocked(request).mockImplementation(async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") { posts.push({ url, body: JSON.parse(String(init.body)) }); return { ok: true } as never }
+    if (url.includes("/extras")) return { notes: [], history: [{ at: "2026-12-01T10:00:00Z", kind: "correction", data: { field: "stage", value: "final", previous: "" } }] } as never
+    return board() as never
+  })
+})
+afterEach(() => { cleanup(); vi.clearAllMocks() })
+const mount = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><MemoryRouter><ToastProvider><InterviewPipelinePage /></ToastProvider></MemoryRouter></QueryClientProvider>)
+const lastBoardUrl = () => vi.mocked(request).mock.calls.map(c => String(c[0])).filter(u => u.startsWith("/api/pipeline-board?")).at(-1)!
+
+it("shows server counts, the action queue and upcoming interviews as a separate section", async () => {
+  mount()
+  const needs = await screen.findByRole("region", { name: "Needs action" })
+  expect(within(needs).getByRole("button", { name: /Aurelius, AI Engineer/ })).toBeTruthy()
+  expect(within(screen.getByRole("region", { name: "Upcoming interviews" })).getByRole("button", { name: /Postman/ })).toBeTruthy()
+  expect(screen.getByRole("tab", { name: /Upcoming/ }).textContent).toContain("1")
+  expect(screen.getByRole("button", { name: "Excluded (3)" })).toBeTruthy()
+  expect(screen.getByText(/Mail sync is failing for tim/)).toBeTruthy()
 })
 
-it("protects pipeline drafts while a write is pending and preserves them after failure",async()=>{
- const original=vi.mocked(request).getMockImplementation()!
- let rejectSave!:(error:Error)=>void
- vi.mocked(request).mockImplementation((url,init)=>init?.method==="POST"?new Promise((_,reject)=>{rejectSave=reject}):original(url,init))
- mount();fireEvent.click(await screen.findByRole("button",{name:"Acme"}))
- await screen.findByText("Acme · Role not confirmed")
- for(const label of ["Edit opportunity","Tasks (0)","Notes and external contact","Advanced corrections"])fireEvent.click(screen.getByText(label))
- fireEvent.change(screen.getByLabelText("Company"),{target:{value:"Saved company draft"}})
- fireEvent.change(screen.getByLabelText("Task title"),{target:{value:"Unsaved task draft"}})
- fireEvent.change(screen.getByLabelText("Note"),{target:{value:"Unsaved note draft"}})
- fireEvent.change(screen.getByLabelText("New company"),{target:{value:"Unsaved split draft"}})
- fireEvent.click(screen.getByRole("button",{name:"Save changes"}))
- await waitFor(()=>expect(screen.getByRole("button",{name:"Save changes"})).toBeDisabled())
- for(const input of screen.getByRole("dialog").querySelectorAll("input,select,textarea"))expect(input).toBeDisabled()
- rejectSave(new Error("Could not save opportunity"))
- await screen.findByText("Could not save opportunity")
- expect(screen.getByLabelText("Company")).toHaveValue("Saved company draft")
- expect(screen.getByLabelText("Task title")).toHaveValue("Unsaved task draft")
- expect(screen.getByLabelText("Note")).toHaveValue("Unsaved note draft")
- expect(screen.getByLabelText("New company")).toHaveValue("Unsaved split draft")
- expect(screen.getByLabelText("Company")).not.toBeDisabled()
+it("offers Join only for a valid meeting link and opens the source email for email actions", async () => {
+  mount()
+  const join = await screen.findByRole("link", { name: /Join/ })
+  expect(join.getAttribute("href")).toBe("https://zoom.us/j/9")
+  expect(screen.getByRole("button", { name: "Schedule" })).toBeTruthy()
 })
 
-it("protects a new opportunity draft while creation is pending",async()=>{
- const original=vi.mocked(request).getMockImplementation()!
- let rejectSave!:(error:Error)=>void
- vi.mocked(request).mockImplementation((url,init)=>init?.method==="POST"?new Promise((_,reject)=>{rejectSave=reject}):original(url,init))
- mount();await screen.findByRole("button",{name:"Acme"})
- fireEvent.click(screen.getByRole("button",{name:"Add opportunity"}))
- const dialog=screen.getByRole("dialog")
- fireEvent.change(within(dialog).getByLabelText("Profile"),{target:{value:"1"}})
- fireEvent.change(within(dialog).getByLabelText("Company"),{target:{value:"New company draft"}})
- fireEvent.click(within(dialog).getByRole("button",{name:"Add opportunity"}))
- await within(dialog).findByRole("button",{name:"Adding…"})
- for(const input of dialog.querySelectorAll("input,select"))expect(input).toBeDisabled()
- rejectSave(new Error("Could not create opportunity"))
- await within(dialog).findByText("Could not create opportunity")
- expect(within(dialog).getByLabelText("Company")).toHaveValue("New company draft")
- expect(within(dialog).getByLabelText("Company")).not.toBeDisabled()
+it("asks the server for the chosen company mode and profile, and filters views by server flags", async () => {
+  mount()
+  await screen.findByRole("region", { name: "Needs action" })
+  fireEvent.click(screen.getByRole("tab", { name: /Offers/ }))
+  expect(await screen.findByText("No offers to review.")).toBeTruthy()
+  fireEvent.click(screen.getByRole("button", { name: "Excluded (3)" }))
+  await waitFor(() => expect(lastBoardUrl()).toContain("companies=excluded"))
+  expect(await screen.findByText("No opportunities at excluded companies.")).toBeTruthy()
 })
-it("exposes the status value on the status pill for styling, beside the visible word",async()=>{mount();await screen.findByRole("button",{name:"Acme"});const pill=screen.getByText("Active",{selector:".pipeline-status"});expect(pill).toHaveAttribute("data-status","Active")})
+
+it("opens the inspector, records decisions, and closes it again", async () => {
+  mount()
+  fireEvent.click(await screen.findByRole("button", { name: /Aurelius, AI Engineer/ }))
+  const inspector = screen.getByRole("complementary", { name: "Aurelius details" })
+  expect(within(inspector).getByText("Schedule interview")).toBeTruthy()
+  fireEvent.click(within(inspector).getByRole("button", { name: "Mark done" }))
+  await waitFor(() => expect(posts[0]).toEqual({ url: "/api/pipeline-board/actions/ac_1", body: { opportunity_id: "op_1", state: "done" } }))
+  fireEvent.click(within(inspector).getByRole("button", { name: "Close details" }))
+  expect(screen.queryByRole("complementary")).toBeNull()
+})
+
+it("lets the admin resolve ambiguous evidence without guessing", async () => {
+  mount()
+  fireEvent.click(await screen.findByRole("button", { name: /Review evidence/ }))
+  const review = screen.getByRole("dialog", { name: "Review evidence" })
+  fireEvent.change(within(review).getByLabelText(/Opportunity for/), { target: { value: "op_1" } })
+  fireEvent.click(within(review).getByRole("button", { name: "Link" }))
+  await waitFor(() => expect(posts[0]).toEqual({ url: "/api/pipeline-board/evidence/event%3A1%3A7", body: { decision: "link", opportunity_id: "op_1" } }))
+})
+
+it("renames, merges into a sibling of the same candidate, and shows the decision history", async () => {
+  mount()
+  fireEvent.click(await screen.findByRole("button", { name: /Aurelius, AI Engineer/ }))
+  const inspector = screen.getByRole("complementary", { name: "Aurelius details" })
+  fireEvent.change(within(inspector).getByLabelText("Company name"), { target: { value: "Aurelius Systems" } })
+  fireEvent.click(within(inspector).getByRole("button", { name: "Rename" }))
+  await waitFor(() => expect(posts[0]).toEqual({ url: "/api/pipeline-board/op_1/correction", body: { field: "company", value: "Aurelius Systems", expected: "" } }))
+  fireEvent.change(within(inspector).getByLabelText("Same process as"), { target: { value: "op_2" } })
+  fireEvent.click(within(inspector).getByRole("button", { name: "Merge" }))
+  await waitFor(() => expect(posts[1]).toEqual({ url: "/api/pipeline-board/op_1/correction", body: { field: "merged_into", value: "op_2", expected: "" } }))
+  fireEvent.click(within(inspector).getByRole("tab", { name: "History" }))
+  expect(await within(inspector).findByText("Stage set to “Final round”")).toBeTruthy()
+})
+
+it("highlights what needs attention: imminent interviews, reply countdowns and silent endings", async () => {
+  const now = new Date(Date.now() + 5 * 60_000).toISOString()
+  const live = { ...meeting, id: 10, stage: "Interview", start_at: now, location: "Please click the link below to join the meeting" }
+  vi.mocked(request).mockImplementation(async (url: string) => {
+    if (url.includes("/extras")) return { notes: [], history: [] } as never
+    return { ...board(), opportunities: [
+      opp({ id: "op_3", company: "Vestas", actions: [], all_actions: [], next_action: null, next_interview: live, interviews: [live], views: ["all", "upcoming", "in_progress"] }),
+      opp({ id: "op_4", company: "Nascent", actions: [], all_actions: [], next_action: null, awaiting_reply_until: new Date(Date.now() + 2.5 * 86400000).toISOString(), views: ["all", "in_progress"] }),
+      opp({ id: "op_5", company: "Slalom", actions: [], all_actions: [], next_action: null, outcome: "no_response", outcome_label: "No response", condition: "closed", views: ["all", "closed"] }),
+    ] } as never
+  })
+  mount()
+  const upcoming = await screen.findByRole("region", { name: "Upcoming interviews" })
+  expect(within(upcoming).getByText(/Starts /)).toBeTruthy()
+  expect(within(upcoming).getByText("Interview")).toBeTruthy()          // never "Interview interview"
+  expect(within(upcoming).getByText("Zoom")).toBeTruthy()               // not the invitation text or raw link
+  fireEvent.click(screen.getByRole("tab", { name: /In progress/ }))
+  expect(await screen.findByText("Reply due in 3d")).toBeTruthy()
+  fireEvent.click(screen.getByRole("tab", { name: /Closed/ }))
+  expect(await screen.findByText("No reply after the last interview")).toBeTruthy()
+})
+
+it("shows each stage as a calm badge with its place in the process", async () => {
+  mount()
+  const needs = await screen.findByRole("region", { name: "Needs action" })
+  expect(within(needs).getAllByLabelText("Stage: Screen, step 1 of 5").length).toBeGreaterThan(0)
+  expect(within(screen.getByRole("region", { name: "Upcoming interviews" })).getAllByLabelText("Stage: Technical, step 3 of 5").length).toBeGreaterThan(0)
+})
+
+it("rejects a track only after confirmation, and can reopen it", async () => {
+  mount()
+  fireEvent.click(await screen.findByRole("button", { name: /Aurelius, AI Engineer/ }))
+  const inspector = screen.getByRole("complementary", { name: "Aurelius details" })
+  fireEvent.click(within(inspector).getByRole("button", { name: "Mark rejected" }))
+  expect(posts).toEqual([])
+  fireEvent.click(within(inspector).getByRole("button", { name: "Confirm rejected" }))
+  await waitFor(() => expect(posts[0]).toEqual({ url: "/api/pipeline-board/op_1/correction", body: { field: "outcome", value: "rejected", expected: "" } }))
+})

@@ -1,6 +1,7 @@
 from pathlib import Path
 import json
 import sqlite3
+from contextlib import closing
 import zipfile
 import pytest
 from mailcheck.backups import BackupLayout, create_archive, inspect_archive, BackupError
@@ -9,7 +10,7 @@ from mailcheck.backup_restore import restore_archive
 
 def database(path, marker):
     path.parent.mkdir(parents=True,exist_ok=True)
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn, conn:
         conn.execute('CREATE TABLE marker(value TEXT)')
         conn.execute('INSERT INTO marker VALUES(?)',(marker,))
 
@@ -30,7 +31,7 @@ def installation(tmp_path,monkeypatch):
     (workspace/'workspace.id').write_text(wid)
     (workspace/'config'/'config.toml').write_text('privacy_ack = true\n')
     database(workspace/'data'/'mailcheck.db','alice-checked')
-    with sqlite3.connect(layout.control/'control.db') as conn:
+    with closing(sqlite3.connect(layout.control/'control.db')) as conn, conn:
         conn.executescript('CREATE TABLE workspaces(id TEXT PRIMARY KEY,name TEXT,root TEXT,enabled INTEGER); CREATE TABLE sessions(token_hash TEXT); CREATE TABLE bidder_sessions(token_hash TEXT);')
         conn.execute("INSERT INTO workspaces VALUES('legacy','Owner',NULL,1)")
         conn.execute('INSERT INTO workspaces VALUES(?,?,?,0)',(wid,'Alice',str(workspace)))
@@ -47,16 +48,16 @@ def test_portable_backup_round_trip_rebases_all_workspaces(installation,tmp_path
     destination=BackupLayout(tmp_path/'new'/'config'/'config.toml',tmp_path/'new'/'data'/'mailcheck.db',tmp_path/'new'/'config'/'offerpath-control')
     monkeypatch.setenv('OFFERPATH_MAINTENANCE_LOCK',str(tmp_path/'new.lock'))
     restore_archive(archive,destination)
-    with sqlite3.connect(destination.database) as conn:assert conn.execute('SELECT value FROM marker').fetchone()[0]=='owner-done-and-paid'
-    with sqlite3.connect(destination.control/'control.db') as conn:
+    with closing(sqlite3.connect(destination.database)) as conn, conn:assert conn.execute('SELECT value FROM marker').fetchone()[0]=='owner-done-and-paid'
+    with closing(sqlite3.connect(destination.control/'control.db')) as conn, conn:
         assert conn.execute('SELECT COUNT(*) FROM sessions').fetchone()[0]==0
         path=Path(conn.execute("SELECT root FROM workspaces WHERE id=?",('a'*32,)).fetchone()[0])
         assert path==destination.control/'workspaces'/('a'*32)
         assert conn.execute('SELECT enabled FROM workspaces WHERE id=?',('a'*32,)).fetchone()[0]==0
-    with sqlite3.connect(path/'data'/'mailcheck.db') as conn:assert conn.execute('SELECT value FROM marker').fetchone()[0]=='alice-checked'
+    with closing(sqlite3.connect(path/'data'/'mailcheck.db')) as conn, conn:assert conn.execute('SELECT value FROM marker').fetchone()[0]=='alice-checked'
     assert (destination.config.parent/'credential-namespace').is_file()
     assert json.loads((destination.config.parent/'web-auth.json').read_text())['secret']!='a'*64
-    with sqlite3.connect(installation.control/'control.db') as conn:assert conn.execute('SELECT COUNT(*) FROM sessions').fetchone()[0]==1
+    with closing(sqlite3.connect(installation.control/'control.db')) as conn, conn:assert conn.execute('SELECT COUNT(*) FROM sessions').fetchone()[0]==1
 
 
 def test_archive_tampering_is_rejected_before_destination_changes(installation,tmp_path):
@@ -84,7 +85,7 @@ def test_restore_refuses_active_writer_and_does_not_touch_data(installation,tmp_
     archive=tmp_path/'move.zip';create_archive(installation,archive)
     with MaintenanceLock(installation.lock):
         with pytest.raises(MaintenanceBusyError):restore_archive(archive,installation,replace=True)
-    with sqlite3.connect(installation.database) as conn:assert conn.execute('SELECT value FROM marker').fetchone()[0]=='owner-done-and-paid'
+    with closing(sqlite3.connect(installation.database)) as conn, conn:assert conn.execute('SELECT value FROM marker').fetchone()[0]=='owner-done-and-paid'
 
 
 def test_replace_failure_rolls_back_all_files_and_namespace(installation,tmp_path,monkeypatch):
@@ -93,13 +94,13 @@ def test_replace_failure_rolls_back_all_files_and_namespace(installation,tmp_pat
     archive=tmp_path/'move.zip';create_archive(installation,archive)
     installation.config.write_text('privacy_ack = false\n')
     (installation.config.parent/'credential-namespace').write_text('b'*32)
-    original=restore.os.replace
+    original=restore.durable_replace
     failed=[False]
     def fail_once(source,target):
         if str(source).endswith('.new') and Path(target)==installation.database and not failed[0]:
             failed[0]=True;raise OSError('interrupted disk write')
         return original(source,target)
-    monkeypatch.setattr(restore.os,'replace',fail_once)
+    monkeypatch.setattr(restore,'durable_replace',fail_once)
     with pytest.raises(OSError):restore_archive(archive,installation,replace=True)
     assert installation.config.read_text()=='privacy_ack = false\n'
     assert (installation.config.parent/'credential-namespace').read_text()=='b'*32
@@ -132,12 +133,12 @@ def test_interrupted_restore_blocks_startup_until_recovered(installation,tmp_pat
     from mailcheck.maintenance import MaintenanceLock,RecoveryRequiredError,journal_path
     archive=tmp_path/'move.zip';create_archive(installation,archive)
     installation.config.write_text('privacy_ack = false\n')
-    original_replace=restore.os.replace
+    original_replace=restore.durable_replace
     def interrupt(source,target):
         if str(source).endswith('.new') and Path(target)==installation.database:raise OSError('process interrupted')
         return original_replace(source,target)
     with monkeypatch.context() as changes:
-        changes.setattr(restore.os,'replace',interrupt)
+        changes.setattr(restore,'durable_replace',interrupt)
         changes.setattr(restore,'_recover_locked',lambda layout:(_ for _ in ()).throw(RuntimeError('power loss')))
         with pytest.raises(RuntimeError,match='power loss'):restore_archive(archive,installation,replace=True)
     assert journal_path(installation.lock).exists()
@@ -156,7 +157,7 @@ def test_online_backup_includes_committed_wal_data(installation,tmp_path):
         conn.execute("UPDATE marker SET value='committed-in-wal'");conn.commit()
         archive=tmp_path/'wal.zip';create_archive(installation,archive)
         with zipfile.ZipFile(archive) as z:(tmp_path/'snapshot.db').write_bytes(z.read('owner/mailcheck.db'))
-        with sqlite3.connect(tmp_path/'snapshot.db') as snapshot:assert snapshot.execute('SELECT value FROM marker').fetchone()[0]=='committed-in-wal'
+        with closing(sqlite3.connect(tmp_path/'snapshot.db')) as snapshot, snapshot:assert snapshot.execute('SELECT value FROM marker').fetchone()[0]=='committed-in-wal'
     finally:conn.close()
 
 
@@ -190,7 +191,7 @@ def test_nested_workspace_directories_are_flushed_before_commit(installation,tmp
     monkeypatch.setenv('OFFERPATH_MAINTENANCE_LOCK',str(tmp_path/'new.lock'))
     synced=[]
     original=restore._sync_directory
-    def track(path):synced.append(str(path));return original(path)
+    def track(path):synced.append(Path(path).as_posix());return original(path)
     monkeypatch.setattr(restore,'_sync_directory',track)
     restore_archive(archive,destination)
     assert any('.new/' in path and path.endswith('/config') for path in synced)

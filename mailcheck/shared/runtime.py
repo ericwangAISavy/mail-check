@@ -47,6 +47,29 @@ def _network_unreachable(exc):
     return False
 
 
+_RECONNECT_ERRORS = {'ReconnectRequired', 'NeedsReconnect'}
+_reconnect_notes = {}
+
+
+def _needs_reconnect(exc):
+    """True when the failure is an expired or revoked sign-in: only the user can fix it, so retrying is wasted."""
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if any(cls.__name__ in _RECONNECT_ERRORS for cls in type(exc).__mro__):
+            return True
+        exc = exc.__cause__ or exc.__context__
+    return False
+
+
+def _note_needs_reconnect(workspace_id, account_id, kind):
+    """Log a sign-in that needs reconnecting once an hour per account and kind, not on every job."""
+    key, now = (workspace_id, account_id, kind), time.monotonic()
+    if now - _reconnect_notes.get(key, -3600.0) >= 3600:
+        _reconnect_notes[key] = now
+        log.warning('Account needs reconnecting; %s work stops until it is reconnected. workspace=%s account=%s', kind, workspace_id, account_id)
+
+
 def _note_network_down(kind):
     now = time.monotonic()
     if now - _last_network_note[0] >= 60:
@@ -185,7 +208,7 @@ class WorkspaceOperations(Runtime):
                     _SEEN_READ_WARNINGS.add((account_id, warning))
                     logging.getLogger(__name__).log(logging.WARNING if first else logging.DEBUG, warning)
                 storage.set_status(conn,account_id,error="\n".join(read_errors),last_sync=time.time())
-                pending = self._pending(conn,account)
+                pending = self._pending_work(conn,account)
             if pending:
                 try:
                     self.broker.enqueue('classify',account_id)
@@ -545,7 +568,7 @@ class Coordinator:
                             self.cursor[wid]=(position+1)%len(accounts)
                         for account in accounts:
                             kinds=['mail']+(['calendar'] if account.provider=='outlook' else [])
-                            if WorkspaceOperations(context,self.url)._pending(conn,account):
+                            if WorkspaceOperations(context,self.url)._pending_work(conn,account):
                                 kinds.append('classify')
                             for kind in kinds:
                                 key=(wid,account.id,kind)
@@ -626,6 +649,15 @@ class Consumer:
                                     if not disconnected:
                                         broker.defer(tag,fields)
                                     record(self.reader.root/'shared-runtime',fields['workspace_id'],kind,'deferred_busy',fields['id'])
+                                elif _needs_reconnect(exc):
+                                    # An expired sign-in fails the same way on every attempt: stop now and
+                                    # leave the reason on the Accounts page instead of retrying five times.
+                                    _note_needs_reconnect(fields['workspace_id'], fields['account_id'], kind)
+                                    if not disconnected:
+                                        broker.abandon_unique(fields,self.reader.root/'shared-runtime')
+                                        finish_manual(fields,self.reader.root/'shared-runtime')
+                                        broker.ack(tag)
+                                        record(self.reader.root/'shared-runtime',fields['workspace_id'],kind,'needs_reconnect',fields['id'])
                                 elif _network_unreachable(exc):
                                     # No internet/DNS is not this job's fault: keep it queued and do not spend an attempt.
                                     _note_network_down(kind)

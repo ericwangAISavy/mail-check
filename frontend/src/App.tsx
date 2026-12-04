@@ -3,6 +3,7 @@ import { getAppearance, setMode, subscribeAppearance } from "@/lib/appearance"
 import { PageQueryBoundary } from "@/lib/page-state"
 import WorkspaceSidebar, { workspaceNavigationLabel } from "@/components/workspace-sidebar"
 import ChangePassword from "@/components/change-password"
+import { AccountAvatar, useAccountAvatars } from "@/components/account-avatar"
 import { OfferPathMark } from "@/components/offerpath-mark"
 import { lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from "react"
 import { Navigate, NavLink, Route, Routes, UNSAFE_DataRouterContext, useLocation, useNavigate } from "react-router-dom"
@@ -15,6 +16,7 @@ import { Card } from "@/components/ui/card"
 import { Loading, PageHeading, ToastProvider, useToast } from "@/components/common"
 import type { Bootstrap } from "@/lib/types"
 import { AuthGate, useAuth } from "@/components/auth"
+import { MyConnectionAlarm, MyConnectionChip } from "@/components/my-connection"
 import { useRealtimeUpdates } from "@/lib/realtime"
 import { bidderAlertScope, useBidderAlertPreferences, useBidderMailAlerts } from "@/lib/bidder-mail-alerts"
 
@@ -29,6 +31,7 @@ const pageImports = {
   interviews: () => import("@/pages/interviews"),
   interviewPipeline: () => import("@/pages/interview-pipeline"),
   interviewProcesses: () => import("@/pages/interview-processes"),
+  interviewPipelineManual: () => import("@/pages/interview-pipeline-manual"),
   accounts: () => import("@/pages/accounts"),
   adminManagement: () => import("@/pages/admin-management"),
   settings: () => import("@/pages/settings"),
@@ -37,7 +40,7 @@ const routeImports: Record<string, () => Promise<unknown>> = {
   "/": pageImports.triage, "/inbox": pageImports.triage, "/sourcing": pageImports.sourcing,
   "/job-links": pageImports.jobLinks,
   "/dashboard": pageImports.dashboard, "/payments": pageImports.payments, "/interviews": pageImports.interviews,
-  "/interview-processes": pageImports.interviewPipeline, "/interview-processes/legacy": pageImports.interviewProcesses,
+  "/interview-processes": pageImports.interviewPipeline, "/interview-processes/legacy": pageImports.interviewProcesses, "/interview-processes/manual": pageImports.interviewPipelineManual,
   "/accounts": pageImports.accounts,
   "/admin-management": pageImports.adminManagement, "/settings": pageImports.settings,
 }
@@ -51,6 +54,7 @@ const PaymentsPage = lazy(pageImports.payments)
 const InterviewsPage = lazy(pageImports.interviews)
 const InterviewPipelinePage = lazy(pageImports.interviewPipeline)
 const InterviewProcessesPage = lazy(pageImports.interviewProcesses)
+const InterviewPipelineManualPage = lazy(pageImports.interviewPipelineManual)
 const AccountsPage = lazy(pageImports.accounts)
 const AdminManagement = lazy(pageImports.adminManagement)
 const SettingsPage = lazy(pageImports.settings)
@@ -83,7 +87,7 @@ const SHOW_AUTO_CHECK_TOGGLE = false
 function JobStatus({ bootstrap }: { bootstrap: Bootstrap }) {
   const {session}=useAuth()
   const canManageSettings=!session?.workspace_id || !!session.is_owner
-  const calendarOnly = ["/interviews", "/interview-processes", "/interview-processes/legacy"].includes(useLocation().pathname)
+  const calendarOnly = ["/interviews", "/interview-processes", "/interview-processes/legacy", "/interview-processes/manual"].includes(useLocation().pathname)
   const queryClient = useQueryClient()
   const toast = useToast()
   const [status, setStatusValue] = useState<Awaited<ReturnType<typeof api.status>> | null>(null)
@@ -191,7 +195,7 @@ function JobStatus({ bootstrap }: { bootstrap: Bootstrap }) {
   const elapsed = status?.running && status.stage_elapsed != null && status.stage_elapsed >= 5 ? status.stage_elapsed : null
   return <div className="top-actions">
     <span className={`connection-status ${status?.running ? "is-running" : ""}`}>
-      {status?.running ? <LoaderCircle className="spin" size={15} /> : <span className="status-dot" />}
+      {status?.running ? <LoaderCircle className="spin" size={15} /> : <span className="status-dot" data-state={status ? "ready" : "unavailable"} />}
       {/* Keep changing text in its own element: translators may replace text
           nodes, so removing a bare text sibling can crash React reconciliation.
           Only this message is a live region; the ticking digits are not, or a
@@ -214,6 +218,7 @@ function DailyApplicationCount({count}:{count?:number}) {
 
 function Workspace({ bootstrap }: { bootstrap: Bootstrap }) {
   const { role, signOut, session } = useAuth()
+  const {own: ownAvatar, supported: avatarSupported} = useAccountAvatars()
   const admin = role === "admin"
   const canManageSettings = admin && (!session?.workspace_id || !!session.is_owner)
   const canViewJobLinks = admin && (canManageSettings || session?.job_links_access === true)
@@ -270,22 +275,36 @@ function Workspace({ bootstrap }: { bootstrap: Bootstrap }) {
   useEffect(() => { setSeen(readSeen()) }, [readSeen])
   const queue = useQuery({
     queryKey: ["bootstrap", "queue-counts", seen],
-    queryFn: ({signal}) => request<{actionable: number; latest?: number; new?: number}>(`/api/queue-counts${seen != null ? `?seen=${seen}` : ""}`, {signal}),
+    queryFn: ({signal}) => request<{actionable: number; waiting?: number; latest?: number; new?: number}>(`/api/queue-counts${seen != null ? `?seen=${seen}` : ""}`, {signal}),
     enabled: admin && !["/settings", "/admin-management", "/job-links"].includes(location.pathname),
     refetchInterval: 60_000,
+    // The app icon must update while the window is in the background.
+    refetchIntervalInBackground: true,
     placeholderData: previous => previous,
   })
-  const actionable = bootstrap.counts.actionable ?? queue.data?.actionable ?? 0
+  const actionable = queue.data?.actionable ?? bootstrap.counts.actionable ?? 0
   const latestSeen = queue.data?.latest
   const onTriage = location.pathname === "/"
+  // Mail counts as noticed only while Triage is actually on screen.
+  const [visible, setVisible] = useState(() => document.visibilityState !== "hidden")
   useEffect(() => {
-    if (latestSeen == null || !(seen == null || onTriage && latestSeen !== seen)) return
+    const update = () => setVisible(document.visibilityState !== "hidden")
+    document.addEventListener("visibilitychange", update)
+    return () => document.removeEventListener("visibilitychange", update)
+  }, [])
+  const noticing = onTriage && visible
+  useEffect(() => {
+    if (latestSeen == null || !(seen == null || noticing && latestSeen !== seen)) return
     try { localStorage.setItem(seenKey, String(latestSeen)) } catch { /* this visit only */ }
     setSeen(latestSeen)
-  }, [latestSeen, onTriage, seen, seenKey])
-  const fresh = !onTriage && seen != null ? queue.data?.new ?? 0 : 0
-  // The queue size in the tab title is visible from other tabs and the taskbar.
-  useEffect(() => { document.title = actionable > 0 ? `(${actionable}) OfferPath` : "OfferPath" }, [actionable])
+  }, [latestSeen, noticing, seen, seenKey])
+  const fresh = !noticing && seen != null ? queue.data?.new ?? 0 : 0
+  // The tab title and app icon show only queue items that arrived since Triage was last seen.
+  useEffect(() => {
+    document.title = fresh > 0 ? `(${fresh}) OfferPath` : "OfferPath"
+    const badge = navigator as Navigator & { setAppBadge?: (count: number) => Promise<void>; clearAppBadge?: () => Promise<void> }
+    void (fresh > 0 ? badge.setAppBadge?.(fresh) : badge.clearAppBadge?.())?.catch(() => { /* the badge is a convenience */ })
+  }, [fresh])
   const toggleSidebar = () => { const next = !collapsed; setCollapsed(next); writeBrowserPreference("mailcheck.sidebar", next ? "collapsed" : "expanded") }
   const navigateSidebar = (event: MouseEvent<HTMLAnchorElement>, path: string) => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
@@ -296,9 +315,9 @@ function Workspace({ bootstrap }: { bootstrap: Bootstrap }) {
 
   return <div data-offerpath-workspace className={`app-frame ${collapsed ? "sidebar-collapsed" : ""}`}>
     <header className="topbar app-header">
-      <div className="brand-header"><button className="brand-lockup" onClick={() => { const home = admin ? "/" : "/dashboard"; if (location.pathname !== home) navigate(home) }} aria-label="OfferPath home"><span className="brand-mark"><OfferPathMark size={28} /></span><span className="brand-word">Offer<span>Path</span></span></button></div>
+      <div className="brand-header"><button className="brand-lockup" onClick={() => { const home = admin ? "/" : "/dashboard"; if (location.pathname !== home) navigate(home) }} aria-label="OfferPath home"><span className="header-brand-content"><OfferPathMark size={19} /><span className="brand-word">Offer<span>Path</span></span></span></button></div>
       <div className="top-left"><Button variant="ghost" size="icon" className="mobile-menu" ref={mobileNavTrigger} aria-expanded={mobileNav} aria-controls="workspace-navigation" onClick={() => setMobileNav(true)} aria-label="Open navigation"><PanelLeftOpen /></Button><div className="crumb"><span>Workspace</span><ChevronRight size={14} /><strong>{workspaceNavigationLabel(pendingPath ?? location.pathname)}</strong></div>{(admin || !location.pathname.startsWith("/payments")) && <DailyApplicationCount count={bootstrap.counts.applications_today}/>}</div>
-      <div className="top-right"><ThemeControl /><span className="signed-in-role">{!admin ? (session?.bidder_name ? `${session.bidder_name} · Bidder` : "Bidder") : session?.is_owner ? "Owner" : "Admin"}</span>{admin && !canManageSettings && <ChangePassword />}<Button variant="ghost" size="sm" onClick={() => void signOut().catch((error) => toast(error instanceof Error ? error.message : "Could not sign out.", "error"))}>Sign out</Button>{admin && location.pathname !== "/admin-management" && location.pathname !== "/job-links" && <JobStatus bootstrap={bootstrap} />}</div>
+      <div className="top-right"><ThemeControl />{role === "bidder" && <MyConnectionChip />}<span className="signed-in-role">{avatarSupported && <AccountAvatar name={(role === "bidder" ? session?.bidder_name : session?.username) || (role === "bidder" ? "Bidder" : "Admin")} src={ownAvatar} size={28} /> }{!admin ? (session?.bidder_name ? `${session.bidder_name} · Bidder` : "Bidder") : session?.is_owner ? "Owner" : "Admin"}</span>{admin && !canManageSettings && <ChangePassword />}<Button variant="ghost" size="sm" onClick={() => void signOut().catch((error) => toast(error instanceof Error ? error.message : "Could not sign out.", "error"))}>Sign out</Button>{admin && location.pathname !== "/admin-management" && location.pathname !== "/job-links" && <JobStatus bootstrap={bootstrap} />}</div>
       {pendingPath && <div className="route-progress" role="progressbar" aria-label="Opening page" />}
     </header>
     {mobileNav && <div className="mobile-scrim" aria-hidden="true" onClick={() => setMobileNav(false)} />}
@@ -308,6 +327,7 @@ function Workspace({ bootstrap }: { bootstrap: Bootstrap }) {
       onToggle={toggleSidebar} onClose={() => setMobileNav(false)} />
 
     <section className={`app-content ${["/sourcing","/job-links"].includes(location.pathname) ? "sourcing-workspace" : ""}`}>
+      {role === "bidder" && <MyConnectionAlarm />}
       {session?.workspace_id && <div className="workspace-banner"><span>Workspace: <strong>{session.workspace_name}</strong></span><span>{session.is_owner ? session.workspace_id === "legacy" ? "Owner’s original workspace" : "Owner access · another admin’s workspace" : session.username}</span>{session.is_owner && <NavLink to="/admin-management">Manage admins / switch workspace</NavLink>}</div>}
       {admin && location.pathname !== "/admin-management" && location.pathname !== "/sourcing" && location.pathname !== "/job-links" && location.pathname !== "/settings" && (!bootstrap.readiness.accounts) ? <div className="setup-ribbon"><span><CircleHelp size={17} />Your workspace is almost ready.</span><span>Connect an email account</span><Button variant="outline" size="sm" onClick={() => navigate("/accounts")}>Finish setup <ChevronRight size={15} /></Button></div> : null}
       <main className="page-content"><PageQueryBoundary><Suspense fallback={<Loading />}><Routes>
@@ -317,6 +337,7 @@ function Workspace({ bootstrap }: { bootstrap: Bootstrap }) {
         <Route path="/dashboard" element={<DashboardPage bootstrap={bootstrap} readOnly={!admin} />} />
         <Route path="/interviews" element={admin ? <InterviewsPage bootstrap={bootstrap} /> : <Navigate to="/dashboard" replace />} />
         <Route path="/interview-processes" element={admin ? <InterviewPipelinePage /> : <Navigate to="/dashboard" replace />} />
+        <Route path="/interview-processes/manual" element={admin ? <InterviewPipelineManualPage /> : <Navigate to="/dashboard" replace />} />
         <Route path="/interview-processes/legacy" element={admin ? <InterviewProcessesPage /> : <Navigate to="/dashboard" replace />} />
         <Route path="/sourcing" element={<SourcingPage />} />
         <Route path="/job-links" element={canViewJobLinks ? <JobLinks/> : admin ? <div className="page-wrap"><PageHeading title="Job links access required" description="Ask the owner to enable Job links access for your admin account."/></div> : <Navigate to="/dashboard" replace/>} />

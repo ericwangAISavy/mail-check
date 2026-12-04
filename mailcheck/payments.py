@@ -61,7 +61,7 @@ def management(conn):
     for row in conn.execute("SELECT * FROM bidder_assignments ORDER BY start_date,id"):
         assigned.setdefault(row['bidder_id'], []).append(dict(row))
     members = []
-    for row in conn.execute("SELECT id,name,pay_per_bid,adjustment_percent,wallet_network,wallet_address FROM bidders WHERE removed_at IS NULL ORDER BY name COLLATE NOCASE,id"):
+    for row in conn.execute("SELECT id,name,pay_per_bid,adjustment_percent,wallet_network,wallet_address,disabled_at FROM bidders WHERE removed_at IS NULL ORDER BY name COLLATE NOCASE,id"):
         members.append(dict(row, assignments=assigned.get(row['id'], [])))
     return {'today':today().isoformat(), 'bidders':members,
             'accounts':[dict(row) for row in conn.execute("SELECT id,label FROM accounts ORDER BY id")]}
@@ -290,7 +290,7 @@ RECEIPT_CATEGORIES = ('application_ack', 'interview_invite', 'rejection')
 
 
 def sync_receipts(conn: sqlite3.Connection, message_pk: int | None = None, *, since: date | None = None,
-                  until: date | None = None, stage_changes: bool = False) -> None:
+                  until: date | None = None, account_id: int | None = None, stage_changes: bool = False) -> None:
     """Upsert receipt metadata, including company and role; never store email bodies."""
     from .db import LATEST_CLASSIFICATION
     from .confirmation_counts import job_references
@@ -304,21 +304,28 @@ def sync_receipts(conn: sqlite3.Connection, message_pk: int | None = None, *, si
         if message_pk is None:
             # Bound candidates before joining classifications. Both source and
             # previous receipt timestamps matter when correcting a moved date.
+            message_account = " AND m.account_id=?" if account_id is not None else ""
+            receipt_account = " AND old.account_id=?" if account_id is not None else ""
             prefix = """WITH receipt_candidates AS MATERIALIZED (
                 SELECT m.id FROM messages m
                 WHERE julianday(COALESCE(m.date_utc,m.fetched_at))>=julianday(?)
-                  AND julianday(COALESCE(m.date_utc,m.fetched_at))<julianday(?)
+                  AND julianday(COALESCE(m.date_utc,m.fetched_at))<julianday(?)""" + message_account + """
                 UNION SELECT m.id FROM application_receipts old
                 JOIN messages m ON m.account_id=old.account_id AND m.message_id=old.message_id
                 WHERE old.category IN (SELECT DISTINCT category FROM application_receipts)
-                  AND julianday(old.received_at)>=julianday(?) AND julianday(old.received_at)<julianday(?)) """
+                  AND julianday(old.received_at)>=julianday(?) AND julianday(old.received_at)<julianday(?)""" + receipt_account + ") "
             scope = " AND m.id IN (SELECT id FROM receipt_candidates)"
-            parameters = [lower, upper, lower, upper]
+            account = [] if account_id is None else [account_id]
+            parameters = [lower, upper, *account, lower, upper, *account]
+            account_id = None  # Both branches already apply the mailbox scope.
         else:
             scope = """ AND ((julianday(COALESCE(m.date_utc,m.fetched_at))>=julianday(?) AND julianday(COALESCE(m.date_utc,m.fetched_at))<julianday(?))
                 OR EXISTS (SELECT 1 FROM application_receipts old WHERE old.account_id=m.account_id AND old.message_id=m.message_id
                   AND julianday(old.received_at)>=julianday(?) AND julianday(old.received_at)<julianday(?)))"""
             parameters.extend((lower, upper, lower, upper))
+    if account_id is not None:
+        scope += " AND m.account_id=?"
+        parameters.append(account_id)
     candidates = """SELECT m.account_id, m.message_id, COALESCE(m.date_utc, m.fetched_at) AS received_at,
         c.category, COALESCE(c.company,'') AS company, COALESCE(c.role,'') AS role,
         receipt_job_references(substr(m.subject,1,2000),substr(m.body_text,1,16000),substr(m.original_html,1,64000)) AS job_refs
@@ -475,6 +482,7 @@ def report(conn: sqlite3.Connection, week: date | None = None, *, admin: bool = 
             and date.fromisoformat(day) < current_day
             and date.fromisoformat(day).weekday() < 5
             and checked_daily[i] < rule['minimum_daily']
+            and not (row['disabled_at'] and day >= row['disabled_at'])
             and any(a['start_date'] <= day and (not a['end_date'] or a['end_date'] >= day) for a in assigned))
             for i, day in enumerate(dates)]
         deduction_daily = [rule['amount_cents'] if missed else 0 for missed in below_minimum]
@@ -525,6 +533,20 @@ def remove_bidder(conn, bidder_id: int):
     conn.execute("UPDATE native_tabs SET archived=1 WHERE book_id IN (SELECT id FROM native_books WHERE bidder_id=?)", (bidder_id,))
 
 
+def disable_bidder(conn, bidder_id: int):
+    """Pause a seat: no sign-in and no daily-minimum deductions from today. Accounts, sheets,
+    rate and payment history stay, so the seat can later be handed to another person."""
+    bidder(conn, bidder_id)
+    conn.execute("UPDATE bidders SET disabled_at=COALESCE(disabled_at,?),login_enabled=0 WHERE id=?",
+                 (today().isoformat(), bidder_id))
+
+
+def enable_bidder(conn, bidder_id: int):
+    """Resume a paused seat. Web access stays off until a new password is set."""
+    bidder(conn, bidder_id)
+    conn.execute("UPDATE bidders SET disabled_at=NULL WHERE id=?", (bidder_id,))
+
+
 def assign(conn, bidder_id: int, body: AssignmentBody):
     bidder(conn, bidder_id)
     if body.end_date and body.end_date < body.start_date:
@@ -540,6 +562,9 @@ def assign(conn, bidder_id: int, body: AssignmentBody):
     reject_paid_overlap(conn, body.start_date, body.end_date, bidder_id)
     conn.execute("INSERT INTO bidder_assignments(bidder_id,account_id,account_label,start_date,end_date) VALUES(?,?,?,?,?)",
         (bidder_id, body.account_id, account["label"], body.start_date.isoformat(), body.end_date.isoformat() if body.end_date else None))
+    # Assigning the account again asks for its sheet again, even if one was deleted before.
+    conn.execute("DELETE FROM native_removed_sheets WHERE account_id=? AND book_id IN (SELECT id FROM native_books WHERE bidder_id=?)",
+                 (body.account_id, bidder_id))
 
 
 def reject_paid_overlap(conn, start: date, end: date | None, bidder_id: int):

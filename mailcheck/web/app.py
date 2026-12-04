@@ -25,7 +25,9 @@ from pydantic import BaseModel, Field, ValidationError
 from .. import config as cfgmod
 from .. import followups, db, replies, outgoing, outlook_auth, secrets, interviews, interview_processes, payments, sourcing_verification
 from ..analytics import DashboardFilters, dashboard_data
+from .. import bidder_visits
 from ..pipeline import build_source, check_once, reclassify
+from .. import pipeline
 from .. import read_marking, realtime_coverage
 from ..live_inbox import LiveInbox
 from .. import queue_actions
@@ -143,7 +145,7 @@ class QueueClearBody(BaseModel):
 
 class LoginBody(BaseModel):
     username: str = Field(default="owner", max_length=192)
-    role: Literal["admin", "bidder"]
+    role: Literal["admin", "bidder"] | None = None
     bidder_id: int | None = None
     password: str = Field(min_length=1, max_length=256)
 
@@ -848,6 +850,8 @@ def create_app(*, allowed_hosts: list[str] | None = None, secure_cookies: bool =
     from .sourcing_routes import install as install_sourcing
     from .pipeline_routes import install as install_pipeline
     install_pipeline(app)
+    from .pipeline_engine_routes import install as install_pipeline_engine
+    install_pipeline_engine(app, gateway_managed=bool(worker_secret))
     # Register after the local frontend helper is defined below.
     trusted_hosts = _LOCAL_HOSTS | {host.lower() for host in (allowed_hosts or [])}
     app.mount("/static", CompressedStaticFiles(PortableStaticFiles(directory=str(HERE / "static"))), name="static")
@@ -948,6 +952,9 @@ def create_app(*, allowed_hosts: list[str] | None = None, secure_cookies: bool =
             role = identity["role"] if identity else None
             request.state.role = role
             request.state.bidder_id = identity.get("bidder_id") if identity else None
+            # Behind the gateway (worker_secret) the gateway records visits itself.
+            if role == "bidder" and not worker_secret and path != "/api/auth/logout":
+                await run_in_threadpool(note_visit, request, identity.get("bidder_id"))
             if not public:
                 if role is None:
                     if path.startswith("/api/"):
@@ -1015,9 +1022,45 @@ def create_app(*, allowed_hosts: list[str] | None = None, secure_cookies: bool =
     def auth_session(request: Request):
         return {"role": request.state.role, **({"bidder_id": request.state.bidder_id} if request.state.bidder_id else {})}
 
+    def visits_path():
+        return cfgmod.db_path().parent / bidder_visits.FILENAME
+
+    def note_visit(request: Request, bidder_id, *, sign_in=False):
+        host = request.client.host if request.client else None
+        if not bidder_visits.due(str(visits_path()), bidder_id, host, request.headers.get("user-agent", "")) and not sign_in:
+            return
+        bidder_visits.record(visits_path(), "", bidder_id, bidder_visits.describe(host, request.headers), sign_in=sign_in)
+
+    @app.get("/api/auth/location")
+    def own_location(request: Request):
+        return bidder_visits.place(request.client.host if request.client else None, request.headers)
+
+    @app.get("/api/auth/bidder-locations")
+    def bidder_locations(request: Request):
+        if request.state.role != "admin":
+            return _err("Admin access required.", 403)
+        return {"bidders": bidder_visits.latest(visits_path(), "")}
+
+    @app.get("/api/auth/bidder-timeline")
+    def bidder_timeline(request: Request, day: str | None = None):
+        if request.state.role != "admin":
+            return _err("Admin access required.", 403)
+        try:
+            when = date.fromisoformat(day) if day else None
+        except ValueError:
+            return _err("Dates must use YYYY-MM-DD.")
+        return bidder_visits.timeline(visits_path(), "", when)
+
+    @app.get("/api/auth/bidders/{bidder_id}/visits")
+    def bidder_visit_history(bidder_id: int, request: Request):
+        if request.state.role != "admin":
+            return _err("Admin access required.", 403)
+        return {"visits": bidder_visits.visits(visits_path(), "", bidder_id)}
+
     @app.post("/api/auth/login")
     def auth_login(body: LoginBody, request: Request):
-        if body.role == "bidder":
+        role = body.role or ("admin" if body.username == "owner" and body.bidder_id is None else "bidder")
+        if role == "bidder":
             if body.bidder_id is None:
                 with db.session() as conn:
                     matches=conn.execute("SELECT id FROM bidders WHERE name=? AND removed_at IS NULL AND login_enabled=1",(body.username.strip(),)).fetchall()
@@ -1028,16 +1071,18 @@ def create_app(*, allowed_hosts: list[str] | None = None, secure_cookies: bool =
                 # Still hash/rate-limit a failed request, without allowing disabled credentials.
                 token, limited = auth.login("invalid", body.password, request.client.host if request.client else "unknown")
             else:
-                token, limited = auth.login(body.role, body.password, request.client.host if request.client else "unknown", body.bidder_id)
+                token, limited = auth.login(role, body.password, request.client.host if request.client else "unknown", body.bidder_id)
         else:
-            token, limited = auth.login(body.role if body.username == "owner" else "invalid", body.password, request.client.host if request.client else "unknown")
+            token, limited = auth.login(role if body.username == "owner" else "invalid", body.password, request.client.host if request.client else "unknown")
         if limited:
             response = _err("Too many sign-in attempts. Try again in a minute.", 429)
             response.headers["Retry-After"] = "60"
             return response
         if token is None:
             return _err("Incorrect username or password.", 401)
-        response = JSONResponse({"role": body.role, **({"bidder_id": body.bidder_id} if body.role == "bidder" else {})})
+        if role == "bidder":
+            note_visit(request, body.bidder_id, sign_in=True)
+        response = JSONResponse({"role": role, **({"bidder_id": body.bidder_id} if role == "bidder" else {})})
         response.set_cookie(COOKIE, token, max_age=SESSION_SECONDS, httponly=True,
                             secure=secure_cookies, samesite="strict", path="/")
         return response
@@ -1060,6 +1105,8 @@ def create_app(*, allowed_hosts: list[str] | None = None, secure_cookies: bool =
                 return _err("Enter an initial password to enable sign-in.")
             if body.password:
                 auth.set_bidder_password(bidder_id, body.password)
+            if body.enabled and conn.execute("SELECT 1 FROM bidders WHERE id=? AND disabled_at IS NOT NULL", (bidder_id,)).fetchone():
+                return _err("Enable this bidder before turning on web access.", 400)
             conn.execute("UPDATE bidders SET login_enabled=? WHERE id=?", (int(body.enabled),bidder_id))
         return {"ok": True}
 
@@ -1309,6 +1356,18 @@ def create_app(*, allowed_hosts: list[str] | None = None, secure_cookies: bool =
     def remove_bidder(bidder_id: int):
         return payment_write(lambda conn: payments.remove_bidder(conn, bidder_id))
 
+    @app.post("/api/payments/bidders/{bidder_id}/disable")
+    def disable_bidder(bidder_id: int):
+        return payment_write(lambda conn: payments.disable_bidder(conn, bidder_id))
+
+    @app.post("/api/payments/bidders/{bidder_id}/enable")
+    def enable_bidder(bidder_id: int, new_person: bool = False):
+        result = payment_write(lambda conn: payments.enable_bidder(conn, bidder_id))
+        # Behind the gateway, sign-in history lives with the gateway, which clears it.
+        if new_person and not worker_secret and isinstance(result, dict):
+            bidder_visits.forget(visits_path(), "", bidder_id)
+        return result
+
     @app.post("/api/payments/bidders/{bidder_id}")
     def update_bidder(bidder_id: int, body: payments.BidderBody):
         def update(conn):
@@ -1429,12 +1488,20 @@ def create_app(*, allowed_hosts: list[str] | None = None, secure_cookies: bool =
             return _err("Admin access required.", 403)
         with db.session(read_deadline=page_read_deadline(request)) as conn:
             since = _default_since()
-            counts = dict(db.queue_counts(conn, since_iso=since))
+
+            def classified(**scope):
+                # Mail still waiting for classification may turn out to be ordinary, so it is
+                # reported separately and never counted as a queue item.
+                categories, summary = db.triage_counts(conn, since_iso=since, handled=False, **scope)
+                waiting = categories.get("unclassified", 0)
+                return {**summary, "actionable": max(0, summary["actionable"] - waiting), "waiting": waiting}
+
+            counts = classified()
             # "latest" lets the browser remember what was seen; "new" counts actionable
             # queue items stored after that point.
             counts["latest"] = db.latest_message_pk(conn)
             if seen is not None:
-                counts["new"] = db.queue_counts(conn, since_iso=since, after_pk=max(seen, 0))["actionable"]
+                counts["new"] = classified(after_pk=max(seen, 0))["actionable"]
             return counts
 
     @app.get("/api/applications/today")
@@ -2129,6 +2196,14 @@ def create_app(*, allowed_hosts: list[str] | None = None, secure_cookies: bool =
             return {"ok":True,"message":"Outgoing mail connected. No test email was sent."}
         except outgoing.OutgoingError as exc:return _err(str(exc),400)
 
+    def _clear_sync_failure(conn, account_id):
+        """A fresh sign-in makes the old sync error obsolete; never fail the reconnect."""
+        from ..realtime import sync_status
+        try:
+            sync_status.clear_failure(conn, account_id)
+        except sqlite3.Error:
+            logging.getLogger(__name__).debug("Could not clear the sync warning.", exc_info=True)
+
     @app.post("/api/accounts/{label}/reconnect")
     def api_reconnect_imap(label: str, body: ImapReconnectBody):
         with db.session() as conn:
@@ -2154,6 +2229,7 @@ def create_app(*, allowed_hosts: list[str] | None = None, secure_cookies: bool =
                 if not current or current != account:
                     return _err("The account changed while reconnecting. Try again.", 409)
                 secrets.set_account_password(label, password)
+                _clear_sync_failure(conn, current.id)
         except (SourceError, secrets.SecretError) as exc:
             return _err(str(exc))
         return {"ok": True, "message": f"Reconnected {account.email}."}
@@ -2164,11 +2240,31 @@ def create_app(*, allowed_hosts: list[str] | None = None, secure_cookies: bool =
             account = db.get_account(conn, label)
         if not account:
             return _err("No such account.", 404)
+        from ..realtime import sync_status
+        cfg = cfgmod.load()
         try:
-            build_source(account, cfgmod.load()).test()
+            build_source(account, cfg).test()
         except (SourceError, secrets.SecretError, outlook_auth.OutlookAuthError) as exc:
             return _err(str(exc))
-        return {"ok": True, "message": "Connection OK."}
+        try:
+            with db.session() as conn:
+                failed = sync_status.pending_failure(conn, account.id)
+        except sqlite3.Error:
+            failed = False  # real-time status is optional
+        if failed is False:
+            return {"ok": True, "message": "Connection OK."}
+        # Signing in worked but the live sync is failing: read the same window it reads, so
+        # the test answers whether mail can actually be collected.
+        started = datetime.now(timezone.utc)
+        since = (min(started, datetime.fromtimestamp(failed, timezone.utc)) - timedelta(minutes=3)
+                 if failed else started - timedelta(days=max(1, cfg.check.lookback_days)))
+        try:
+            pipeline.fetch_account(account, since, cfg)
+        except Exception as exc:  # noqa: BLE001 - report exactly why collection fails
+            return _err(f"Sign-in works, but reading new mail still fails: {exc}"[:600])
+        with db.session() as conn:
+            sync_status.clear_failure(conn, account.id)
+        return {"ok": True, "message": "Connection OK. New mail can be read, so the sync warning was cleared."}
 
     @app.post("/api/accounts/{label}/toggle")
     def api_toggle_account(label: str, enabled: bool):
@@ -2274,6 +2370,10 @@ def create_app(*, allowed_hosts: list[str] | None = None, secure_cookies: bool =
                             db.add_account(
                                 conn, label=label, email=email or label, provider="outlook"
                             )
+                    with db.session() as conn:
+                        reconnected = db.get_account(conn, label)
+                        if reconnected:
+                            _clear_sync_failure(conn, reconnected.id)
                     _outlook.update(
                         pending=None, state="connected", email=email,
                         message=f"Connected {email}.",

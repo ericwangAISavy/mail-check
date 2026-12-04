@@ -2,7 +2,7 @@ import {usePageState} from "@/lib/page-state"
 import {useEffect,useId,useMemo,useRef,useState,type ReactNode} from "react"
 import {useQuery,useQueryClient} from "@tanstack/react-query"
 import {ArrowDown,ArrowDownUp,ArrowUp,Copy,ExternalLink} from "lucide-react"
-import {addedColumnIndex,chicagoDayStart,compareJobAge,jobAddedAt,jobSite,nextQueueBoundary,queueCounts,readSourcingSheet,rowLifecycle,serializeTSV,type JobAgeOrder,type QueueCounts,type QueueFocus,type QueueStatus,type Snapshot,type Tab} from "@/lib/sourcing"
+import {addedColumnIndex,chicagoDayStart,compareJobAge,compareJobRecency,inQueue,jobAddedAt,jobSite,nextQueueBoundary,queueCounts,readSourcingSheet,rowLifecycle,serializeTSV,type JobAgeOrder,type QueueCounts,type QueueFocus,type QueueStatus,type Snapshot,type Tab} from "@/lib/sourcing"
 import {request,serverNow} from "@/lib/api"
 import {useAuth} from "@/components/auth"
 import {copyPaymentReport as copyText} from "@/lib/payment-report"
@@ -17,6 +17,9 @@ export default function SourcingViewer({tab,highlightId,highlightRow,initialDay,
  const [day,setDay]=useState(initialDay??""),[page,setPage]=usePageState("/sourcing",`tab:${tab.id}:viewer-page`,0,value=>Number.isSafeInteger(value)&&value>=0)
  const [message,setMessage]=useState(""),[copying,setCopying]=useState(false)
  const [opening,setOpening]=useState(() => new Map<string,number>())
+ const [activeRow,setActiveRow]=usePageState("/sourcing",`tab:${tab.id}:active-job`,"")
+ const restoreRow=useRef(activeRow)
+ const activeRowElement=useRef<HTMLTableRowElement>(null)
  const [openError,setOpenError]=useState(false)
  const openedDescription=useId()
  const {session}=useAuth()
@@ -53,7 +56,8 @@ export default function SourcingViewer({tab,highlightId,highlightRow,initialDay,
   return indices
  },[snapshot?.columns])
  const opened=useMemo(()=>new Set(snapshot?.opened_row_ids),[snapshot?.opened_row_ids])
- const [status,setStatus]=useState<QueueStatus>(initialDay?"all":"todo"),[focus,setFocus]=useState<QueueFocus|null>(null),[reverse,setReverse]=useState(false),[now,setNow]=useState(()=>serverNow())
+ const [status,setStatus]=usePageState<QueueStatus>("/sourcing",`tab:${tab.id}:queue-status`,initialDay?"all":"todo",value=>["todo","completed","expired","all"].includes(value))
+ const [focus,setFocus]=useState<QueueFocus|null>(null),[onlyOnePage,setOnlyOnePage]=useState(false),[reverse,setReverse]=useState(false),[now,setNow]=useState(()=>serverNow())
  const dayStart=useMemo(()=>chicagoDayStart(now),[now])
  const counts=useMemo(()=>snapshot?queueCounts(snapshot,[],now,dayStart):null,[snapshot,now,dayStart])
  const reportCounts=useRef(onQueueCounts);reportCounts.current=onQueueCounts
@@ -70,13 +74,22 @@ export default function SourcingViewer({tab,highlightId,highlightRow,initialDay,
   const target=highlightId? snapshot.row_ids.indexOf(highlightId):highlightRow
   const key=highlightId||String(highlightRow??"")
   if(key&&key!==resolved.current&&target!=null&&target>0){
-   resolved.current=key;setDay("");setStatus("all");setFocus(null);setAgeOrder(undefined)
+   resolved.current=key;setDay("");setStatus("all");setFocus(null);setAgeOrder(undefined);setReverse(false)
    const order=queueRows(snapshot,"all",null,"",serverNow(),chicagoDayStart(serverNow()))
    setPage(Math.max(0,Math.floor(order.findIndex(row=>row.index===target)/100)))
   }
  },[snapshot,highlightId,highlightRow])
- const rows=useMemo(()=>snapshot?queueRows(snapshot,status,focus,day,now,dayStart,reverse,ageOrder):[],[snapshot,status,focus,day,now,dayStart,reverse,ageOrder])
+ const rows=useMemo(()=>snapshot?queueRows(snapshot,status,focus,day,now,dayStart,reverse,ageOrder,onlyOnePage):[],[snapshot,status,focus,day,now,dayStart,reverse,ageOrder,onlyOnePage])
  const pages=Math.max(1,Math.ceil(rows.length/100)),currentPage=Math.min(page,pages-1)
+ useEffect(()=>{
+  if(!snapshot||!restoreRow.current||highlightId||highlightRow!=null)return
+  const index=rows.findIndex(row=>snapshot.row_ids[row.index]===restoreRow.current)
+  if(index<0){restoreRow.current="";return}
+  const targetPage=Math.floor(index/100)
+  if(targetPage!==currentPage){setPage(targetPage);return}
+  activeRowElement.current?.scrollIntoView?.({block:"nearest"})
+  restoreRow.current=""
+ },[snapshot,rows,currentPage,setPage,highlightId,highlightRow])
  const copy=async(text:string)=>{
   setCopying(true);setMessage("")
   try{await copyText(text);setMessage("Copied to clipboard.")}catch{setMessage("Automatic copy is unavailable. Select the text in the table and copy it manually.")}finally{setCopying(false)}
@@ -105,11 +118,11 @@ export default function SourcingViewer({tab,highlightId,highlightRow,initialDay,
  }
  const text=(cell:Snapshot["rows"][number][number]|undefined)=>String(cell?.display??cell?.value??"")
  return <section className="sheet-editor sourcing-viewer" aria-label="Read-only job sourcing">
-  {counts&&<SourcingQueueBar counts={counts} status={status} focus={focus} reverse={reverse} ageOrder={ageOrder} onStatus={value=>{setStatus(value);setFocus(null);setReverse(false);setAgeOrder(undefined);setPage(0)}} onFocus={value=>{setFocus(value);setPage(0)}} onReverse={value=>{setReverse(ageOrder?false:value);setAgeOrder(undefined);setPage(0)}} end={<><Button variant="ghost" size="sm" className="sourcing-copy-jobs" disabled={!rows.length||copying} onClick={()=>void copy(serializeTSV([snapshot!.columns.map((col,index)=>text(snapshot!.rows[0]?.[index])||col.title),...rows.map(row=>row.cells.map(text))]))}><Copy size={14}/>Copy these jobs</Button>{queueEnd}</>} below={<div className="sourcing-filter-panel" id="sourcing-tools" hidden={filterBar?!filterBar.open:false}>{filterBar?.content}<SourcingDays allowAll day={day} onChange={value=>{setDay(value);setStatus(value?"all":"todo");setFocus(null);setPage(0)}} disabled={query.isPending} snapshot={snapshot||null} canAssign={false} onAssign={()=>{}} readOnly/></div>}/>}
+  {counts&&<SourcingQueueBar counts={counts} status={status} focus={focus} onlyOnePage={onlyOnePage} onOnlyOnePage={value=>{setOnlyOnePage(value);setPage(0)}} reverse={reverse} ageOrder={ageOrder} onStatus={value=>{setStatus(value);setFocus(null);setReverse(false);setAgeOrder(undefined);setPage(0)}} onFocus={value=>{setFocus(value);setPage(0)}} onReverse={value=>{setReverse(ageOrder?false:value);setAgeOrder(undefined);setPage(0)}} end={<><Button variant="ghost" size="sm" className="sourcing-copy-jobs" disabled={!rows.length||copying} onClick={()=>void copy(serializeTSV([snapshot!.columns.map((col,index)=>text(snapshot!.rows[0]?.[index])||col.title),...rows.map(row=>row.cells.map(text))]))}><Copy size={14}/>Copy these jobs</Button>{queueEnd}</>} below={<div className="sourcing-filter-panel" id="sourcing-tools" hidden={filterBar?!filterBar.open:false}>{filterBar?.content}<SourcingDays allowAll day={day} onChange={value=>{setDay(value);setStatus(value?"all":"todo");setFocus(null);setPage(0)}} disabled={query.isPending} snapshot={snapshot||null} canAssign={false} onAssign={()=>{}} readOnly/></div>}/>}
   {message&&<p role="status" className="sourcing-viewer-message">{message}</p>}
   {openError&&<p role="status" className="sourcing-viewer-message">OfferPath couldn’t remember an opened link. Opening it again will retry.</p>}
   <span className="sr-only" id={openedDescription}>Opened previously</span>
-  {query.isPending?<p role="status" className="inline-loading">Loading saved jobs…</p>:!snapshot&&query.error?<p role="alert">{query.error.message}</p>:!rows.length?<p className="sourcing-viewer-message">{status==="todo"&&!focus&&!day?"Nothing to do. New jobs appear here as soon as they are added.":"No jobs match this view."}</p>:<>
+  {query.isPending?<p role="status" className="inline-loading">Loading saved jobs…</p>:!snapshot&&query.error?<p role="alert">{query.error.message}</p>:!rows.length?<p className="sourcing-viewer-message">{status==="todo"&&!focus&&!onlyOnePage&&!day?"Nothing to do. New jobs appear here as soon as they are added.":"No jobs match this view."}</p>:<>
    <div className="sourcing-viewer-scroll" role="region" aria-label="Job table" tabIndex={0}><table className="sourcing-viewer-table">
    <colgroup><col className="sheet-number-col" />{displayColumns.map(col => col == null ? <col key="added" className="sheet-added-col" />
      : <col key={snapshot!.columns[col].id} className={`sheet-${snapshot!.columns[col].kind}-col`} />)}</colgroup>
@@ -121,7 +134,7 @@ export default function SourcingViewer({tab,highlightId,highlightRow,initialDay,
    <tbody>{rows.slice(currentPage*100,(currentPage+1)*100).map(({cells,index,expiring},offset)=>{
     const rowId=snapshot!.row_ids[index],createdAt=snapshot!.row_created?.[index]
     const isOpened=opened.has(rowId)||(createdAt!=null&&opening.get(rowId)===createdAt)
-    return <tr key={rowId} data-opened={isOpened||undefined} className={rowId===highlightId?"sourcing-viewer-highlight":undefined}><th scope="row">{currentPage*100+offset+1}</th>{displayColumns.map(col=>{
+    return <tr key={rowId} ref={activeRow===rowId?activeRowElement:undefined} data-active-job={activeRow===rowId||undefined} onClick={()=>setActiveRow(rowId)} onFocus={()=>setActiveRow(rowId)} onAuxClick={event=>{if(event.button===1)setActiveRow(rowId)}} data-opened={isOpened||undefined} className={rowId===highlightId?"sourcing-viewer-highlight":undefined}><th scope="row">{currentPage*100+offset+1}</th>{displayColumns.map(col=>{
     if(col==null)return <td key="added" className="sheet-added-col"><SourcingJobAge added={jobAddedAt(snapshot!,index)} now={ageNow} expiring={expiring}/></td>
     const cell=cells[col],definition=snapshot!.columns[col]
     const value=text(cell),url=String(cell?.value??""),isLink=definition.kind==="link"&&/^https?:\/\//i.test(url)
@@ -135,17 +148,15 @@ export default function SourcingViewer({tab,highlightId,highlightRow,initialDay,
  </section>
 }
 
-/** Rows for one queue view, ordered like the editor: To do oldest first, history newest first. */
-function queueRows(snapshot:Snapshot,status:QueueStatus,focus:QueueFocus|null,day:string,now:number,dayStart:number,reverse=false,ageOrder?:JobAgeOrder){
+/** Rows for one queue view, newest updated links first by default. */
+function queueRows(snapshot:Snapshot,status:QueueStatus,focus:QueueFocus|null,day:string,now:number,dayStart:number,reverse=false,ageOrder?:JobAgeOrder,onlyOnePage=false){
  const value=(r:number,c:number)=>String(snapshot.rows[r]?.[c]?.value??"")
  return snapshot.rows.map((cells,index)=>({cells,index,life:index>0?rowLifecycle(snapshot,index,value,now,dayStart):null}))
   .filter(({index,life})=>{
    if(!life||!life.job)return false
    if(day&&(snapshot.row_dates?.[index]||"undated")!==day)return false
-   const todo=!life.done&&!life.expired
-   const inStatus=status==="all"||(status==="todo"?todo:status==="completed"?life.done:life.expired)
-   return inStatus&&(!focus||todo&&(focus==="expiring"?life.expiring:focus==="new"?life.isNew:!life.isNew))
+   return inQueue(life,{status,focus,onlyOnePage})
   })
-  .sort((a,b)=>ageOrder?compareJobAge(snapshot,a.index,b.index,ageOrder):((status==="todo")!==reverse?a.life!.created-b.life!.created:b.life!.created-a.life!.created)||a.index-b.index)
+  .sort((a,b)=>ageOrder?compareJobAge(snapshot,a.index,b.index,ageOrder):compareJobRecency(snapshot,a.index,b.index,reverse,a.life!.created,b.life!.created))
   .map(({cells,index,life})=>({cells,index,expiring:life!.expiring}))
 }

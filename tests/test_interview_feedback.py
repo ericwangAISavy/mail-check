@@ -32,6 +32,34 @@ def seed_event(path,company='Acme',event_id=1):
     conn.commit();conn.close()
 
 
+def test_ban_interview_company_appends_once_and_checks_permissions(tmp_path,monkeypatch):
+    from fastapi import FastAPI
+    from mailcheck.web.sourcing_routes import install
+
+    path = tmp_path / 'mailcheck.db'
+    seed_event(path)
+    monkeypatch.setattr(db.config, 'db_path', lambda: path)
+    app = FastAPI()
+
+    @app.middleware('http')
+    async def identity(request, call_next):
+        request.state.role = request.headers.get('test-role', 'admin')
+        return await call_next(request)
+
+    install(app, lambda: None, False)
+    endpoint = '/api/sourcing/filters/interview-company'
+    with TestClient(app) as client:
+        assert client.post('/api/sourcing/filters', json={'companies': ['Existing']}).status_code == 200
+        assert client.post(endpoint, json={'event_id': 1, 'company': 'Other company'}).status_code == 409
+        body = {'event_id': 1, 'company': 'Acme'}
+        assert client.post(endpoint, json=body, headers={'test-role': 'bidder'}).status_code == 403
+        for _ in range(2):
+            response = client.post(endpoint, json=body)
+            assert response.status_code == 200
+            assert response.json()['companies'] == ['Acme', 'Existing']
+        assert client.get('/api/sourcing/filters').json()['companies'] == ['Acme', 'Existing']
+
+
 def test_gateway_shares_badges_without_sharing_events_or_allowing_cross_workspace_edits(system,tmp_path,monkeypatch):
     from mailcheck.web.gateway import create_gateway
     _,store,pool=system

@@ -20,7 +20,7 @@ from icalendar import Calendar
 from pydantic import BaseModel, Field
 
 from . import db
-from .calendar_events import interview_evidence
+from .calendar_events import interview_evidence, manual_calendar_booking
 from .llm import LLMClient
 from .llm.schema import extract_json
 
@@ -557,7 +557,7 @@ def collect_calendar_events(conn, cfg, *, account_label=None, since_days=None, s
             return {"changes": [], "errors": [f"No enabled account labelled '{account_label}'."], "accounts": 0}
     since = (datetime.now(timezone.utc) - timedelta(days=since_days if since_days is not None else max(365, cfg.check.lookback_days))).date()
     until = datetime.now(timezone.utc) + timedelta(days=365)
-    changes, errors, checked, busy = [], [], 0, False
+    changes, errors, checked, busy, reconnect = [], [], 0, False, False
     # Skipping relies on the analysis queue, so it applies to queued collection only.
     incremental = incremental and defer_analysis
     with CalendarAnalyzer(conn, cfg, status, client=analysis_client, defer=defer_analysis) as analyzer:
@@ -594,15 +594,16 @@ def collect_calendar_events(conn, cfg, *, account_label=None, since_days=None, s
                     evidence = interview_evidence(booking.title + "\n" + booking.description, booking.categories,
                         organizer=" ".join(filter(None,[booking.organizer_name,booking.organizer_email])))
                     recognized = booking.provider_id in known_ids or (booking.uid,booking.recurrence_id) in known_uids
+                    manually_created = manual_calendar_booking(booking)
                     analysis = analyzer.analyze(account, booking)
                     if analysis and uncertain(analysis) and not defer_analysis:
                         from .calendar_queue import retain_uncertain
                         retain_uncertain(conn,account.id,booking)
                     if analysis and not analysis.is_interview_event and analysis.confidence >= .8 and not analysis.ambiguous:
-                        if booking.provider_id not in manual_ids:
+                        if booking.provider_id not in manual_ids and not manually_created:
                             handled[booking.provider_id] = [signature,False]
                             continue
-                    elif not (analysis and analysis.is_interview_event) and not evidence and not recognized:
+                    elif not (analysis and analysis.is_interview_event) and not evidence and not recognized and not manually_created:
                         handled[booking.provider_id] = [signature,False]
                         continue
                     details = analysis if analysis and analysis.is_interview_event else None
@@ -611,7 +612,8 @@ def collect_calendar_events(conn, cfg, *, account_label=None, since_days=None, s
                     for attempt in range(3):
                         try:
                             with db.atomic_write(conn):
-                                change = _save_calendar_booking(conn,account,booking,details,analysis_enabled=analyzer.enabled)
+                                change = _save_calendar_booking(conn,account,booking,details,
+                                    analysis_enabled=analyzer.enabled and not (manually_created and analysis and not details))
                                 if analysis and uncertain(analysis):
                                     from .calendar_queue import mark_uncertain_events
                                     mark_uncertain_events(conn,account.id,booking.provider_id)
@@ -683,11 +685,24 @@ def collect_calendar_events(conn, cfg, *, account_label=None, since_days=None, s
                 checked += 1
             except (SourceError, secrets.SecretError) as exc:
                 errors.append(f"[{account.label}] {exc}")
+                reconnect = reconnect or _needs_reconnect(exc)
                 note_calendar_sync(conn,account.id,errors[first_error:])
                 conn.commit()
         if analyzer.pending and not defer_analysis:
             errors.append(f"Calendar detail analysis deferred for {analyzer.pending} events; retry calendar sync when the model is available.")
-        return {"changes":changes,"errors":errors,"accounts":checked,"analyzed":analyzer.analyzed,"analysis_pending":analyzer.pending,"busy":busy}
+        return {"changes":changes,"errors":errors,"accounts":checked,"analyzed":analyzer.analyzed,"analysis_pending":analyzer.pending,"busy":busy,"reconnect":reconnect}
+
+
+def _needs_reconnect(exc):
+    """True when the failure is an expired or revoked sign-in that only the user can fix."""
+    from .outlook_auth import ReconnectRequired
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(exc, ReconnectRequired):
+            return True
+        exc = exc.__cause__ or exc.__context__
+    return False
 
 
 def resume_calendar_analysis(conn, cfg, *, status=lambda message:None, analysis_client=None, limit=3):
@@ -728,8 +743,9 @@ def resume_calendar_analysis(conn, cfg, *, status=lambda message:None, analysis_
                     continue
                 manual = conn.execute("""SELECT e.manual_fields FROM interview_events e JOIN interview_sources s ON s.event_id=e.id
                     WHERE s.account_id=? AND s.external_message_id=?""",(account.id,booking.provider_id)).fetchall()
-                if result.is_interview_event or any(json.loads(row[0]) for row in manual):
-                    change = _save_calendar_booking(conn,account,booking,result if result.is_interview_event else None,analysis_enabled=True)
+                if result.is_interview_event or manual_calendar_booking(booking) or any(json.loads(row[0]) for row in manual):
+                    change = _save_calendar_booking(conn,account,booking,result if result.is_interview_event else None,
+                        analysis_enabled=result.is_interview_event or not manual_calendar_booking(booking))
                     if change:changes.append(change)
                 elif result.confidence>=.8 and not result.ambiguous:
                     conn.execute("""UPDATE interview_calendar_state SET present=0,interview_related=0 WHERE source_id IN

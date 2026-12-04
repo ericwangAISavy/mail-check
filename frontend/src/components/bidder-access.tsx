@@ -9,13 +9,15 @@ export function BidderAccess({bidderId,name,enabled,busy,write}:{bidderId:number
     try{await write(`/api/auth/bidders/${bidderId}/password`,{password,enabled:true});setPassword("")}
     catch{/* Parent displays the error. */}finally{setSaving(false)}
   }
-  return <section className="bidder-access" aria-label={`Web access for ${name}`}>
-    <div className="payment-section-heading"><h3>Bidder web access</h3><span className="payment-muted">{enabled?"Enabled · Read only":"Not enabled"}</span></div>
-    <p className="payment-muted">Sign in as {name} + your admin username. This bidder can view your whole team’s Dashboard and Bidder management, plus their own Job sourcing, without editing or refreshing data.</p>
-    <form className="payment-inline-form" onSubmit={event=>void save(event)}>
-      <label>{enabled?"New bidder password":"Bidder password"}<input type="password" name="bidder_password" autoComplete="new-password" minLength={12} maxLength={256} required value={password} onChange={event=>setPassword(event.target.value)}/></label>
-      <Button variant="outline" disabled={busy||saving}>{enabled?"Reset bidder password":"Enable bidder access"}</Button>
-      {enabled&&<Button type="button" variant="ghost" disabled={busy||saving} onClick={async()=>{try{await write(`/api/auth/bidders/${bidderId}/password`,{enabled:false});setPassword("")}catch{/* Parent displays the error. */}}}>Disable bidder access</Button>}
-    </form><small className="payment-muted">12–256 characters.</small>
+  return <section className="bidder-access bs-section" aria-label={`Web access for ${name}`}>
+    <div className="bs-intro"><h3>Bidder web access</h3><p>Read-only sign-in: their own Dashboard and Job sourcing, Inbox and Bidder management. They cannot change settings or payments.</p></div>
+    <div className="bs-body">
+      <p className="bs-status"><span className={`bs-pill${enabled ? " is-on" : ""}`}>{enabled ? "Enabled · Read only" : "Not enabled"}</span><span>Username: <strong>{name}</strong></span></p>
+      <form className="payment-inline-form" onSubmit={event=>void save(event)}>
+        <label>{enabled?"New bidder password":"Bidder password"}<input type="password" name="bidder_password" autoComplete="new-password" minLength={12} maxLength={256} required placeholder="At least 12 characters" value={password} onChange={event=>setPassword(event.target.value)}/></label>
+        <Button variant="outline" disabled={busy||saving}>{enabled?"Reset bidder password":"Enable bidder access"}</Button>
+        {enabled&&<Button type="button" variant="ghost" className="bs-danger" disabled={busy||saving} onClick={async()=>{try{await write(`/api/auth/bidders/${bidderId}/password`,{enabled:false});setPassword("")}catch{/* Parent displays the error. */}}}>Disable bidder access</Button>}
+      </form>
+    </div>
   </section>
 }

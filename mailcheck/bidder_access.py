@@ -6,14 +6,14 @@ import secrets
 import time
 import sqlite3
 import unicodedata
-from contextlib import closing
+from contextlib import closing, nullcontext
 from pathlib import Path
 
 from .control_store import RevokedSession
 from .web.auth import _password, _record
 
 # Explicit endpoints, never prefix-based access to future admin routes.
-VIEWER_APIS = frozenset(('/api/applications/today', '/api/bootstrap', '/api/dashboard', '/api/dashboard/accounts',
+VIEWER_APIS = frozenset(('/api/auth/location', '/api/applications/today', '/api/bootstrap', '/api/dashboard', '/api/dashboard/accounts',
                          '/api/inbox/alerts',
                          '/api/realtime/capabilities', '/api/realtime/events',
                          '/api/payments', '/api/payments/activity', '/api/sourcing', '/api/sourcing/search', '/api/triage'))
@@ -23,6 +23,10 @@ VIEWER_PAGES = frozenset(('/', '/dashboard', '/payments', '/login', '/sourcing',
 def viewer_read_allowed(path, method):
     """Explicit reads and two bidder actions with endpoint-level ownership checks."""
     import re
+    if path == '/api/auth/avatars':
+        return method in ('GET', 'HEAD', 'POST')
+    if re.fullmatch(r'/api/auth/avatars/bidder/[0-9]+', path):
+        return method in ('GET', 'HEAD')
     if method == 'POST':
         return re.fullmatch(r'/api/(?:messages/[0-9]+/handled|sourcing/tabs/[0-9]+/opened)', path) is not None
     return method in ('GET', 'HEAD') and (re.fullmatch(r'/api/messages/[0-9]+',path) is not None or path in VIEWER_APIS or path in VIEWER_PAGES
@@ -101,6 +105,16 @@ class BidderAccess:
             self.store.require_session(conn, token, workspace=workspace)
             return [dict(r) for r in conn.execute('SELECT bidder_id,enabled FROM bidder_logins WHERE workspace_id=?',(workspace,))]
 
+    def suspend(self, token, workspace, bidder_id):
+        """Turn a bidder's sign-in off and end their sessions, keeping the reserved name."""
+        with self.store.connect() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            actor = self.store.require_session(conn, token, workspace=workspace)
+            conn.execute('UPDATE bidder_logins SET enabled=0,salt=NULL,hash=NULL,version=? WHERE workspace_id=? AND bidder_id=?',
+                         (secrets.token_hex(16), workspace, bidder_id))
+            conn.execute('DELETE FROM bidder_sessions WHERE login_id IN (SELECT id FROM bidder_logins WHERE workspace_id=? AND bidder_id=?)', (workspace, bidder_id))
+            self.store.audit(conn, actor['user_id'], 'bidder-disable', f'{workspace}:{bidder_id}')
+
     def configure(self, token, workspace, bidder_id, name, *, password=None, enabled=True):
         if password is not None:self.store.validate_password(password)
         record = _record(password) if password is not None else None
@@ -120,6 +134,8 @@ class BidderAccess:
               name=excluded.name,username_key=excluded.username_key,enabled=excluded.enabled,salt=excluded.salt,hash=excluded.hash,version=excluded.version''',
               (workspace,bidder_id,name,int(enabled),salt,hashed,secrets.token_hex(16),None if not enabled and name=='Removed bidder' else username_key(name)))
             conn.execute('DELETE FROM bidder_sessions WHERE login_id IN (SELECT id FROM bidder_logins WHERE workspace_id=? AND bidder_id=?)',(workspace,bidder_id))
+            if existing and not enabled and name == 'Removed bidder':
+                conn.execute("DELETE FROM account_avatars WHERE role='bidder' AND account_id=?", (existing['id'],))
             self.store.audit(conn,actor['user_id'],'bidder-access',f'{workspace}:{bidder_id}')
 
     @staticmethod
@@ -178,9 +194,9 @@ class BidderAccess:
             if now in attempts:attempts.remove(now)
         return token
 
-    def identity(self, token):
+    def identity(self, token, *, connection=None):
         if not token or len(token)>128:return None
-        with self.store.connect() as conn:
+        with (nullcontext(connection) if connection is not None else self.store.connect()) as conn:
             row=conn.execute('''SELECT s.*,b.version AS login_version,b.enabled,b.bidder_id,b.name,
               b.workspace_id,u.version AS current_admin_version,u.enabled AS admin_enabled,
               u.must_change,u.owner,u.username,w.name AS workspace_name,w.enabled AS workspace_enabled

@@ -8,6 +8,7 @@ import {
 } from "react-data-grid";
 import "react-data-grid/lib/styles.css";
 import { ArrowDownUp, Clock3, ExternalLink } from "lucide-react";
+import { usePageState } from "@/lib/page-state";
 import { SourcingJobAge, useSourcingAgeClock } from "./sourcing-job-age";
 import {
   addedColumnIndex,
@@ -71,6 +72,8 @@ export function SheetGrid({
     selected = useRef(anchor.current),
     extending = useRef(false),
     stopDrag = useRef<() => void>(() => {});
+  const [activeJob, setActiveJob] = usePageState("/sourcing", `tab:${snapshot.id}:active-job`, "");
+  const restoringPosition = useRef(false);
   const [position, setPosition] = useState(anchor.current);
   const ageNow = useSourcingAgeClock(showAdded);
   const count = snapshot.columns.length;
@@ -126,6 +129,8 @@ export function SheetGrid({
     });
   };
   const select = (requested: { row: number; col: number }, extend: boolean) => {
+    const rowId = snapshot.row_ids[visible[requested.row]];
+    if (showAdded && rowId && !restoringPosition.current) setActiveJob(rowId);
     const next = rowMode ? {row:requested.row,col:0} : requested;
     if (!extend) anchor.current = next;
     selected.current = next;
@@ -157,8 +162,8 @@ export function SheetGrid({
         return;
       }
     }
-    const index =
-      highlightRow === undefined ? -1 : visible.indexOf(highlightRow);
+    const index = highlightRow !== undefined ? visible.indexOf(highlightRow)
+      : showAdded && activeJob ? rowIds.indexOf(activeJob) : -1;
     const rowIdx = index >= 0 ? index : 0;
     anchor.current = { row: rowIdx, col: 0 };
     selected.current = anchor.current;
@@ -166,7 +171,9 @@ export function SheetGrid({
     notify(anchor.current, anchor.current);
     if(visible.length){
       grid.current?.scrollToCell({ rowIdx, idx: 1 });
-      grid.current?.setActivePosition({ rowIdx, idx: 1 });
+      restoringPosition.current = true;
+      try { grid.current?.setActivePosition({ rowIdx, idx: 1 }); }
+      finally { restoringPosition.current = false; }
     }
   }, [selectionContext, rowOrder, showAdded]);
   useEffect(() => () => stopDrag.current(), []);
@@ -335,7 +342,13 @@ export function SheetGrid({
                 href={text}
                 target="_blank"
                 rel="noreferrer"
-                onClick={(e) => { e.stopPropagation(); if(!e.ctrlKey&&!e.metaKey)e.preventDefault(); }}
+                onFocus={() => { if (showAdded) setActiveJob(snapshot.row_ids[row.id]); }}
+                onClick={(event) => {
+                  if (showAdded) setActiveJob(snapshot.row_ids[row.id]);
+                  event.stopPropagation();
+                  // Pointer clicks select the row, while keyboard activation follows the link.
+                  if (event.detail > 0 && !event.ctrlKey && !event.metaKey) event.preventDefault();
+                }}
                 title={`${rowMode ? jobSite(text) + " · " : ""}${text}
 ${checkedRows.has(row.id)?"Checked job · read only. Ctrl/Cmd+click to open.":"Click to select row. Ctrl/Cmd+click to open."}`}
                 className={rowMode ? "sheet-link-site" : undefined}
@@ -394,7 +407,7 @@ ${checkedRows.has(row.id)?"Checked job · read only. Ctrl/Cmd+click to open.":"C
         )} : undefined}
         rowClass={(row) => {
           const index = indices.get(row.id) ?? -1;
-          return [row.id === highlightRow ? "sheet-highlight-row" : "", checkedRows.has(row.id)?"sheet-checked-row":"",
+          return [activeJob && snapshot.row_ids[row.id] === activeJob ? "sheet-active-job" : "", row.id === highlightRow ? "sheet-highlight-row" : "", checkedRows.has(row.id)?"sheet-checked-row":"",
             row.id > 0 && index >= Math.min(anchor.current.row, position.row) && index <= Math.max(anchor.current.row, position.row) ? "sheet-row-selected" : ""].filter(Boolean).join(" ") || undefined;
         }}
         onActivePositionChange={({ rowIdx, column }) => {

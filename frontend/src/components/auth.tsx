@@ -1,14 +1,12 @@
 import { PageStateProvider } from "@/lib/page-state"
-import signInMark from "@/assets/offerpath-small.png"
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useNavigate } from "react-router-dom"
-import { LogIn, UsersRound, UserRound, LockKeyhole, Eye, EyeOff, ShieldCheck } from "lucide-react"
+import { Eye, EyeOff } from "lucide-react"
 import { api, setWorkspaceIdentity, type Session } from "@/lib/api"
 import { appearanceIdentity, setAppearanceIdentity } from "@/lib/appearance"
 import { Button } from "@/components/ui/button"
 import { Loading } from "@/components/common"
-import "@fontsource-variable/manrope/wght.css"
 import "./sign-in.css"
 
 export type Role = "admin" | "bidder"
@@ -21,38 +19,28 @@ export function useAuth() {
 
 // Keep the complete form visible without changing the user's browser zoom.
 function SignInViewport({children}:{children:ReactNode}) {
-  const pageRef=useRef<HTMLElement>(null),layoutRef=useRef<HTMLDivElement>(null)
+  const pageRef=useRef<HTMLElement>(null)
   useLayoutEffect(()=>{
-    const page=pageRef.current!,layout=layoutRef.current!
+    const page=pageRef.current!
     const roots=[document.documentElement,document.body]
     const properties={overflow:"hidden","min-width":"0"}
     const previous=roots.map(root=>Object.keys(properties).map(property=>({property,value:root.style.getPropertyValue(property),priority:root.style.getPropertyPriority(property)})))
     roots.forEach(root=>Object.entries(properties).forEach(([property,value])=>root.style.setProperty(property,value)))
-    let frame=0,disposed=false
+    let frame=0
     const fit=()=>{
       const viewport=window.visualViewport
       page.style.width=`${viewport?.width ?? window.innerWidth}px`
       page.style.height=`${viewport?.height ?? window.innerHeight}px`
       page.style.left=`${viewport?.offsetLeft ?? 0}px`
       page.style.top=`${viewport?.offsetTop ?? 0}px`
-      const style=getComputedStyle(page)
-      const width=page.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight)
-      const height=page.clientHeight-parseFloat(style.paddingTop)-parseFloat(style.paddingBottom)
-      const scale=Math.min(1,width/Math.max(layout.scrollWidth,1),height/Math.max(layout.offsetHeight,1))
-      layout.style.transform=`scale(${Math.max(0,scale)})`
     }
     const schedule=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(fit)}
     fit()
-    const observer=typeof ResizeObserver!=="undefined"?new ResizeObserver(schedule):undefined
-    observer?.observe(layout)
-    const header=layout.querySelector<HTMLElement>(".login-brand-header")
-    if(header)observer?.observe(header)
     window.addEventListener("resize",schedule)
     window.visualViewport?.addEventListener("resize",schedule)
     window.visualViewport?.addEventListener("scroll",schedule)
-    void document.fonts?.ready.then(()=>{if(!disposed)schedule()})
     return ()=>{
-      disposed=true;cancelAnimationFrame(frame);observer?.disconnect()
+      cancelAnimationFrame(frame)
       window.removeEventListener("resize",schedule)
       window.visualViewport?.removeEventListener("resize",schedule)
       window.visualViewport?.removeEventListener("scroll",schedule)
@@ -60,13 +48,8 @@ function SignInViewport({children}:{children:ReactNode}) {
     }
   },[])
   return <main ref={pageRef} className="sign-in-page offerpath-login">
-    <div className="login-lights" aria-hidden="true">
-      {[30, 88, 54, 104, 19, 73, 42, 96, 12, 63, 81, 48].map((left, i) =>
-        <span key={left} style={{left: `${left}%`, animationDelay: `-${i + 1}s`}} />
-      )}
-    </div>
-    <div ref={layoutRef} className="login-layout">{children}</div>
-  </main>
+    <div className="login-layout">{children}</div>
+    </main>
 }
 
 export function AuthGate({children}:{children:ReactNode}) {
@@ -83,7 +66,8 @@ export function AuthGate({children}:{children:ReactNode}) {
   const identity=JSON.stringify([pageScope,Boolean(data?.must_change_password),Boolean(data?.managed)])
   const [activeIdentity,setActiveIdentity]=useState("")
   // Before paint, so no one briefly sees the previous person's colors.
-  const person=appearanceIdentity(data)
+  const signedInRole = !data?.must_change_password && (data?.role==="admin" || data?.role==="bidder" && data.managed && data.workspace_id) ? data.role : null
+  const person=signedInRole ? appearanceIdentity(data) : undefined
   useLayoutEffect(()=>{
     if(!session.isPending)setAppearanceIdentity(person)
   },[person,session.isPending])
@@ -107,7 +91,6 @@ export function AuthGate({children}:{children:ReactNode}) {
     document.addEventListener("visibilitychange",heartbeat)
     return ()=>{window.clearInterval(interval);document.removeEventListener("visibilitychange",heartbeat)}
   },[activeIdentity,identity,data?.role,data?.workspace_id,data?.must_change_password])
-  const [loginRole,setLoginRole]=useState<Role>("admin")
   const [username,setUsername]=useState(""),[password,setPassword]=useState(""),[confirmation,setConfirmation]=useState("")
   const [showPassword,setShowPassword]=useState(false)
   const [error,setError]=useState(""),[busy,setBusy]=useState(false)
@@ -133,39 +116,44 @@ export function AuthGate({children}:{children:ReactNode}) {
         const result=await api.post<{session:Session}>("/api/auth/password",{password,role:"admin"})
         if(attempt!==authAttempt.current)return
         client.clear();client.setQueryData(["auth"],result.session)
+        navigate("/",{replace:true})
       } else {
-        const result=await api.login(loginRole,password,undefined,username.trim())
+        const result=await api.login(username.trim(),password)
         if(attempt!==authAttempt.current)return
         client.clear();client.setQueryData(["auth"],result)
+        navigate(result.role==="bidder"?"/dashboard":"/",{replace:true})
       }
-      setPassword("");setConfirmation("");navigate(loginRole==="bidder"?"/dashboard":"/",{replace:true})
+      setPassword("");setConfirmation("");setShowPassword(false)
     } catch(reason){if(attempt===authAttempt.current)setError(reason instanceof Error?reason.message:"Could not sign in.")}
     finally{if(attempt===authAttempt.current)setBusy(false)}
   }
   if(session.isPending || activeIdentity!==identity)return <SignInViewport><div className="login-pending"><Loading label="Checking sign-in…"/></div></SignInViewport>
-  if((data?.role==="admin" || data?.role==="bidder" && data.managed && data.workspace_id) && !data.must_change_password)return <AuthContext.Provider value={{role:data.role,session:data,signOut}}><PageStateProvider key={pageScope} scope={pageScope}>{children}</PageStateProvider></AuthContext.Provider>
+  if(signedInRole)return <AuthContext.Provider value={{role:signedInRole,session:data,signOut}}><PageStateProvider key={pageScope} scope={pageScope}>{children}</PageStateProvider></AuthContext.Provider>
   return <SignInViewport>
       <header className="login-brand-header">
-        <div className="sign-in-brand" aria-label="OfferPath"><span className="sign-in-brand-icon"><img src={signInMark} width={76} height={76} alt="" aria-hidden="true"/></span><span className="sign-in-wordmark">Offer<span>Path</span></span></div>
-        <p className="login-tagline">MustGetJoboffer</p>
+        <div className="sign-in-brand"><span className="login-logo" aria-hidden="true" /><span className="sign-in-wordmark">OfferPath</span></div>
       </header>
-      <section className="sign-in-card login-glass" aria-labelledby="login-title">
-        <h1 id="login-title" aria-label={data?.must_change_password?"Choose your password":"Sign In to OfferPath"}>{data?.must_change_password?"Choose your password":<>Sign In to Offer<span>Path</span></>}</h1>
-        <p className="login-subtitle">{data?.must_change_password?"Replace your temporary password before opening your workspace.":"Your AI-Powered Path to a Job Offer"}</p>
+      <section className="login-form-panel" aria-labelledby="login-title">
+        <h1 id="login-title" className={data?.must_change_password ? undefined : "sr-only"}>{data?.must_change_password?"Choose your password":"Sign in to OfferPath"}</h1>
+        {data?.must_change_password && <p className="login-subtitle">Replace your temporary password before opening your workspace.</p>}
         {session.error && <div role="alert" className="inline-error">Could not reach sign-in. <button type="button" onClick={()=>void session.refetch()}>Try again</button></div>}
         <form onSubmit={event=>void submit(event)}>
           {!data?.must_change_password && <>
-            <label className="setting-field"><span>Sign in as</span><span className="login-input-wrap login-role-wrap"><UsersRound size={23} aria-hidden="true"/><select aria-label="Sign in as" disabled={busy} value={loginRole} onChange={e=>{setLoginRole(e.target.value as Role);setPassword("");setUsername("");setShowPassword(false);setError("")}}><option value="admin">Admin</option><option value="bidder">Bidder</option></select></span></label>
-            <label className="setting-field"><span>Username</span><span className="login-input-wrap"><UserRound size={20} aria-hidden="true"/><input name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} required maxLength={192} value={username} onChange={e=>setUsername(e.target.value)} disabled={busy} placeholder="Enter your username" aria-describedby={loginRole==="bidder"?"bidder-username-help":undefined}/></span></label>
-            {loginRole==="bidder" && <p id="bidder-username-help" className="login-help">Use the username provided by your admin.</p>}
+            <label className="setting-field"><span>Username</span><span className="login-input-wrap"><input name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} required maxLength={192} value={username} onChange={e=>setUsername(e.target.value)} disabled={busy} placeholder="Enter your username"/></span></label>
           </>}
-          <label className="setting-field"><span>{data?.must_change_password?"New password":"Password"}</span><span className="login-input-wrap"><LockKeyhole size={20} aria-hidden="true"/><input aria-label={data?.must_change_password?"New password":"Password"} disabled={busy} name="password" type={showPassword?"text":"password"} autoComplete={data?.must_change_password?"new-password":"current-password"} required minLength={data?.must_change_password?12:1} maxLength={256} value={password} onChange={e=>setPassword(e.target.value)} placeholder="Enter your password"/><button className="login-password-toggle" type="button" disabled={busy} aria-label={showPassword?"Hide password":"Show password"} aria-pressed={showPassword} onClick={()=>setShowPassword(!showPassword)}>{showPassword?<EyeOff size={20}/>:<Eye size={20}/>}</button></span></label>
-          {data?.must_change_password && <label className="setting-field"><span>Confirm password</span><span className="login-input-wrap"><LockKeyhole size={20} aria-hidden="true"/><input disabled={busy} type="password" autoComplete="new-password" required minLength={12} maxLength={256} value={confirmation} onChange={e=>setConfirmation(e.target.value)}/></span></label>}
+          <label className="setting-field"><span>{data?.must_change_password?"New password":"Password"}</span><span className="login-input-wrap"><input aria-label={data?.must_change_password?"New password":"Password"} disabled={busy} name="password" type={showPassword?"text":"password"} autoComplete={data?.must_change_password?"new-password":"current-password"} required minLength={data?.must_change_password?12:1} maxLength={256} value={password} onChange={e=>setPassword(e.target.value)} placeholder="Enter your password"/><button className="login-password-toggle" type="button" disabled={busy} aria-label={showPassword?"Hide password":"Show password"} aria-pressed={showPassword} onClick={()=>setShowPassword(!showPassword)}>{showPassword?<EyeOff size={20}/>:<Eye size={20}/>}</button></span></label>
+          {data?.must_change_password && <label className="setting-field"><span>Confirm password</span><span className="login-input-wrap"><input disabled={busy} type="password" autoComplete="new-password" required minLength={12} maxLength={256} value={confirmation} onChange={e=>setConfirmation(e.target.value)}/></span></label>}
           {error && <p role="alert" className="inline-error">{error}</p>}
-          <Button className="login-submit" type="submit" disabled={busy||(!data?.must_change_password&&!accountReady)}><LogIn size={22}/>{busy?"Please wait…":data?.must_change_password?"Save password":"Sign In"}</Button>
+          <Button className="login-submit" type="submit" aria-busy={busy} disabled={busy||(!data?.must_change_password&&!accountReady)}>{busy?"Please wait…":data?.must_change_password?"Save password":"Sign in"}</Button>
         </form>
         {data?.must_change_password && <Button variant="ghost" disabled={busy} onClick={()=>void signOut()}>Sign out</Button>}
-        <p className="login-security"><ShieldCheck size={16}/>Secure · Private · Your Data Stays Yours</p>
+        {!data?.must_change_password && <details className="login-help-panel">
+          <summary>Need help signing in?</summary>
+          <div className="login-help-content">
+            <p>Use the username and password provided by your administrator. Contact them if you need access or a password reset.</p>
+          </div>
+        </details>}
       </section>
+      <footer className="login-footer"><span>Privacy</span><span aria-hidden="true">&middot;</span><span>Terms</span></footer>
   </SignInViewport>
 }

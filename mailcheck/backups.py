@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import os
+import time
 from pathlib import Path, PurePosixPath
 import re
 import shutil
@@ -59,7 +60,13 @@ def durable_replace(source,target):
         move=ctypes.WinDLL('kernel32',use_last_error=True).MoveFileExW
         move.argtypes=[wintypes.LPCWSTR,wintypes.LPCWSTR,wintypes.DWORD]
         move.restype=wintypes.BOOL
-        if not move(str(source),str(target),1|8):raise ctypes.WinError(ctypes.get_last_error())
+        # Antivirus and indexers briefly open freshly written files; wait them out
+        # (access denied 5, sharing violation 32) instead of abandoning a restore.
+        for attempt in range(8):
+            if move(str(source),str(target),1|8):return
+            error=ctypes.get_last_error()
+            if error not in (5,32) or attempt==7:raise ctypes.WinError(error)
+            time.sleep(.05*(attempt+1))
     else:os.replace(source,target)
 
 

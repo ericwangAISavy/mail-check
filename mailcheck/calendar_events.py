@@ -30,6 +30,7 @@ class CalendarBooking:
     categories: list[str] = field(default_factory=list)
     description: str = ""
     attendees: list[str] = field(default_factory=list)
+    self_organized: bool = False
 
 
 _INTERVIEW = re.compile(
@@ -57,3 +58,10 @@ def interview_evidence(title, categories=(), *, organizer=''):
 
 def unrelated_booking(title):
     return bool(_UNRELATED.search(title or ''))
+
+
+def manual_calendar_booking(booking):
+    """Keep named, timed appointments created by the connected account."""
+    return (booking.self_organized and not booking.all_day
+            and booking.title.strip().casefold() not in {'', 'meeting', '(no subject)'}
+            and not unrelated_booking(booking.title))

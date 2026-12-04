@@ -25,10 +25,10 @@
  /* The miniature screen: navigation, header with primary action, a chart panel, list rows. */
  :root body .app-frame .theme-preview { display:flex; height:92px; overflow:hidden; border:1px solid var(--border); border-radius:7px; background:var(--background); }
  :root body .app-frame .theme-preview i { display:block; border-radius:2px; }
- :root body .app-frame .theme-preview .tp-nav { display:flex; flex-direction:column; gap:5px; width:28%; padding:7px 6px; }
+ :root body .app-frame .theme-preview .tp-nav { display:flex; flex-direction:column; gap:5px; width:28%; padding:7px 6px; background:var(--preview-sidebar,transparent); }
  :root body .app-frame .theme-preview .tp-nav i { height:4px; background:color-mix(in srgb,var(--muted-foreground) 40%,transparent); }
  :root body .app-frame .theme-preview .tp-nav .tp-brand { width:62%; height:5px; margin-bottom:3px; background:var(--primary); }
- :root body .app-frame .theme-preview .tp-nav .is-on { height:7px; margin-inline:-2px; background:color-mix(in srgb,var(--primary) 30%,var(--background)); }
+ :root body .app-frame .theme-preview .tp-nav .is-on { height:7px; margin-inline:-2px; background:var(--preview-selection,color-mix(in srgb,var(--primary) 30%,var(--background))); }
  :root body .app-frame .theme-preview .tp-main { display:flex; flex:1; flex-direction:column; gap:5px; min-width:0; margin:5px 5px 5px 0; padding:6px; border:1px solid var(--border); border-radius:5px; background:var(--card); }
  :root body .app-frame .theme-preview .tp-head { display:flex; align-items:center; justify-content:space-between; }
  :root body .app-frame .theme-preview .tp-title { width:42%; height:5px; background:var(--foreground); }

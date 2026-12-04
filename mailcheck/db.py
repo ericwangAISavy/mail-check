@@ -15,7 +15,7 @@ from . import config
 from .models import Classification, NormalizedMessage
 
 # Version 39 was used by a later-reverted release; do not reuse it.
-SCHEMA_VERSION = 61
+SCHEMA_VERSION = 66
 SHARED_SCHEMA_MIN_VERSION = 50
 
 #: ``INSERT ... RETURNING`` needs SQLite 3.35 (2021). Python 3.11 bundles far
@@ -224,6 +224,8 @@ _MIGRATIONS: list[tuple[str, str, str]] = [
     ("native_tabs", "archived", "INTEGER NOT NULL DEFAULT 0"),
     ("sourcing_operations", "google_result", "TEXT"),
     ("bidders", "login_enabled", "INTEGER NOT NULL DEFAULT 0"),
+    # Chicago date from which a bidder seat is paused; records and assignments stay.
+    ("bidders", "disabled_at", "TEXT"),
     ("messages", "original_html", "TEXT"),
     ("messages", "calendar_data", "TEXT NOT NULL DEFAULT '[]'"),
     ("messages", "thread_id", "TEXT"),
@@ -255,6 +257,7 @@ _MIGRATIONS: list[tuple[str, str, str]] = [
     ("interview_calendar_state", "interview_related", "INTEGER NOT NULL DEFAULT 0"),
     # When a sourcing row first held a job; the 7-day work queue is measured from it.
     ("native_rows", "created_at", "REAL"),
+    ("native_rows", "link_updated_at", "REAL"),
 ]
 
 
@@ -339,11 +342,12 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
                 from .native_sourcing import SCHEMA as NATIVE_SCHEMA, migrate as migrate_native
                 from .interview_processes import SCHEMA as PROCESS_SCHEMA
                 from .interview_pipeline import SCHEMA as PIPELINE_SCHEMA
+                from .pipeline_engine import SCHEMA as ENGINE_SCHEMA
                 from .sourcing_postings import SCHEMA as POSTING_SCHEMA
                 from .sourcing_fallbacks import SCHEMA as MATCH_EVIDENCE_SCHEMA
                 # executescript commits an existing transaction, so execute
                 # these simple DDL statements individually to retain the lock.
-                for statement in (SCHEMA + READ_SCHEMA + CHECKPOINT_SCHEMA + ASSISTANT_SCHEMA + FOLLOWUP_SCHEMA + PAYMENT_SCHEMA + REPLY_SCHEMA + OUTGOING_SCHEMA + SOURCING_SCHEMA + NATIVE_SCHEMA + PROCESS_SCHEMA + PIPELINE_SCHEMA + ACTIVITY_SCHEMA + POSTING_SCHEMA + MATCH_EVIDENCE_SCHEMA).split(";"):
+                for statement in (SCHEMA + READ_SCHEMA + CHECKPOINT_SCHEMA + ASSISTANT_SCHEMA + FOLLOWUP_SCHEMA + PAYMENT_SCHEMA + REPLY_SCHEMA + OUTGOING_SCHEMA + SOURCING_SCHEMA + NATIVE_SCHEMA + PROCESS_SCHEMA + PIPELINE_SCHEMA + ENGINE_SCHEMA + ACTIVITY_SCHEMA + POSTING_SCHEMA + MATCH_EVIDENCE_SCHEMA).split(";"):
                     if statement.strip():
                         conn.execute(statement)
                 _migrate(conn)
@@ -371,6 +375,13 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
                     conn.execute(calendar_colors.SCHEMA)
                     conn.execute(calendar_colors.DEFAULT_SCHEMA)
                     calendar_colors.assign_defaults(conn)
+                if version < 63:
+                    conn.execute("""INSERT OR IGNORE INTO sourcing_pending_verification(account_id,generation)
+                        SELECT DISTINCT t.account_id,1 FROM native_tabs t
+                        WHERE t.archived=0 AND EXISTS (
+                            SELECT 1 FROM application_receipts r
+                            WHERE r.account_id=t.account_id AND r.category='application_ack'
+                            AND julianday(r.received_at)>=julianday('now','-10 days'))""")
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             conn.commit()
         except BaseException:
@@ -816,6 +827,10 @@ def save_classification(
     )
     from .payments import sync_receipts
     sync_receipts(conn, message_pk)
+    if result.category == 'application_ack':
+        conn.execute("""INSERT INTO sourcing_pending_verification(account_id, generation)
+            SELECT account_id, 1 FROM messages WHERE id=?
+            ON CONFLICT(account_id) DO UPDATE SET generation=generation+1""", (message_pk,))
     if commit:
         conn.commit()
 

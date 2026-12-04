@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import imaplib
 import logging
+import re
 import socket
 import sqlite3
 import ssl
@@ -36,7 +37,12 @@ def describe(exc: BaseException) -> str:
     if isinstance(exc, sqlite3.Error):
         return 'The workspace database was busy.'
     if isinstance(exc, (SourceError, imaplib.IMAP4.error)):
-        return 'The mail server returned an error.'
+        # The status number is safe to show and tells failures apart.
+        status = getattr(exc, 'status', None)
+        if not isinstance(status, int):
+            found = re.search(r'\bHTTP (\d{3})\b', str(exc))
+            status = int(found[1]) if found else None
+        return f'The mail server returned an error (HTTP {status}).' if status else 'The mail server returned an error.'
     return f'Mail collection stopped unexpectedly ({type(exc).__name__}).'
 
 
@@ -78,3 +84,19 @@ def set_other_status(conn, account_id: int, error: str = '') -> None:
     if failure_reason(_current_error(conn, account_id)):
         return
     storage.set_status(conn, account_id, error=error)
+
+
+def pending_failure(conn, account_id: int) -> float | None | bool:
+    """False without a recorded mail sync failure, otherwise the last good sync time (or None)."""
+    row = conn.execute('SELECT last_sync,last_error FROM realtime_accounts WHERE account_id=?', (account_id,)).fetchone()
+    if not row or not failure_reason(row[1]):
+        return False
+    return None if row[0] is None else float(row[0])
+
+
+def clear_failure(conn, account_id: int) -> None:
+    """Drop a stale failure once the mailbox is known to work again; the next sync re-records
+    it if the problem is still there. The last good sync time is left unchanged."""
+    from . import storage
+    if failure_reason(_current_error(conn, account_id)):
+        storage.set_status(conn, account_id, error='')

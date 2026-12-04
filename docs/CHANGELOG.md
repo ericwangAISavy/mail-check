@@ -2,6 +2,394 @@
 
 Generated from releases.json. Use tools/release.py to add a release.
 
+## 3.63.1 — 2026-12-03
+
+Stop retrying expired Microsoft sign-ins
+
+- An account whose Microsoft sign-in expired no longer retries mail and calendar collection five times per check; the work stops until it is reconnected and the Accounts page keeps showing the reconnect prompt.
+- Subscription renewal for such an account is retried every 15 minutes instead of every minute, so the log reports it once instead of filling with the same warning.
+
+## 3.63.0 — 2026-12-03
+
+Reject a track from its details
+
+- The Interview Pipeline details panel has a Mark rejected button (with a confirm step) to close a track as rejected when the no came by phone or elsewhere, and a Reopen track button to undo it or reopen a track that ended without a reply.
+
+## 3.62.6 — 2026-12-03
+
+Close buttons stay in view
+
+- The close button of every dialog (such as an opened email) and the header of the Interview Pipeline details and Review evidence panels now stay pinned while long content scrolls; opening a dialog still focuses its first field.
+
+## 3.62.5 — 2026-12-03
+
+No more generic Interview stage
+
+- Every interview track now starts at Screen, and every later round shows as Technical (coding, system design or behavioural) unless the calendar says Hiring manager or Final, so the grey Interview badge no longer appears.
+
+## 3.62.4 — 2026-12-03
+
+Interviews saved under a meeting title join the right track
+
+- A calendar interview saved with a meeting title instead of a company (for example "2nd Interview: Danny Vo - Software Engineer") now joins the track whose recruiter sent it, matched by the same sender address or employer mail domain; shared mail services never count, and anything unclear stays in Review evidence.
+
+## 3.62.3 — 2026-12-03
+
+Rejections follow the interview thread and later rounds read as technical
+
+- A rejection now closes its interview track when it replies in the interview email thread or names the role the interview emails used, even if the calendar saved a different role (for example Ridgeline, Halvik and Sedgwick); rejections for other applications at the same company still don't.
+- Invitations and recruiter requests that name a different role join the only active track at that company instead of being dropped.
+- Interviews after the first round count as Technical unless the calendar states a specific type, so stage badges show Technical for later rounds.
+
+## 3.62.2 — 2026-12-03
+
+Portal mail and notices stay out of interview tracks
+
+- Application-portal emails (security codes, identity checks, account set-up, unfinished applications, EEO and consent forms) and cold recruiter outreach no longer join interview tracks, create Reply actions, or keep an ended track alive.
+- Interview confirmations, reminders and calendar notices no longer create a Schedule interview action; only a request to pick a time does.
+
+## 3.62.1 — 2026-12-03
+
+Calm stage badges
+
+- Interview Pipeline stages (Screen, Assessment, Technical, Manager, Final, Offer) now show as calm colour-coded badges with an icon and a small progress track, in the list, the details panel and each interview; an interview whose type isn't stated shows a quiet dashed Interview badge.
+
+## 3.62.0 — 2026-12-03
+
+Silent tracks end and attention badges
+
+- An interview track with no reply for 14 days after its last interview now ends as No response (30 days after a final round); a new email restarts the wait and a new interview reopens it.
+- Pipeline rows show highlighted badges for what needs attention: interviews happening now, today or tomorrow, overdue and due-soon actions, reply countdowns, and how a track ended.
+- Upcoming interviews read cleanly: no more "Interview interview", and the meeting service (Zoom, Teams, Google Meet) replaces raw links and invitation text.
+
+## 3.61.0 — 2026-12-03
+
+Pipeline tracks start with a calendar interview
+
+- Every Interview Pipeline opportunity now starts with a calendar interview; emails (invitations, assessments, offers, rejections, recruiter requests) only attach to a process an interview opened.
+- Company name variants (Plaud / Plaud AI, Stanford / Stanford Blood Center) and role variants (stage names such as Recruiter Screen, requisition numbers, MTS / Member of Technical Staff) no longer split one hiring process or create false Schedule actions.
+- Meeting titles stored as a company are held for review instead of becoming opportunities.
+- Warning feedback for a company also covers its longer names (Toyota covers Toyota Financial Services), and saving feedback refreshes the pipeline right away.
+- Admins can rename an opportunity's company, merge it into another of the same candidate (with undo), and see the decision history in the inspector.
+- Opportunity ids, notes and corrections stay attached as interviews are added; writes for opportunities or actions that no longer exist are refused; follow-up business days use the Chicago calendar.
+
+## 3.60.0 — 2026-12-03
+
+Evidence-driven Interview Pipeline
+
+- The Interview Pipeline now builds itself from your interview calendar and classified emails: one opportunity per candidate, employer, role and hiring process, with stage, outcome and next actions derived from evidence.
+- Needs action, Upcoming, In progress, Offers, Closed and All views with matching counts; companies with warning feedback are excluded from tracking without changing their records.
+- A details panel shows the next action, interviews, timeline and notes, with done, snooze and dismiss, field-level corrections and a review list for evidence that could not be matched.
+- The previous manual pipeline remains available under Manual opportunities.
+
+## 3.59.3 — 2026-12-03
+
+Calmer queue counts and badges
+
+- Mail awaiting classification is shown as a small header chip with a retry button instead of a banner, and is no longer counted in the Triage queue or its badges.
+- The tab title and app icon now show only queue items that arrived since you last had Triage on screen.
+
+## 3.59.2 — 2026-12-03
+
+Smooth section navigation
+
+- Choosing a section in the Accounts and Settings menus now scrolls there with an eased motion instead of jumping.
+
+## 3.59.1 — 2026-12-03
+
+Sync warnings follow the connection test
+
+- Testing a mailbox with a sync warning now reads new mail the way sync does: it clears the warning when that works and shows the reason when it does not.
+- Reconnecting a mailbox clears its old sync warning, and server errors now include the HTTP status.
+
+## 3.59.0 — 2026-12-03
+
+Your connection location
+
+- Bidders see their current location beside their name, with a warning on every page when connected from outside the United States.
+
+## 3.58.2 — 2026-12-03
+
+Interview warnings on every event
+
+- Shared interview warnings now appear on calendar events that still need review or are awaiting analysis.
+
+## 3.58.1 — 2026-12-03
+
+Admin account tools
+
+- Refined bidder account details for administrators.
+
+## 3.58.0 — 2026-12-03
+
+Admin account tools
+
+- Added a daily view to Confirmation analytics for administrators.
+
+## 3.57.0 — 2026-12-03
+
+Clearer daily graph and easier interview feedback
+
+- Shared interview feedback can be given whenever the interview has a company name, and its warning icon then shows on calendar events.
+- The Individual daily dashboard graph shows one bar strip per profile or bidder on a shared scale, limited to the last four weeks.
+- Improved bidder account details for administrators.
+
+## 3.56.0 — 2026-12-03
+
+Admin account tools
+
+- Admins can disable a bidder seat without removing it, then enable it again for the same or another person.
+- Improved bidder account details for administrators.
+- Sheets deleted by an admin stay deleted until created again or the account is reassigned.
+- Backup restore waits out brief Windows file locks.
+
+## 3.55.0 — 2026-12-03
+
+Admin account tools
+
+- Redesigned the individual bidder settings panel and improved bidder account details for administrators.
+- Fixed a second page scrollbar that could appear on Bidder management.
+
+## 3.54.0 — 2026-12-03
+
+Admin account tools
+
+- Improved account management details for administrators.
+
+## 3.53.0 — 2026-12-03
+
+See your location in Settings
+
+- Bidders can see the approximate location of their current connection in Settings.
+
+## 3.52.0 — 2026-12-03
+
+Admin account tools
+
+- Added account management details for administrators.
+
+## 3.51.2 — 2026-12-02
+
+Sync manually created Outlook appointments
+
+- Show named appointments organized by connected Outlook accounts and refresh the open Interview calendar automatically.
+
+## 3.51.1 — 2026-12-01
+
+Check sourcing links after live email sync
+
+- Run mailbox-scoped verification after confirmation emails are classified so eligible links can be checked before the next full run.
+
+## 3.51.0 — 2026-12-01
+
+Ban companies from interview feedback
+
+- Add interview companies to the workspace's blocked-company list from Shared feedback.
+
+## 3.50.1 — 2026-12-01
+
+Combine One-page with queue filters
+
+- Toggle One-page independently of New today, Carryover, and Expiring soon.
+
+## 3.50.0 — 2026-12-01
+
+Filter one-page applications in Job Sourcing
+
+- Add a One-page tab beside Expiring soon to show pending Greenhouse and Ashby applications.
+
+## 3.49.9 — 2026-12-01
+
+Refine dashboard total charts
+
+- Improve bar spacing, keyboard inspection, and in-progress markers in Total view.
+
+## 3.49.8 — 2026-12-01
+
+Show dashboard totals as columns
+
+- Display daily and weekly totals as vertical bars for profiles and bidder productivity.
+
+## 3.49.7 — 2026-12-01
+
+Speed up application checking
+
+- Limit manual receipt refreshes to the relevant mailbox and date windows, and reduce cross-mailbox work during application matching.
+- Refresh dashboard and header counts after checking a sourcing sheet.
+
+## 3.49.6 — 2026-12-01
+
+Clarify Daily Breakdown counts
+
+- Distinguish checked applications used for pay from confirmation emails received.
+
+## 3.49.5 — 2026-12-01
+
+Remove the header avatar badge border
+
+- Display the header avatar and role label without a surrounding border.
+
+## 3.49.4 — 2026-12-01
+
+Refine avatar initials
+
+- Show a single first initial with a subtle letter-based background for accounts without a photo.
+
+## 3.49.3 — 2026-12-01
+
+Enlarge the header avatar
+
+- Make the account avatar easier to recognize in the header.
+
+## 3.49.2 — 2026-12-01
+
+Align bidder avatars
+
+- Show avatars beside bidder names in the daily breakdown.
+
+## 3.49.1 — 2026-12-01
+
+Fix profile photo updates
+
+- Show saved profile photo changes immediately and discard pending uploads when the active account changes.
+
+## 3.49.0 — 2026-12-01
+
+Add account profile photos
+
+- Upload, replace, or remove your profile photo in Settings and see it in the header and authorized admin and bidder lists.
+
+## 3.48.7 — 2026-12-01
+
+Repair Job Sourcing database upgrades
+
+- Upgrade existing workspace databases with the link update column so Job Sourcing sheets open without a server error.
+
+## 3.48.6 — 2026-12-01
+
+Fix bidder sign-in for shared usernames
+
+- Accept a bidder's own credentials when an administrator has the same username.
+
+## 3.48.5 — 2026-12-01
+
+Fix appearance previews and sourcing keyboard links
+
+- Keep theme previews in sync with system appearance and show accurate feedback when preferences cannot be saved.
+- Allow keyboard activation of links in the Job Sourcing editor while retaining pointer row selection.
+
+## 3.48.4 — 2026-12-01
+
+Refine Citron Graphite, Petrol Glass, and Ember Slate
+
+- Rework three themes with distinct surfaces, quieter accents, consistent status colors, and dedicated chart palettes.
+
+## 3.48.3 — 2026-12-01
+
+Center the header logo and wordmark
+
+- Vertically center the logo beside the OfferPath wordmark and tighten the gap.
+
+## 3.48.2 — 2026-12-01
+
+Refine header logo alignment
+
+- Use a smaller theme-colored header mark and align it with the OfferPath wordmark.
+
+## 3.48.1 — 2026-12-01
+
+Match the header logo to the active theme
+
+- Use a theme-colored SVG for the OfferPath workspace mark.
+
+## 3.48.0 — 2026-12-01
+
+Add three refined appearance themes
+
+- Choose Lichen, Patina, or Ember Slate in Settings > Appearance, each with light and dark variants.
+- Reset appearance now identifies dark Midnight as the default.
+
+## 3.47.9 — 2026-12-01
+
+Simplify sign-in to username and password
+
+- Remove the role selector and route users to the right workspace using the authenticated account.
+
+## 3.47.8 — 2026-12-01
+
+Smooth sign-in control transitions
+
+- Ease sign-in focus and color changes without moving the layout, with instant feedback when reduced motion is enabled.
+
+## 3.47.7 — 2026-12-01
+
+Simplify sign-in field focus
+
+- Use a single focus border on sign-in fields.
+
+## 3.47.6 — 2026-12-01
+
+Polish sign-in controls
+
+- Align sign-in fields and the submit button, improve focus and autofill styling, and clearly distinguish when sign-in is available.
+
+## 3.47.5 — 2026-12-01
+
+Compact the sign-in layout
+
+- Remove the visible sign-in heading and reduce the form size and spacing.
+
+## 3.47.4 — 2026-12-01
+
+Default to Midnight and periwinkle
+
+- Use dark Midnight for sign-in and for accounts without a saved appearance.
+
+## 3.47.3 — 2026-12-01
+
+Redesign the OfferPath sign-in screen
+
+- Match the new sign-in design with a responsive layout and a color-adaptive SVG logo.
+- Use the last administrator appearance saved on this device for the signed-out screen.
+
+## 3.47.2 — 2026-12-01
+
+Remember the last worked job row
+
+- Restore the highlighted job per sheet when returning to Job Sourcing.
+
+## 3.47.1 — 2026-12-01
+
+Show recently updated job links first
+
+- Job Sourcing defaults to recently updated links first and falls back to the date added for older records.
+- Keep the last clicked or keyboard-focused job row highlighted.
+
+## 3.47.0 — 2026-11-29
+
+Choose one profile or bidder on the dashboard
+
+- In the Individual view, pick one profile or bidder from the selector, or click its name on the graph, to show only that line.
+
+## 3.46.1 — 2026-11-29
+
+Dashboard shows totals by default
+
+- The dashboard graphs open on the combined Total line; choose Individual to compare profiles or bidders.
+
+## 3.46.0 — 2026-11-29
+
+Individual or total dashboard view
+
+- Profile quality and Bidder productivity graphs can show one line per profile or bidder, or one combined Total line; shared interviews count once and total rates are weighted.
+
+## 3.45.0 — 2026-11-29
+
+Daily view for profile quality
+
+- The Profile quality graph can switch between Daily and Weekly; daily interviews include what is scheduled for the rest of the week, shown dashed.
+- Removed a stray scrollbar beside the analytics tabs.
+
 ## 3.44.0 — 2026-11-27
 
 Added job age and clearer Job Sourcing tables

@@ -88,7 +88,7 @@ export default function InterviewCalendar({events:allEvents,accounts,account,fil
   const date=useMemo(()=>parseDay(dayParam)||parseDay(today)!,[dayParam,today])
   const days=useMemo(()=>viewDays(date,view),[date,view])
   const events=allEvents
-  const visibleCompanies=JSON.stringify([...new Set(allEvents.filter(event=>!event.analysis_pending&&days.some(day=>fallsOnDay(event,day,timeZone))).map(event=>event.company).filter((value):value is string=>!!value))].sort())
+  const visibleCompanies=JSON.stringify([...new Set(allEvents.filter(event=>days.some(day=>fallsOnDay(event,day,timeZone))).map(event=>event.company).filter((value):value is string=>!!value))].sort())
   useEffect(()=>onVisibleCompaniesChange?.(JSON.parse(visibleCompanies)),[visibleCompanies,onVisibleCompaniesChange])
   const [filterOpen,setFilterOpen]=usePageState("/interviews","calendarFilterOpen",false), [split,setSplit]=usePageState("/interviews","calendarSplit",false), [expanded,setExpanded]=useState(false)
   const [moreOpen,setMoreOpen]=useState(false), [dateOpen,setDateOpen]=useState(false)

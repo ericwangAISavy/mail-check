@@ -92,3 +92,13 @@
 :root body .app-frame .sourcing-viewer-link a.sheet-link-site:hover { background:var(--ui-row-hover,var(--muted)); color:var(--foreground); }
 :root body .app-frame .sourcing-viewer-link a.sheet-link-site:focus-visible { outline:2px solid var(--ring); outline-offset:-1px; }
 :root body .app-frame .sourcing-viewer-link a.sheet-link-site[aria-describedby] { color:var(--chart-2,var(--primary)); }
+
+/* Keep the last worked row visible after focus moves outside the table. */
+:root body .app-frame .sourcing-grid.is-row-mode .rdg-row.sheet-active-job > .rdg-cell,
+:root body .app-frame .sourcing-page .sourcing-viewer-table tbody tr[data-active-job="true"] > :is(th,td) {
+  background:color-mix(in srgb,var(--primary) 16%,var(--card));
+}
+:root body .app-frame .sourcing-grid.is-row-mode .rdg-row.sheet-active-job > .rdg-cell:first-child,
+:root body .app-frame .sourcing-page .sourcing-viewer-table tbody tr[data-active-job="true"] > th {
+  box-shadow:inset 3px 0 var(--primary);
+}

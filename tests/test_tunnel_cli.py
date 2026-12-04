@@ -44,7 +44,7 @@ def test_tunnel_start_keeps_loopback_and_secure_cookies(local_auth):
         result = CliRunner().invoke(app, ['web','--no-open','--tunnel','--allow-host','app.example.test'])
     assert result.exit_code == 0, result.output
     assert serve.call_args.kwargs['host'] == '127.0.0.1'
-    middleware = serve.call_args.args[0].user_middleware[0]
+    middleware = next(m for m in serve.call_args.args[0].user_middleware if 'secure_cookies' in m.kwargs)
     assert middleware.kwargs['secure_cookies'] is True
     assert middleware.kwargs['public_hosts'] == {'app.example.test'}
 

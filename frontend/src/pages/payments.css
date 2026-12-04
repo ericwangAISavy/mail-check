@@ -19,9 +19,10 @@
 .payment-table th, .payment-table td { padding: 16px 12px; border-top: 1px solid var(--border); text-align: center; font-variant-numeric: tabular-nums; }
 .payment-table th:first-child { min-width: 170px; max-width: 240px; text-align: left; padding-left: 20px; }
 .payment-table thead th { color: var(--muted-foreground); font-size: 12px; font-weight: 500; white-space: nowrap; }
-.payment-table th small, .payment-table tbody th > span { display: block; margin-top: 5px; color: var(--muted-foreground); font-size: 12px; font-weight: 400; }
-.payment-table tbody th > span { overflow-wrap: anywhere; line-height: 1.6; }
-.payment-table th span { display: block; }
+.payment-table th small, .payment-table .payment-account-detail th > span { display: block; margin-top: 5px; color: var(--muted-foreground); font-size: 12px; font-weight: 400; }
+.payment-table .payment-account-detail th > span { overflow-wrap: anywhere; line-height: 1.6; }
+.payment-table thead th > span { display: block; }
+.payment-bidder-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
 .payment-table .payment-total, .payment-table tfoot { font-weight: 650; background: var(--surface); }
 .payment-table .payment-today { background: var(--accent); }
 .payment-table td:last-child { min-width: 160px; max-width: 250px; overflow-wrap: anywhere; }

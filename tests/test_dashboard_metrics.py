@@ -139,6 +139,13 @@ def test_interviews_are_calendar_events_including_upcoming_ones(conn):
     assert meetings["change"] == {"absolute": 1, "percent": 100.0}
     series = {p["label"]: p["points"]["interviews"][-1] for p in data["profiles"]["series"]}
     assert (series["A"], series["B"]) == (1, 2)
+    assert data["profiles"]["total"]["points"]["interviews"][-1] == 2  # the shared interview counts once
+    days = [d["start"] for d in data["profiles"]["days"]]
+    b_row = next(p for p in data["profiles"]["series"] if p["label"] == "B")
+    friday, today = days.index("2026-12-11"), days.index("2026-12-09")
+    assert b_row["daily"]["interviews"][friday] == 1 and data["profiles"]["days"][friday]["partial"]  # scheduled ahead
+    assert b_row["daily"]["applications"][friday] is None and data["profiles"]["days"][today]["partial"]
+    assert sum(v or 0 for v in b_row["daily"]["interviews"][-7:]) == b_row["points"]["interviews"][-1]
 
 
 # ------------------------------------------------------------------ outcome rates and rejections
@@ -163,6 +170,7 @@ def test_rates_use_the_same_cohort_when_matching_is_reliable(conn):
     assert points["interview_rate"][week] == {"value": 0.25, "hits": 1, "base": 4}
     assert points["rejection_rate"][week] == {"value": 0.5, "hits": 2, "base": 4}
     assert points["rejections"][week] == 2
+    assert profiles["total"]["points"]["interview_rate"][week] == points["interview_rate"][week]
 
 
 def test_rates_are_unavailable_when_most_outcome_emails_cannot_be_matched(conn):
@@ -233,6 +241,7 @@ def test_bidder_series_workload_and_attention_come_from_sheets(conn):
     assert today["completion_rate"] == 0.5
     assert daily["workload"][-1] == {"new": 1, "backlog": 1, "expired": 0, "checked": 1}
     assert daily["series"][0]["points"][0] is None  # before sourcing history
+    assert daily["total"][0] is None and daily["total"][-1] == daily["series"][0]["points"][-1]
     assert daily["buckets"][-1]["partial"]
     ids = {item["id"]: item["count"] for item in data["attention"]}
     assert ids["expiring_links"] == 1 and ids["backlog"] == 1 and ids["missing_confirmations"] == 1

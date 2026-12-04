@@ -113,6 +113,8 @@ class SourcingTests(unittest.TestCase):
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM native_rows WHERE tab_id=?", (tab,)).fetchone()[0], 0)
         book = self.client.get("/api/sourcing").json()["books"][0]
         self.assertEqual(book["tabs"], [])
+        # It stays deleted across later loads, although the account is still assigned.
+        self.assertEqual(self.client.get("/api/sourcing").json()["books"][0]["tabs"], [])
         replacement = self.client.post(f"/api/sourcing/books/{book['id']}/tabs", json={"account_id": self.account_id})
         self.assertEqual(replacement.status_code, 200, replacement.text)
 

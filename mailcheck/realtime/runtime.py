@@ -9,7 +9,7 @@ import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from .. import config, db, interviews, mail_checkpoints, pipeline, prefilter
+from .. import config, db, interviews, mail_checkpoints, pipeline, prefilter, sourcing_verification
 from ..llm import PROMPT_VERSION
 from ..models import Classification
 from ..sources.base import collection_scope
@@ -21,6 +21,10 @@ from .settings import Settings
 
 class WorkDeferred(RuntimeError):
     pass
+
+
+class NeedsReconnect(RuntimeError):
+    """The account's sign-in expired; retrying cannot help until the user reconnects it."""
 
 
 class AccountDisabled(RuntimeError):
@@ -199,7 +203,7 @@ class Runtime:
                 for warning in read_errors:
                     logging.getLogger(__name__).warning(warning)
                 storage.set_status(conn, account_id, error="\n".join(read_errors), last_sync=time.time())
-                pending = self._pending(conn, account)
+                pending = self._pending_work(conn, account)
             if pending:
                 self.broker.enqueue('classify', account_id, reason='reconcile')
 
@@ -207,6 +211,12 @@ class Runtime:
         return [row[0] for row in conn.execute('SELECT m.id FROM messages m '
             + db.LATEST_CLASSIFICATION
             + " WHERE m.account_id=? AND c.category='unclassified' AND c.retryable=1 ORDER BY m.id LIMIT 200", (account.id,))]
+
+    def _pending_verification(self, conn, account):
+        return conn.execute("SELECT generation FROM sourcing_pending_verification WHERE account_id=?", (account.id,)).fetchone()
+
+    def _pending_work(self, conn, account):
+        return self._pending_verification(conn, account) or self._pending(conn, account)
 
     def collect_calendar(self, account_id, processing=None):
         with self.broker.lease(account_id, lane='collection') as lease:
@@ -224,6 +234,8 @@ class Runtime:
                 if result.get('busy'):
                     # Another worker held the database; try again later without spending an attempt.
                     raise WorkDeferred('Database busy')
+                if result.get('reconnect'):
+                    raise NeedsReconnect('Calendar sign-in expired; reconnect the account.')
                 if result.get('errors'):
                     raise RuntimeError('Calendar collection unavailable; retrying.')
                 check()
@@ -247,14 +259,18 @@ class Runtime:
                         return
                     check = self._guard(conn, account_id, lease, processing)
                     check()
+                    guarded = GuardedConnection(conn, check)
+                    pending_verification = self._pending_verification(conn, account)
+                    if pending_verification:
+                        sourcing_verification.verify_live_account(guarded, account.id, pending_verification['generation'])
                     pks = self._pending(conn, account)
-                    if not pks:
-                        return
-                    result = pipeline.reclassify(GuardedConnection(conn, check), self.config_loader(), pks=pks)
+                    result = pipeline.reclassify(guarded, self.config_loader(), pks=pks) if pks else None
                     check()
-                    if result.errors or result.retryable:
+                    if pks and (pending_verification := self._pending_verification(conn, account)):
+                        sourcing_verification.verify_live_account(guarded, account.id, pending_verification['generation'])
+                    if result and (result.errors or result.retryable):
                         raise RuntimeError('Classification unavailable; retrying.')
-                    if self._pending(conn, account):
+                    if self._pending_work(conn, account):
                         self.broker.enqueue('classify', account_id, reason='reconcile')
         finally:
             self.job_lock.release()
@@ -323,7 +339,7 @@ class Runtime:
             accounts = [a for a in db.list_accounts(conn, only_enabled=True) if a.id in enabled]
             for account in accounts:
                 kinds = ['mail'] + (['calendar'] if account.provider == 'outlook' else [])
-                if self._pending(conn, account):
+                if self._pending_work(conn, account):
                     kinds.append('classify')
                 for kind in kinds:
                     key = (account.id, kind)

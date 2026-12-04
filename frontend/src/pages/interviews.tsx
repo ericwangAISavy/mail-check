@@ -25,7 +25,7 @@ export default function InterviewsPage({ bootstrap }: {bootstrap: Bootstrap}) {
   if (account) queryParams.set("account",account)
   if (status) queryParams.set("status",status)
   if (company) queryParams.set("company",company)
-  const query = useQuery({queryKey:["interviews", "list", queryParams.toString()],queryFn:({ signal }) =>request<InterviewData>(`/api/interviews?${queryParams}`, { signal }),placeholderData:previous=>previous})
+  const query = useQuery({queryKey:["interviews", "list", queryParams.toString()],queryFn:({ signal }) =>request<InterviewData>(`/api/interviews?${queryParams}`, { signal }),placeholderData:previous=>previous,refetchInterval:30000})
   const seenJob = useRef<number | null>(null)
   const job = useQuery({queryKey:["interview-job"],queryFn:({ signal }) => api.status(signal),refetchInterval:2000})
   useEffect(() => {

@@ -58,15 +58,15 @@ def test_shared_scrollbars_and_chart_colors_are_visible(mode):
 
 @pytest.mark.parametrize('mode', ['dark','light'])
 def test_calendar_account_palette_remains_readable_in_each_theme(mode):
-    css = (ROOT/'pages/interviews.css').read_text()
-    prefix = r'^' if mode == 'dark' else r':root\[data-theme="light"\] '
-    rules = re.findall(prefix+r'\.outlook-calendar \.interview-event\.account-color-(\d) \{([^}]*)\}', css, re.M)
-    # Eight palette colors (calendar-colors.ts offers the same eight); each must stay readable.
+    css = (ROOT/'design/calendar-account-colors.css').read_text(encoding='utf-8')
+    rules = re.findall(r'^\.account-color-(\d) \{([^}]*)\}', css, re.M)
+    # Eight palette colors (calendar-colors.ts offers the same eight); each must stay readable
+    # as an accent against the event fill it is drawn on.
     assert {int(index) for index, _ in rules} == set(range(8))
     for _, rule in rules:
-        colors = dict(re.findall(r'(--[\w-]+)\s*:\s*([^;]+);',rule))
-        foreground = colors.get('--oc-event-text','#ffffff')
-        assert contrast(foreground, colors['--oc-event']) >= 4.5
+        colors = dict(re.findall(r'(--[\w-]+)\s*:\s*([^;]+);', rule))
+        accent, fill = ('--calendar-accent', '--calendar-fill') if mode == 'dark' else ('--calendar-light-accent', '--calendar-light-fill')
+        assert contrast(colors[accent].strip(), colors[fill].strip()) >= 3
 
 
 @pytest.mark.parametrize('mode',['dark','light'])

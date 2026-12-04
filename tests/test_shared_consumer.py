@@ -103,3 +103,41 @@ def test_offline_failures_are_deferred_without_spending_an_attempt(tmp_path,monk
     assert calls==['defer']
     assert 'Network unreachable' in caplog.text and 'Shared operation failed' not in caplog.text
     assert runtime._network_unreachable(ValueError('bad password')) is False
+
+
+def test_expired_sign_in_stops_without_retrying_and_logs_once(tmp_path,monkeypatch,caplog):
+    from types import SimpleNamespace
+    from mailcheck.outlook_auth import ReconnectRequired
+    from mailcheck.shared import runtime
+    from mailcheck.sources.base import SourceError
+    runtime._reconnect_notes.clear()
+    calls=[]
+    def run_once():
+        fields=dict(version=1,id=str(uuid.uuid4()),workspace_id='legacy',account_id=17,
+                    kind='mail',reason='reconcile',attempt=0,payload={},dispatch_id=None)
+        consumer=Consumer(SimpleNamespace(root=tmp_path),(),'amqp://test','collection')
+        class Broker:
+            def claim(self,kind):return 7,fields
+            def process_events(self,limit):time.sleep(.001)
+            def fail(self,tag,body):calls.append('fail');consumer.stop.set()
+            def defer(self,tag,body):calls.append('defer');consumer.stop.set()
+            def ack(self,tag):calls.append('ack');consumer.stop.set()
+            def abandon_unique(self,*args):calls.append('abandon')
+            def close(self):pass
+        monkeypatch.setattr(runtime,'RabbitBroker',lambda *args:Broker())
+        consumer.run()
+    def execute(*args):
+        try:raise ReconnectRequired('expired')
+        except ReconnectRequired as exc:raise SourceError('expired') from exc
+    monkeypatch.setattr(runtime,'execute_job',execute)
+    run_once();run_once()
+    assert calls==['abandon','ack','abandon','ack']
+    assert caplog.text.count('Account needs reconnecting; mail work stops') == 1
+    assert 'Shared operation failed' not in caplog.text
+
+
+def test_calendar_sign_in_failure_is_typed_for_the_worker():
+    from mailcheck.realtime.runtime import NeedsReconnect
+    from mailcheck.shared import runtime
+    assert runtime._needs_reconnect(NeedsReconnect('expired'))
+    assert not runtime._needs_reconnect(RuntimeError('Calendar collection unavailable; retrying.'))

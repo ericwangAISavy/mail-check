@@ -57,6 +57,24 @@ class SourcingLifecycleTests(unittest.TestCase):
         self.check(row)
         self.assertEqual(self.created(row), 1000.0)
 
+    def test_link_edit_records_recency_without_changing_job_age(self):
+        result = self.add([['Acme', 'Engineer', 'https://jobs.test/1']])
+        row = result['row_ids'][1]
+        created = self.created(row)
+        link = self.columns(result)['link']
+        column_index = [column['id'] for column in result['columns']].index(link)
+        change = {'row_id': row, 'column_id': link,
+                  'expected_version': result['rows'][1][column_index]['version'],
+                  'value': 'https://jobs.test/updated'}
+        before = time.time()
+        saved = self.native.save(self.conn, self.tab(), 'update-link', [change])
+        index = saved['row_ids'].index(row)
+        stamp = saved['row_link_updated'][index]
+        self.assertGreaterEqual(stamp, before)
+        self.assertEqual(saved['row_created'][index], created)
+        retried = self.native.save(self.conn, self.tab(), 'update-link', [change])
+        self.assertEqual(retried['row_link_updated'][index], stamp)
+
     def test_status_boundaries_and_counts(self):
         rows = self.add([['A', 'R', 'https://j/1'], ['B', 'R', 'https://j/2'], ['C', 'R', 'https://j/3'], ['D', 'R', 'https://j/4']])['row_ids'][1:5]
         now = 2_000_000_000.0

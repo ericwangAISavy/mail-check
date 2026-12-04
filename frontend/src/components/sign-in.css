@@ -1,133 +1,197 @@
 ﻿.sign-in-page.offerpath-login {
+  --login-bg: var(--background);
+  --login-action: var(--primary);
+  --login-action-text: var(--primary-foreground);
+  --login-border: var(--input);
+  --login-muted: var(--muted-foreground);
+  --login-field: var(--ui-field, var(--card));
+  --login-control-height: 46px;
+  --login-transition: 150ms ease-out;
   position: fixed;
-  inset: 0;
-  box-sizing: border-box;
+  inset: 0 auto auto 0;
   width: 100%;
   height: 100dvh;
   min-height: 0;
-  overflow: hidden;
-  overscroll-behavior: none;
-  padding: 28px 24px;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  background: #03172c url("../assets/sign-in-background.jpg") center center / cover no-repeat;
-  color: #f5f8ff;
-  color-scheme: dark;
-  --font-sans: 'Manrope Variable', sans-serif;
-  --display-font: 'Manrope Variable', sans-serif;
-  font-family: var(--font-sans);
-  font-feature-settings: 'kern' 1, 'liga' 1;
-  font-kerning: normal;
-  font-weight: 400;
-  isolation: isolate;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 24px;
+  display: block;
+  background: var(--login-bg);
+  color: var(--foreground);
+  font-family: "Geist Variable", "Geist", sans-serif;
 }
 .offerpath-login .login-layout {
-  flex-shrink: 0;
-  transform-origin: center;
-  min-width: 0;
-  width: min(520px, 100%);
+  width: min(100%, 368px);
+  min-height: 100%;
+  margin-inline: auto;
   display: flex;
   flex-direction: column;
-  align-items: stretch;
-  gap: 24px;
+  padding-top: clamp(28px, 18vh, 176px);
+  padding-bottom: clamp(18px, 5vh, 48px);
 }
-.offerpath-login .login-brand-header { text-align: center; }
-.offerpath-login .sign-in-brand { display: flex; justify-content: center; align-items: center; gap: 19px; margin: 0; }
-.offerpath-login .sign-in-brand::before { content: none; }
-.offerpath-login .sign-in-brand-icon { display: grid; place-items: center; width: 62px; height: 62px; flex: none; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
-.offerpath-login .sign-in-brand-icon img { display: block; width: 62px; height: 62px; }
-.offerpath-login .sign-in-wordmark { font-size: 46px; letter-spacing: -.055em; font-weight: 700; color: #f5f8ff; line-height: 1.15; }
-.offerpath-login .sign-in-wordmark span { color: #b9d8e9; font-weight: 600; }
-.offerpath-login h1 span { color: inherit; }
-.offerpath-login .login-tagline { display: flex; align-items: center; justify-content: center; gap: 18px; color: #aabacb; letter-spacing: .2em; font-size: 11px; font-weight: 600; text-transform: uppercase; margin: 14px 0 0; }
-.offerpath-login .login-tagline::before, .offerpath-login .login-tagline::after { content: ''; width: 55px; height: 1px; background: #748fa552; }
-.offerpath-login .login-glass {
-  position: relative;
-  isolation: isolate;
-  box-sizing: border-box;
-  max-width: none;
-  width: 100%;
+.offerpath-login .login-brand-header { margin-bottom: 28px; }
+.offerpath-login .sign-in-brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
   margin: 0;
-  padding: 30px 44px 32px;
-  border-radius: 34px;
-  border: 1px solid #9fdcff8c;
-  background: linear-gradient(137deg, #35516a99 0%, #0b1c2ac9 16%, #061321e8 52%, #1e3449b8 73%, #071724e8 86%, #45637ab3 100%);
-  backdrop-filter: blur(18px);
-  box-shadow: 0 0 0 1px #c8e9ff1f, inset 0 1px 10px #b8ddff38, inset 0 -2px 8px #91dcff80, 0 14px 40px #000a1470;
-  color: #f5f8ff;
 }
-.offerpath-login .login-glass::before { content: ''; position: absolute; z-index: -1; inset: -1px; border-radius: inherit; pointer-events: none; background: linear-gradient(135deg, #a6dcff16 13%, transparent 13%, transparent 61%, #a6dcff08 61%, transparent 83%); box-shadow: 5px -5px 16px -10px #85eaff, -6px 8px 15px -11px #85eaff; }
-.offerpath-login .login-glass h1 { text-align: center; font-size: 29px; letter-spacing: -.045em; line-height: 1.25; font-weight: 650; margin: 0; white-space: nowrap; }
-.offerpath-login .login-subtitle { color: #a8b8c8; text-align: center; font-size: 14px; line-height: 1.65; font-weight: 450; letter-spacing: -.015em; margin: 14px -10px 22px; }
-.offerpath-login .login-glass form { display: grid; gap: 17px; }
-.offerpath-login .setting-field { display: grid; gap: 8px; font-size: 13px; letter-spacing: .015em; color: #cdd7e1; font-weight: 600; margin: 0; }
-.offerpath-login .login-input-wrap { box-sizing: border-box; height: 44px; border: 1px solid #7f9eb36e; border-radius: 26px; background: linear-gradient(100deg, #263d504d, #45607938); color: #eaf3fc; width: 100%; display: flex; align-items: center; padding: 0 23px; gap: 14px; box-shadow: inset 0 1px 3px #d4edff08; }
-.offerpath-login .login-input-wrap > svg { flex-shrink: 0; color: #b9d0e3; stroke-width: 1.5; }
-.offerpath-login .login-input-wrap input { min-width: 0; width: 100%; height: 100%; border: 0; border-radius: 0; background: transparent; color: #fff; padding: 0; box-shadow: none; outline: none; font-size: 15px; font-weight: 450; letter-spacing: -.01em; }
-/* The outer pill owns the field surface and focus ring in every theme. */
-:root body .offerpath-login .login-input-wrap input,
-:root body .offerpath-login .login-input-wrap input:is(:hover, :focus, :focus-visible) {
-  border: 0; background: transparent; box-shadow: none; outline: none;
+.offerpath-login .sign-in-brand::before { content: none; }
+.offerpath-login .login-logo {
+  inline-size: 32px;
+  block-size: 32px;
+  flex: none;
+  background: linear-gradient(160deg, color-mix(in srgb, var(--primary) 65%, var(--foreground)), var(--primary) 75%);
+  mask: url("../assets/offerpath-sign-in.svg") center / contain no-repeat;
 }
-.offerpath-login .login-input-wrap input::placeholder { color: #92a3b6; opacity: 1; font-weight: 400; }
-.offerpath-login .login-role-wrap { position: relative; padding: 0; }
-.offerpath-login .login-role-wrap > svg { position: absolute; left: 23px; pointer-events: none; }
-.offerpath-login .login-role-wrap::after {
-  content: ""; position: absolute; right: 23px; width: 7px; height: 7px;
-  border: solid currentColor; border-width: 0 1.5px 1.5px 0;
-  transform: translateY(-2px) rotate(45deg); pointer-events: none;
+.offerpath-login .sign-in-wordmark {
+  color: var(--foreground);
+  font-size: 28px;
+  font-weight: 550;
+  line-height: 1;
+  letter-spacing: -.045em;
 }
-:root body .offerpath-login .setting-field .login-role-wrap select:not([multiple]):is(:enabled, :disabled) {
-  appearance: none; width: 100%; min-width: 0; height: 100%; padding: 0 48px 0 60px;
-  border: 0; border-radius: inherit; background: transparent; outline: none; box-shadow: none;
-  color: #f5f8ff; color-scheme: dark; font-size: 15px; font-weight: 550; letter-spacing: -.01em;
+.offerpath-login .login-form-panel h1:not(.sr-only) {
+  margin: 0 0 12px;
+  text-align: center;
+  color: var(--foreground);
+  font-size: 25px;
+  line-height: 1.18;
+  letter-spacing: -.04em;
+  font-weight: 620;
 }
-.offerpath-login .login-role-wrap select option { background: #152839; }
-.offerpath-login .login-input-wrap:focus-within { outline: 2px solid #8cdfff; outline-offset: 3px; }
-.offerpath-login .login-role-wrap:focus-within { outline-offset: -1px; }
-.offerpath-login .login-input-wrap input:focus-visible { outline: none; }
-.offerpath-login .login-password-toggle { display: grid; place-items: center; background: transparent; border: 0; color: #d4e4f3; cursor: pointer; padding: 4px; border-radius: 5px; }
-.offerpath-login button:focus-visible { outline: 2px solid #a2e7ff; outline-offset: 4px; }
-.offerpath-login .login-help { color: #bdd0e7; font-size: 13px; line-height: 1.5; margin: -8px 0 0; }
-.offerpath-login .login-submit { min-height: 52px; width: 100%; display: flex; justify-content: center; align-items: center; gap: 16px; border-radius: 32px; background: linear-gradient(180deg, #eefaff 0%, #a8ddfb 22%, #53b1ea 70%, #9ddaff 100%); color: #001728; border: 1px solid #e5f7ff; font-size: 17px; font-weight: 650; letter-spacing: -.015em; box-shadow: 0 0 18px #65ceff52, inset 0 1px 5px #ffffffd9, inset 0 -1px 5px #d9f4ff; margin-top: 14px; transition: filter .15s; }
-.offerpath-login .login-submit:hover:not(:disabled) { filter: brightness(1.1); }
-.offerpath-login .login-submit:disabled { opacity: .85; cursor: not-allowed; }
-.offerpath-login .login-security { display: flex; align-items: center; justify-content: center; gap: 10px; color: #a7b8c9; font-size: 12px; font-weight: 450; letter-spacing: .005em; line-height: 1.6; margin: 24px -20px 0; text-align: center; }
-.offerpath-login .login-security svg { width: 22px; height: 22px; flex: none; }
-.offerpath-login .inline-error { color: #ffced4; background: #461b31; border-radius: 8px; padding: 10px; font-size: 14px; }
-.offerpath-login .login-pending { width: 100%; }
-@media (max-width: 650px) {
-  .sign-in-page.offerpath-login { padding: 24px 18px; }
-  .offerpath-login .login-layout { gap: 24px; }
-  .offerpath-login .sign-in-wordmark { font-size: 40px; letter-spacing: -.05em; }
-  .offerpath-login .sign-in-brand-icon, .offerpath-login .sign-in-brand-icon img { width: 60px; height: 60px; }
-  .offerpath-login .login-tagline { font-size: 10px; letter-spacing: .18em; gap: 12px; }
-  .offerpath-login .login-tagline::before, .offerpath-login .login-tagline::after { width: 35px; }
-  .offerpath-login .login-glass { padding: 30px 25px; border-radius: 32px; }
-  .offerpath-login .login-glass h1 { font-size: 25px; }
-  .offerpath-login .login-subtitle { font-size: 13px; margin: 13px 0 24px; }
-  .offerpath-login .login-security { font-size: 12px; margin-inline: -12px; }
+.offerpath-login .login-subtitle {
+  margin: 0 0 20px;
+  text-align: center;
+  color: var(--login-muted);
 }
-@media (prefers-reduced-motion: reduce) { .offerpath-login * { transition: none !important; } }
-.login-lights { display: none; }
-@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-  .login-lights { display: block; position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
-  .login-lights > span {
-    --trajectory: 120deg;
-    position: absolute; top: -8px; width: 26px; height: 2px;
-    background: linear-gradient(90deg, transparent, #b4dfff88 76%, #fff2cf);
-    clip-path: polygon(0 50%, 92% 0, 100% 50%, 92% 100%);
-    animation: login-light-fall 12s linear infinite;
+.offerpath-login form { display: grid; gap: 16px; }
+.offerpath-login .setting-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  color: var(--foreground);
+  font-size: 14px;
+  font-weight: 500;
+}
+.offerpath-login .login-input-wrap {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border: 1px solid var(--login-border);
+  border-radius: 8px;
+  background: var(--login-field);
+  box-shadow: inset 0 0 0 1px transparent;
+  transition: border-color var(--login-transition), box-shadow var(--login-transition);
+}
+.offerpath-login .login-input-wrap:hover:not(:focus-within,:has(:disabled)) { border-color: var(--login-muted); }
+.offerpath-login .login-input-wrap:has(:is(input,select):focus) {
+  border-color: var(--ring);
+  box-shadow: inset 0 0 0 1px var(--ring);
+}
+.offerpath-login .login-input-wrap :is(input,select) {
+  min-width: 0;
+  width: 100%;
+  min-height: calc(var(--login-control-height) - 2px);
+  margin: 0;
+  padding: 0 14px;
+  color: var(--foreground);
+  background-color: transparent;
+  border: 0;
+  border-radius: inherit;
+  box-shadow: none;
+  outline: none;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 400;
+}
+.offerpath-login .login-input-wrap select { padding-inline-end: 40px; }
+:root body .offerpath-login .login-input-wrap :is(input,select):focus-visible { outline: none; }
+.offerpath-login .login-input-wrap input::placeholder { color: var(--login-muted); opacity: 1; }
+.offerpath-login .login-input-wrap input:autofill {
+  box-shadow: inset 0 0 0 50px var(--login-field);
+  -webkit-text-fill-color: var(--foreground);
+}
+.offerpath-login .login-password-toggle {
+  display: grid;
+  place-items: center;
+  flex: 0 0 40px;
+  min-height: 40px;
+  margin-inline-end: 3px;
+  border-radius: 6px;
+  color: var(--login-muted);
+  cursor: pointer;
+  transition: background-color var(--login-transition), color var(--login-transition);
+}
+.offerpath-login .login-password-toggle:is(:hover,[aria-pressed="true"]):not(:disabled) {
+  background: var(--surface);
+  color: var(--foreground);
+}
+.offerpath-login .login-password-toggle:focus-visible { outline-offset: -2px; }
+.offerpath-login :is(button,summary):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.sign-in-page.offerpath-login .login-submit {
+  min-height: var(--login-control-height);
+  margin-top: 4px;
+  border-radius: 8px;
+  background: var(--login-action);
+  color: var(--login-action-text);
+  border: 1px solid transparent;
+  box-shadow: none;
+  font-size: 16px;
+  font-weight: 650;
+  transition: background-color var(--login-transition), color var(--login-transition),
+    border-color var(--login-transition), filter 100ms ease-out;
+}
+.sign-in-page.offerpath-login .login-submit:disabled {
+  opacity: 1;
+  background: var(--surface);
+  color: var(--login-muted);
+  border-color: var(--border);
+  cursor: default;
+}
+.sign-in-page.offerpath-login .login-submit[aria-busy="true"] { cursor: progress; }
+.offerpath-login .login-submit:hover:not(:disabled) { filter: brightness(1.08); }
+.offerpath-login .login-submit:active:not(:disabled) { filter: brightness(.92); }
+.offerpath-login .login-help-panel { margin-top: 16px; color: var(--login-muted); }
+.offerpath-login .login-help-panel summary {
+  width: fit-content;
+  margin-inline: auto;
+  list-style: none;
+  font-size: 14px;
+  cursor: pointer;
+  transition: color var(--login-transition);
+}
+.offerpath-login .login-help-panel summary::-webkit-details-marker { display: none; }
+.offerpath-login .login-help-panel summary:hover { color: var(--foreground); }
+.offerpath-login .login-help-content { display: grid; gap: 12px; margin-top: 16px; }
+.offerpath-login .login-help-content p { color: var(--login-muted); font-size: 14px; }
+.offerpath-login .login-footer {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  margin-top: auto;
+  padding-top: 24px;
+  color: var(--login-muted);
+  font-size: 13px;
+}
+.offerpath-login .login-pending { margin-block: auto; text-align: center; }
+.offerpath-login .inline-error { margin-bottom: 16px; }
+.offerpath-login .inline-error button { text-decoration: underline; }
+@media (max-width: 560px), (max-height: 760px) {
+  .offerpath-login .login-layout { padding-block: clamp(16px, 8vh, 48px) 18px; }
+  .offerpath-login .login-brand-header { margin-bottom: 22px; }
+}
+@media (forced-colors: active) {
+  .offerpath-login .login-logo { forced-color-adjust: none; background: CanvasText; }
+  .sign-in-page.offerpath-login .login-submit { border-color: ButtonText; }
+  .offerpath-login .login-input-wrap:has(:is(input,select):focus) {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
-  .login-lights > span:nth-child(even) { --trajectory: 112deg; width: 35px; }
-  .login-lights > span::after {
-    content: ""; position: absolute; right: 1px; width: 3px; height: 2px;
-    background: #fff9e8;
-  }
-  @keyframes login-light-fall {
-    0% { opacity: 0; transform: rotate(var(--trajectory)) translateX(0); }
-    4%, 18% { opacity: .82; }
-    25%, 100% { opacity: 0; transform: rotate(var(--trajectory)) translateX(104dvh); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sign-in-page.offerpath-login :is(.login-input-wrap,.login-password-toggle,.login-submit,.login-help-panel summary) {
+    transition: none;
   }
 }

@@ -34,7 +34,7 @@ const groups: { id: string; label: string; destinations: Destination[] }[] = [
 ]
 
 export function workspaceNavigationLabel(path: string) {
-  const destination = path === "/interview-processes/legacy" ? "/interview-processes" : path.replace(/\/$/, "") || "/"
+  const destination = path === "/interview-processes/legacy" || path === "/interview-processes/manual" ? "/interview-processes" : path.replace(/\/$/, "") || "/"
   return groups.flatMap(group => group.destinations).find(item => item.to === destination)?.label ?? "Triage"
 }
 

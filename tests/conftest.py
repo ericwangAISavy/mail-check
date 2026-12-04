@@ -39,3 +39,16 @@ def isolate_outlook_token_files(tmp_path, monkeypatch):
 def isolate_read_permission_markers(tmp_path, monkeypatch):
     from mailcheck import read_marking
     monkeypatch.setattr(read_marking, '_marker_dir', lambda: tmp_path / 'outlook-read-permission')
+
+
+@pytest.fixture(autouse=True)
+def isolate_application_data(tmp_path_factory, monkeypatch):
+    """No test may open the real database, settings or control folder: any path a test
+    does not set up itself resolves inside a throwaway directory."""
+    import os
+    root = tmp_path_factory.mktemp('app-data')
+    for name, path in (('OFFERPATH_LEGACY_DB_PATH', root / 'mailcheck.db'),
+                       ('OFFERPATH_LEGACY_CONFIG_PATH', root / 'config' / 'config.toml'),
+                       ('OFFERPATH_CONTROL_ROOT', root / 'control')):
+        if not os.environ.get(name):
+            monkeypatch.setenv(name, str(path))

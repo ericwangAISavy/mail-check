@@ -12,6 +12,10 @@ import httpx
 from ..outlook_auth import acquire_token, CALENDAR_SCOPES, ReconnectRequired
 
 
+# An expired sign-in is retried this often (seconds); only the user can fix it.
+RECONNECT_RETRY = 15 * 60
+
+
 class GraphError(RuntimeError):
     def __init__(self,message,evidence=None):
         super().__init__(message)
@@ -90,6 +94,9 @@ class GraphSubscriptions:
             for kind in ('mail', 'calendar'):
                 key = (account.id, kind)
                 if self._deferred.get(key, 0) > time.time():
+                    if self._errors.get(key, {}).get('reason') == 'reconnect_required':
+                        # Already reported; the Accounts page shows the reconnect prompt.
+                        continue
                     failures.append(self._errors.get(key,dict(reason='retry_deferred',workspace=self.workspace_id,account_id=account.id,kind=kind)))
                     continue
                 row = existing.get((account.id, kind))
@@ -129,6 +136,9 @@ class GraphSubscriptions:
                             except ValueError:
                                 delay = 60
                             self._deferred[key] = time.time() + delay
+                    if isinstance(exc, ReconnectRequired):
+                        # Only the user can fix an expired sign-in: try again every 15 minutes, not every minute.
+                        self._deferred[key] = time.time() + RECONNECT_RETRY
                     note(exc,account.id,kind,'renew' if row else 'create')
         if failures:
             raise_failures()

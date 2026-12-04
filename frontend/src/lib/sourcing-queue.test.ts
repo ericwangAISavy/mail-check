@@ -21,7 +21,7 @@ function sheet(rows: [string | null, boolean, number | null][]): Snapshot {
     properties: { gridProperties: { rowCount: rows.length + 1, columnCount: 3 } },
   }
 }
-const queue = (status: "todo" | "completed" | "expired" | "all", focus: "new" | "carryover" | "expiring" | null = null) => ({ ...defaultView, queue: { status, focus, now: NOW, dayStart: DAY_START } })
+const queue = (status: "todo" | "completed" | "expired" | "all", focus: "new" | "carryover" | "expiring" | null = null, onlyOnePage = false) => ({ ...defaultView, queue: { status, focus, onlyOnePage, now: NOW, dayStart: DAY_START } })
 const names = (snapshot: Snapshot, rows: number[]) => rows.filter(r => r > 0).map(r => String(snapshot.rows[r][0].value)).filter(Boolean)
 
 const fixture = sheet([
@@ -33,8 +33,10 @@ const fixture = sheet([
   [null, false, null],                                                // blank input row
 ])
 
-it("keeps unfinished jobs from earlier days in To do, oldest and expiring first", () => {
-  expect(names(fixture, visibleRows(fixture, [], queue("todo")))).toEqual(["Expiring", "Yesterday", "Today"])
+it("keeps unfinished jobs from earlier days in To do, newest updated first", () => {
+  expect(names(fixture, visibleRows(fixture, [], queue("todo")))).toEqual(["Today", "Yesterday", "Expiring"])
+  const updated = {...fixture, row_link_updated:[null, null, (NOW - 1000) / 1000]}
+  expect(names(updated, visibleRows(updated, [], queue("todo")))[0]).toBe("Yesterday")
 })
 
 it("sorts by exact availability and keeps missing stamps last in both directions", () => {
@@ -52,10 +54,25 @@ it("separates completed, expired and all history", () => {
 
 it("counts To do as New today plus Carryover, with Expiring soon inside To do", () => {
   const counts = queueCounts(fixture, [], NOW, DAY_START)
-  expect(counts).toEqual({ todo: 3, new_today: 1, carryover: 2, expiring: 1, completed: 1, expired: 1, all: 5 })
+  expect(counts).toEqual({ todo: 3, new_today: 1, carryover: 2, expiring: 1, one_page: 0, completed: 1, expired: 1, all: 5 })
   expect(names(fixture, visibleRows(fixture, [], queue("todo", "new")))).toEqual(["Today"])
-  expect(names(fixture, visibleRows(fixture, [], queue("todo", "carryover")))).toEqual(["Expiring", "Yesterday"])
+  expect(names(fixture, visibleRows(fixture, [], queue("todo", "carryover")))).toEqual(["Yesterday", "Expiring"])
   expect(names(fixture, visibleRows(fixture, [], queue("todo", "expiring")))).toEqual(["Expiring"])
+})
+
+it("counts and shows only pending one-page links, including draft edits", () => {
+  const changes = [
+    { row: 1, col: 1, value: "https://boards.greenhouse.io/jobs/1" },
+    { row: 2, col: 1, value: "https://jobs.ashbyhq.com/example/2" },
+    { row: 3, col: 1, value: "https://greenhouse.io.example.test/3" },
+    { row: 4, col: 1, value: "https://greenhouse.io/jobs/4" },
+    { row: 5, col: 1, value: "https://ashbyhq.com/example/5" },
+  ]
+  expect(queueCounts(fixture, changes, NOW, DAY_START).one_page).toBe(2)
+  expect(visibleRows(fixture, changes, queue("todo", null, true))).toEqual([0, 1, 2])
+  expect(visibleRows(fixture, changes, queue("todo", "new", true))).toEqual([0, 1])
+  expect(visibleRows(fixture, changes, queue("todo", "carryover", true))).toEqual([0, 2])
+  expect(visibleRows(fixture, changes, queue("todo", "expiring", true))).toEqual([0])
 })
 
 it("moves a job to Completed the moment it is checked, before saving", () => {

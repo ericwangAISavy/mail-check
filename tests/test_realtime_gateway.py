@@ -93,6 +93,7 @@ def test_revocation_during_redis_read_prevents_changed_frames():
 
 
 def test_concurrent_sse_setup_reserves_workspace_capacity_before_redis_io(system, monkeypatch):
+    pytest.importorskip('redis')  # the optional "realtime" extra
     from starlette.requests import Request
     from fastapi import HTTPException
     app, _, _=system

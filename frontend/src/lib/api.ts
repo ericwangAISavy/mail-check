@@ -128,7 +128,7 @@ export const api = {
     return result
   },
   session: (signal?: AbortSignal) => request<Session>("/api/auth/session", { signal }),
-  login: (role: "admin" | "bidder", password: string, bidder_id?: number, username="owner") => request<Session>("/api/auth/login", { method: "POST", body: JSON.stringify({ role, password, username, ...(role==="bidder"?{bidder_id}: {}) }) }),
+  login: (username: string, password: string) => request<Session>("/api/auth/login", { method: "POST", body: JSON.stringify({ username, password }) }),
   dashboardAccounts: (signal?: AbortSignal) => request<{ accounts: { label: string }[]; bidders?: { id: number; name: string }[] }>("/api/dashboard/accounts", { signal }),
   bootstrap: (signal?: AbortSignal) => request<Bootstrap>("/api/bootstrap?include_counts=false", { signal }),
   applicationsToday: (signal?: AbortSignal) => request<{applications_today:number}>("/api/applications/today", { signal }),

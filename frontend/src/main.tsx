@@ -1,5 +1,6 @@
 import { clearAssetRecoveryMarker } from "@/lib/asset-recovery"
 import { initAppearance } from "@/lib/appearance"
+import { installSectionScroll } from "@/lib/section-scroll"
 import "@fontsource-variable/geist/wght.css"
 import "./index.css"
 import "./cyber.css"
@@ -26,6 +27,7 @@ import "./design/menus.css"
 import "./design/bidder-management.css"
 import "./design/sourcing-table.css"
 import "./design/operational-dashboard.css"
+import "./design/bidder-settings.css"
 import "./components/sidebar-navigation.css"
 import "./design/calendar-account-colors.css"
 import React from "react"
@@ -53,6 +55,7 @@ const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 15
 
 // Match the sign-in screen to this device's saved mode before the workspace mounts.
 // A person's own theme is applied once their session is known.
+installSectionScroll()
 initAppearance()
 
 ReactDOM.createRoot(document.getElementById("root")!).render(

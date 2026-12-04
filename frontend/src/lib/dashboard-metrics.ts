@@ -9,10 +9,9 @@ export type InterviewSummary = Summary & { scheduled: number; so_far: number; pr
 export type RateValue = { value: number; hits: number; base: number } | null
 export type ProfileMetric = "interviews" | "applications" | "rejections" | "interview_rate" | "rejection_rate"
 export type Bucket = { start: string; partial: boolean; replies_partial?: boolean }
-export type ProfileSeries = {
-  id: number; label: string; email: string; color: number
-  points: { interviews: (number | null)[]; applications: (number | null)[]; rejections: (number | null)[]; interview_rate: RateValue[]; rejection_rate: RateValue[] }
-}
+export type ProfilePoints = { interviews: (number | null)[]; applications: (number | null)[]; rejections: (number | null)[]; interview_rate: RateValue[]; rejection_rate: RateValue[] }
+/** ``points`` are weekly values, ``daily`` the same metrics per day. */
+export type ProfileSeries = { id: number; label: string; email: string; color: number; points: ProfilePoints; daily: ProfilePoints }
 export type RateAvailability = { available: boolean; reason: string | null; emails: number; matched: number; share: number | null }
 export type BidderPoint = { carryover: number; new: number; available: number; completed: number; expired: number; remaining: number; completion_rate: number | null; checked: number } | null
 export type WorkloadPoint = { new: number | null; checked: number | null; backlog: number | null; expired: number | null }
@@ -22,8 +21,8 @@ export type DashboardMetrics = {
   as_of: string; timezone: string; today: string
   range: { weeks: number | null; start: string; end: string }
   summaries: { week_start: string; week_end: string; applications: ApplicationSummary; interviews: InterviewSummary }
-  profiles: { weeks: Bucket[]; series: ProfileSeries[]; rates: Record<"interview_rate" | "rejection_rate", RateAvailability>; cohort_days: number; mature_through: string; replies_since: string | null }
-  bidders: Record<Grain, { buckets: Bucket[]; series: { id: number; name: string; points: BidderPoint[] }[]; workload: WorkloadPoint[] }> & { history_since: string | null }
+  profiles: { weeks: Bucket[]; days: Bucket[]; series: ProfileSeries[]; total: { points: ProfilePoints; daily: ProfilePoints }; rates: Record<"interview_rate" | "rejection_rate", RateAvailability>; cohort_days: number; mature_through: string; replies_since: string | null }
+  bidders: Record<Grain, { buckets: Bucket[]; series: { id: number; name: string; points: BidderPoint[] }[]; total: BidderPoint[]; workload: WorkloadPoint[] }> & { history_since: string | null }
   attention: AttentionItem[]
   payments: { week_start: string; week_end: string; currency: string; gross_cents: number; deductions_cents: number; net_payable_cents: number; recorded_cents: number; outstanding_cents: number | null; reconciled: boolean; week_ended: boolean; missing_rates: string[]; checked: number; bidders: number }
 }

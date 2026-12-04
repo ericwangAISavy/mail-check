@@ -138,17 +138,17 @@ export default function SourcingEditor({
   // The work queue opens on To do across all days; a day is only a history filter.
   const [day, setDay] = useState(initialDay ?? "");
   useEffect(() => { onDayChange?.(day); }, [day, onDayChange]);
-  const [status, setStatus] = useState<QueueStatus>(initialDay ? "all" : "todo"),
-    [focus, setFocus] = useState<QueueFocus | null>(null),
+  const [status, setStatus] = usePageState<QueueStatus>("/sourcing", `tab:${tab.id}:queue-status`, initialDay ? "all" : "todo", value => ["todo","completed","expired","all"].includes(value)),
+    [focus, setFocus] = useState<QueueFocus | null>(null), [onlyOnePage, setOnlyOnePage] = useState(false),
     [reverse, setReverse] = useState(false),
     [ageOrder, setAgeOrder] = useState<JobAgeOrder>(),
     [now, setNow] = useState(() => serverNow());
   // Jobs completed while viewing To do stay in place until the view changes, so rows do not jump.
   const [completedHere, setCompletedHere] = useState<ReadonlySet<string>>(() => new Set());
-  useEffect(() => { setCompletedHere(new Set()); }, [status, focus, day]);
+  useEffect(() => { setCompletedHere(new Set()); }, [status, focus, onlyOnePage, day]);
   const dayStart = useMemo(() => chicagoDayStart(now), [now]);
   const scope = day || "all";
-  const scopedView = useMemo(() => ({ ...view, day, queue: { status, focus, now, dayStart, keep: completedHere, reverse, ageOrder } }), [view, day, status, focus, now, dayStart, completedHere, reverse, ageOrder]);
+  const scopedView = useMemo(() => ({ ...view, day, queue: { status, focus, onlyOnePage, now, dayStart, keep: completedHere, reverse, ageOrder } }), [view, day, status, focus, onlyOnePage, now, dayStart, completedHere, reverse, ageOrder]);
   const [assignOpen, setAssignOpen] = useState(false),
     [assignDay, setAssignDay] = useState(chicagoDay());
   const assignContext = useRef<{ revision: string; ids: string[] } | null>(
@@ -610,6 +610,8 @@ export default function SourcingEditor({
     await execute(async () => {
       const result = await api.post<Snapshot>(`/api/sourcing/tabs/${tab.id}/verify`, payload);
       void client.invalidateQueries({queryKey: ["payments"]});
+      void client.invalidateQueries({queryKey: ["bootstrap"], exact: true});
+      void client.invalidateQueries({queryKey: ["dashboard"]});
       return result;
     });
   };
@@ -960,7 +962,7 @@ export default function SourcingEditor({
       {exportError && <p role="alert" className="inline-error">{exportError}</p>}
       {rowDeleteNotice && <p role="status" className="form-hint">{rowDeleteNotice}</p>}
       {snapshot && counts && (
-        <SourcingQueueBar counts={counts} status={status} focus={focus} reverse={reverse} ageOrder={ageOrder}
+        <SourcingQueueBar counts={counts} status={status} focus={focus} onlyOnePage={onlyOnePage} onOnlyOnePage={setOnlyOnePage} reverse={reverse} ageOrder={ageOrder}
           onStatus={value => { setStatus(value); setFocus(null); setReverse(false); setAgeOrder(undefined); }} onFocus={setFocus}
           onReverse={value => { setAgeOrder(undefined); setReverse(ageOrder ? false : value); }} end={queueEnd} below={queueBelow} />
       )}
@@ -999,8 +1001,8 @@ export default function SourcingEditor({
         </div>
       )}
       {snapshot && counts && !fullToolbar && <p className="sourcing-table-foot" aria-live="polite">
-        <span>{selection.rows.length > 1 && <strong>{selection.rows.length.toLocaleString()} selected</strong>}{!day && !focus && !view.find.trim() && !view.filter ? `${counts[status].toLocaleString()} ${status === "todo" ? "pending" : status === "all" ? "" : status} ${counts[status] === 1 ? "job" : "jobs"}`.replace("  ", " ") : ""}</span>
-        <span><ArrowDownUp size={13} aria-hidden="true" />{ageOrder ? `Sorted ${queueOrder(status, reverse, ageOrder).toLowerCase()}` : view.direction !== "none" ? "Sorted by column" : status === "todo" && !reverse ? "Sorted by priority" : `Sorted ${queueOrder(status, reverse).toLowerCase()}`}</span>
+        <span>{selection.rows.length > 1 && <strong>{selection.rows.length.toLocaleString()} selected</strong>}{!day && !focus && !(status === "todo" && onlyOnePage) && !view.find.trim() && !view.filter ? `${counts[status].toLocaleString()} ${status === "todo" ? "pending" : status === "all" ? "" : status} ${counts[status] === 1 ? "job" : "jobs"}`.replace("  ", " ") : ""}</span>
+        <span><ArrowDownUp size={13} aria-hidden="true" />{ageOrder ? `Sorted ${queueOrder(reverse, ageOrder).toLowerCase()}` : view.direction !== "none" ? "Sorted by column" : `Sorted ${queueOrder(reverse).toLowerCase()}`}</span>
       </p>}
       {snapshot && (
         <>

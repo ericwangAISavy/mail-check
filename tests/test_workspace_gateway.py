@@ -4,6 +4,7 @@ from unittest.mock import patch
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from mailcheck.bidder_access import BidderAccess
 from mailcheck.control_store import ControlStore
 from mailcheck.web.auth import AuthStore
 from mailcheck.web.gateway import create_gateway
@@ -34,6 +35,37 @@ def login(client,username='owner',password='owner-password-123'):
     session=response.json()
     client.headers['x-offerpath-workspace']=session['workspace_id']
     return session
+
+
+def test_sign_in_without_a_role_resolves_admin_and_bidder_usernames(system):
+    app, store, _ = system
+    BidderAccess(store).configure(store.owner_token, 'legacy', 1, 'Dany', password='bidder-password-123')
+    with TestClient(app) as client:
+        response = client.post('/api/auth/login', json={'username':'owner', 'password':'owner-password-123'})
+        assert response.status_code == 200
+        assert response.json()['role'] == 'admin'
+        response = client.post('/api/auth/login', json={'username':' dAnY ', 'password':'bidder-password-123'})
+        assert response.status_code == 200
+        assert response.json()['role'] == 'bidder'
+        assert response.json()['bidder_id'] == 1
+
+
+def test_role_free_sign_in_accepts_bidder_credentials_for_a_shared_username(system):
+    app, store, _ = system
+    store.create_admin(store.owner_token, 'sam', 'Sam workspace', 'admin-password-123')
+    BidderAccess(store).configure(store.owner_token, 'legacy', 1, 'Sam', password='bidder-password-123')
+    with TestClient(app) as client:
+        response = client.post('/api/auth/login', json={'username':'sam', 'password':'bidder-password-123'})
+        assert response.status_code == 200
+        assert response.json()['role'] == 'bidder'
+        assert response.json()['workspace_id'] == 'legacy'
+        client.cookies.clear()
+        response = client.post('/api/auth/login', json={'username':'sam', 'password':'admin-password-123'})
+        assert response.status_code == 200
+        assert response.json()['role'] == 'admin'
+        client.cookies.clear()
+        response = client.post('/api/auth/login', json={'username':'sam', 'password':'wrong'})
+        assert response.status_code == 401
 
 
 def test_owner_admin_provisioning_and_opt_in_bidder_auth(system):
