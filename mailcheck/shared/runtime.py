@@ -29,6 +29,7 @@ from .state import JobState, OperationLock, RuntimeStateUnavailable, account_lea
 
 log = logging.getLogger(__name__)
 _SEEN_READ_WARNINGS: set = set()
+_SEEN_READ_WARNINGS_LIMIT = 4096
 
 
 _NETWORK_ERRORS = {'gaierror','ConnectionError','ConnectionResetError','ConnectionRefusedError','ConnectionAbortedError',
@@ -204,8 +205,12 @@ class WorkspaceOperations(Runtime):
                 for warning in read_errors:
                     # The same pending reconnect repeats on every run; say it once, keep the rest at debug.
                     # (It stays visible on the account in the app.)
-                    first = (account_id, warning) not in _SEEN_READ_WARNINGS
-                    _SEEN_READ_WARNINGS.add((account_id, warning))
+                    # Account ids repeat across workspaces in a shared process.
+                    key = (self.workspace_id, account_id, warning)
+                    first = key not in _SEEN_READ_WARNINGS
+                    if first and len(_SEEN_READ_WARNINGS) >= _SEEN_READ_WARNINGS_LIMIT:
+                        _SEEN_READ_WARNINGS.clear()  # bounded; worst case a warning repeats once
+                    _SEEN_READ_WARNINGS.add(key)
                     logging.getLogger(__name__).log(logging.WARNING if first else logging.DEBUG, warning)
                 storage.set_status(conn,account_id,error="\n".join(read_errors),last_sync=time.time())
                 pending = self._pending_work(conn,account)

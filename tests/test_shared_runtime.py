@@ -261,3 +261,41 @@ def test_mail_window_does_not_hide_checkpoint_permission_errors(tmp_path):
     path.read_text.side_effect = PermissionError('checkpoint unavailable')
     with pytest.raises(PermissionError):
         mail_collection_since(path,'same',datetime.now(timezone.utc),7)
+
+
+def test_read_warning_is_reported_once_per_workspace_account(tmp_path,monkeypatch,caplog):
+    """F-05: shared job processes serve every workspace; account ids repeat across them."""
+    import logging
+    from mailcheck import db
+    from mailcheck.realtime import storage
+    from mailcheck.shared import runtime
+    from mailcheck.shared.runtime import WorkspaceOperations
+    from mailcheck.workspaces import WorkspaceContext,bind_workspace
+    from tests.test_realtime_runtime import message
+    monkeypatch.setattr(runtime,'_SEEN_READ_WARNINGS',type(runtime._SEEN_READ_WARNINGS)())
+    contexts=[]
+    for wid in ('a'*32,'b'*32):
+        root=tmp_path/wid
+        (root/'data').mkdir(parents=True)
+        (root/'workspace.id').write_text(wid)
+        with db.session(root/'data'/'mailcheck.db') as conn:
+            aid=db.add_account(conn,label='primary',email='person@example.com')
+            storage.set_account(conn,aid,True)
+        assert aid==1
+        contexts.append(WorkspaceContext.from_record({'id':wid,'root':str(root)},
+            (tmp_path/'config.toml',tmp_path/'legacy.db',tmp_path/'auth'),tmp_path/'control'))
+    monkeypatch.setattr('mailcheck.shared.runtime.pipeline.fetch_account',lambda *args:[message(1)])
+    monkeypatch.setattr('mailcheck.shared.runtime.prefilter.apply',lambda *args:None)
+    monkeypatch.setattr('mailcheck.shared.runtime.read_marking.drain',lambda *args:['Reconnect Outlook to mark mail read.'])
+    caplog.set_level(logging.DEBUG,logger='mailcheck.shared.runtime')
+    def collect(context):
+        with bind_workspace(context):
+            operation=WorkspaceOperations(context,'amqp://test')
+            monkeypatch.setattr(operation.broker,'enqueue',lambda *args,**kwargs:None)
+            operation.collect_mail(1)
+    def warnings():
+        return [r.levelno for r in caplog.records if r.getMessage()=='Reconnect Outlook to mark mail read.']
+    collect(contexts[0]);collect(contexts[0])
+    assert warnings()==[logging.WARNING,logging.DEBUG]
+    collect(contexts[1])
+    assert warnings()[-1]==logging.WARNING
