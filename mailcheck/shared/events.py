@@ -118,20 +118,29 @@ class GatewaySubscriber:
                         pass
 
 
+def _unauthorized_frame(state):
+    """``authorized()`` is True, False (revoked) or None (could not be checked)."""
+    if state is None:
+        # Busy or slow session storage is not a sign-out. End this stream and
+        # let the client reconnect through the normal authenticated request.
+        return 'event: degraded\ndata: {}\n\n'
+    return None if state else 'event: session-ended\ndata: {}\n\n'
+
+
 async def event_frames(queue, authorized):
     yield 'retry: 3000\nevent: resync\ndata: {}\n\n'
     heartbeat = time.monotonic()
     while True:
-        if not await authorized():
-            yield 'event: session-ended\ndata: {}\n\n'
+        if frame := _unauthorized_frame(await authorized()):
+            yield frame
             return
         try:
             event = await asyncio.wait_for(queue.get(), 1)
         except TimeoutError:
             event = None
         if event:
-            if not await authorized():
-                yield 'event: session-ended\ndata: {}\n\n'
+            if frame := _unauthorized_frame(await authorized()):
+                yield frame
                 return
             yield f'event: {"resync" if event == "resync" else "changed"}\ndata: {{}}\n\n'
         if time.monotonic() - heartbeat >= 10:
@@ -221,10 +230,12 @@ def install(app, store, identity_for, cookie_name, *, amqp_url, subscriber=None)
             try:
                 async with asyncio.timeout(1):
                     current = await asyncio.to_thread(identity_for, token)
-                return bool(current and not current.get('must_change_password') and original == tuple(
-                    current.get(key) for key in ('role', 'user_id', 'bidder_id', 'workspace_id')))
             except Exception:
-                return False
+                # Unknown, not revoked: the stream degrades and the client
+                # reconnects; the reconnect itself is authenticated normally.
+                return None
+            return bool(current and not current.get('must_change_password') and original == tuple(
+                current.get(key) for key in ('role', 'user_id', 'bidder_id', 'workspace_id')))
         async def cleanup():
             subscriber.unsubscribe(workspace, queue)
         return EventResponse(event_frames(queue, authorized), cleanup)

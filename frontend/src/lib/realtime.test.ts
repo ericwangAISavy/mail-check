@@ -60,6 +60,22 @@ it('revalidates authentication when the server ends a session stream',async()=>{
   stop()
 })
 
+it('reconnects without ending the session when the server cannot verify it',async()=>{
+  // The gateway sends "degraded" when session storage is busy (F-02); only
+  // "session-ended" may stop live updates.
+  vi.stubGlobal('EventSource', Stream)
+  vi.stubGlobal('fetch',vi.fn(async()=>new Response('{"configured":true}',{headers:{'Content-Type':'application/json'}})))
+  setWorkspaceIdentity('legacy','owner')
+  const ended=vi.fn()
+  const stop=connectRealtime('legacy',vi.fn(),ended)
+  await vi.waitFor(()=>expect(Stream.all).toHaveLength(1))
+  Stream.all[0].emit('degraded')
+  expect(Stream.all[0].close).toHaveBeenCalled()
+  await vi.waitFor(()=>expect(Stream.all).toHaveLength(2),{timeout:3000})
+  expect(ended).not.toHaveBeenCalled()
+  stop()
+})
+
 it('refreshes an open read-only sourcing sheet after a committed realtime update',async()=>{
   vi.stubGlobal('EventSource',Stream)
   let company='Acme'

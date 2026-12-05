@@ -1,5 +1,7 @@
 import asyncio
 
+import pytest
+
 from mailcheck.shared.events import GatewaySubscriber, event_frames
 
 
@@ -185,3 +187,53 @@ def test_hook_skips_disabled_workspace_but_keeps_registry_errors(tmp_path, monke
     assert recorded == ['active']
     failure[0] = sqlite3.OperationalError('unavailable')
     assert client.post('/hooks/microsoft', json=body).status_code == 503
+
+
+def test_transient_authorization_failure_degrades_instead_of_ending_session():
+    """F-02: an unknown authorization result asks the client to reconnect; only a revocation ends the session."""
+    async def check():
+        queue = asyncio.Queue()
+        await queue.put('changed')
+        results = iter([None])
+        async def authorized():
+            return next(results)
+        stream = event_frames(queue, authorized)
+        assert 'event: resync' in await anext(stream)
+        assert 'event: degraded' in await anext(stream)
+        try:
+            await anext(stream)
+            assert False, 'stream continued after an unverifiable session'
+        except StopAsyncIteration:
+            pass
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize('lookup, expected, unexpected', [
+    ('locked', 'event: degraded', 'event: session-ended'),
+    ('revoked', 'event: session-ended', 'event: degraded'),
+])
+def test_event_route_lookup_timeout_is_not_a_revocation(tmp_path, monkeypatch, lookup, expected, unexpected):
+    """F-02: a busy session store must not be reported to the browser as a sign-out."""
+    import sqlite3
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from types import SimpleNamespace
+    from mailcheck.shared import events
+    monkeypatch.setattr(events, 'ReadOnlyRegistry', lambda path: None)
+    identity = {'workspace_id': 'a', 'role': 'admin', 'user_id': 1, 'bidder_id': None}
+    app = FastAPI()
+    @app.middleware('http')
+    async def authenticate(request, call_next):
+        request.state.identity = identity
+        return await call_next(request)
+    def identity_for(token):
+        if lookup == 'locked':
+            raise sqlite3.OperationalError('database is locked')
+        return None
+    events.install(app, SimpleNamespace(root=tmp_path), identity_for, 'session',
+                   amqp_url='amqp://unused', subscriber=GatewaySubscriber('amqp://unused'))
+    with TestClient(app) as client:
+        with client.stream('GET', '/api/realtime/events?workspace=a') as response:
+            assert response.status_code == 200
+            body = ''.join(response.iter_text())
+    assert expected in body and unexpected not in body
