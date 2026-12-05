@@ -12,9 +12,9 @@ gateway and API boundary. The review found **no P0**. It found **two P1s, both f
 account keys forever (F-01), and a slow session lookup permanently froze every tab's live updates (F-02). Two P2s were
 also fixed (112 broker RPCs per short-lived publish, and the raw session cookie at rest in dispatch receipts), along with
 one P3, a characterization test, and a baseline flaky test. Conditions before merge: (1) the owner locks down the local RabbitMQ
-listener (F-11, currently `0.0.0.0` with plaintext AMQP and the management UI), and (2) a decision on proposal P-01
-(hung-job recovery, F-07), which is the largest remaining reliability gap. Every fix was verified only against test doubles;
-there was no real RabbitMQ run (no credentials).
+listener (F-11, currently `0.0.0.0` with plaintext AMQP and the management UI), and (2) choosing and enabling a hang
+ceiling for proposal P-01 (hung-job recovery, F-07). P-01 was approved and implemented in 3.64.0, but it is opt-in through
+`OFFERPATH_JOB_HANG_SECONDS` and is off until set. Every fix was verified only against test doubles; there was no real RabbitMQ run (no credentials).
 
 ## Fixed
 
@@ -26,9 +26,10 @@ there was no real RabbitMQ run (no credentials).
 | F-04 | P2 | Dispatch receipts store `token_hash`, never the session cookie; workers validate by hash; legacy receipts still work | `396caba4` | `test_manual_receipt_never_stores_the_session_token`, `test_receipt_queued_before_upgrade_still_validates_its_session`, `test_dispatch_can_be_validated_by_session_hash_without_the_token` | Raw cookie absent from the receipt (asserted) |
 | F-05 | P3 | Read-warning dedupe keyed by workspace and bounded | `93d86e24` | `test_read_warning_is_reported_once_per_workspace_account` | Workspace B's first warning: DEBUG → WARNING |
 | F-06 | P3 | Restart budget and back-off now covered (test-only) | `e1e1c38b` | `test_shared_spawn_budget_backs_off_then_blocks_then_recovers` | n/a |
+| F-07 | P2 | P-01: a job worker past `OFFERPATH_JOB_HANG_SECONDS` (operation age or poll age) fails readiness and is replaced; job drains are bounded (30 s after failed probes, otherwise the ceiling), then the worker is killed. Opt-in | `3d8a665e` | `test_hung_consumer_or_operation_fails_readiness_only_when_recovery_is_enabled`, `test_hang_ceiling_is_opt_in_and_rejects_unsafe_values`, `test_hung_job_worker_is_killed_after_a_short_grace_when_health_recovery_stops_it`, `test_job_shutdown_drain_is_bounded_by_the_hang_ceiling`, `test_job_drain_waits_indefinitely_when_hang_recovery_is_off` | Before: a hung job held its lane and shutdown forever. After, when enabled: replaced within the ceiling + about 15 s of probes + 30 s grace |
 | F-16 | P3 | Baseline flaky test: Outlook reconnect test now waits for the sign-in thread, not its state (test-only) | `085864c7` | the test itself; slow-drain probe fails before and passes after | Flaky in 1/3 baseline runs → 0/3 final |
 
-Release: `285e3742` OfferPath **3.63.2** (`tools/release.py patch`), with regenerated `frontend_dist`, as `AGENTS.md` requires.
+Release: `285e3742` OfferPath **3.63.2** (`tools/release.py patch`), and OfferPath **3.64.0** (`tools/release.py minor`, opt-in hung-job recovery), each with regenerated `frontend_dist`, as `AGENTS.md` requires.
 Review artifacts: `e30e3716` plus the final review-docs commit.
 
 ## Open P0/P1 not fixed
@@ -37,9 +38,11 @@ None. Open P2 items are listed under proposals and owner actions.
 
 ## Architecture proposals awaiting approval (not started)
 
+P-01 was approved and is implemented (see Fixed, F-07).
+
+
 | ID | Finding | Proposal | Key trade-off |
 |---|---|---|---|
-| P-01 | F-07 (P2) hung job never recovered; health never fails on stall | `/_internal/ready` → 503 on `consumer_stalled`, or on an operation over a hard ceiling; drain timeout then kill | Must exceed the longest legitimate scheduled check; relies on idempotency of interrupted operations |
 | P-02 | F-08 (P2) model-lane head-of-line blocking, no per-workspace fairness | Split interactive (manual) from background (scheduled, classify) model processes; optional per-workspace round-robin | Changes queue topology and process counts |
 | P-03 | F-09 (P3) failover herds onto `sorted(healthy)[0]` | Rendezvous hashing | Changes slot assignment; device sign-in state moves once |
 | P-04 | F-10 (P2, unverified) orphaned job worker burns its replacement's restart budget | Distinct exit code for "predecessor still holds slot lock", not counted against the budget | New pool/child exit contract |
@@ -91,6 +94,7 @@ Deferred: F-14 (log `dispatch_id` at the gateway for correlation). Won't fix now
   workspaces was not measured; there was no memory or CPU profiling of worker processes under load; worker startup and recovery-after-kill time was not measured end to end.
 - **Leakage audit scope**: `mailcheck/shared/*` and the `web/app.py` globals were audited. Other business modules were not exhaustively audited for module-level caches keyed without a workspace.
 - **F-01 duplicates**: a legitimately queued job not claimed for over 1 h (a very deep backlog) is published once more. That's safe by idempotency, but it adds load in an already backlogged system.
+- **P-01 end to end**: readiness, the three-probe rule and the bounded drain are unit-tested with fakes; a real hung worker process being killed and its delivery redelivered by RabbitMQ was not exercised. Killing mid-operation relies on the idempotency already claimed for collection and classification. A job that hangs on every attempt goes to the dead-letter queue after the broker delivery limit.
 - **F-10** was reasoned from code, not reproduced. **F-11**: the broker's users, vhosts and permissions were not inspected.
 - **Legacy Redis SSE route** (`web/realtime_routes.py`) has the same transient-auth pattern as F-02 (5 s timeout). Out of scope, not changed.
 
@@ -98,7 +102,7 @@ Deferred: F-14 (log `dispatch_id` at the gateway for correlation). Won't fix now
 
 1. **Dead-letter growth:** alert on `dead.<kind>` count > 0 rising over 15 min (already collected by `read_rabbit`).
 2. **Stale markers:** count pending markers older than `STALE_MARKER_SECONDS`, and log each republish (F-01 recovery firing means messages were lost).
-3. **Consumer stall:** alert when any job slot reports `consumer_stalled` or `operation_slow` for more than 5 min (evidence exists today; nothing acts on it; see P-01).
+3. **Consumer stall:** alert when any job slot reports `consumer_stalled` or `operation_slow` for more than 5 min. With P-01 enabled, also alert on "did not drain within" and "is hung" in the gateway and worker logs: each one is a killed operation that will be redelivered.
 4. **Queue age, not only depth:** oldest ready message per work queue (needs the management API or a timestamp in telemetry).
 5. **Restart budget exhaustion:** alert on "restart limit reached" in the gateway log, or a counter in `errors[slot]`.
 6. **SSE degraded rate:** count `degraded` frames per minute; a sustained rate means session storage contention.

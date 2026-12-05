@@ -1,5 +1,13 @@
 [
   {
+    "version": "3.64.0",
+    "date": "2026-12-05",
+    "title": "Opt-in hung job recovery",
+    "changes": [
+      "Shared job workers can now be replaced automatically when a provider or model call hangs: set OFFERPATH_JOB_HANG_SECONDS (minimum 60) to enable. Off by default; job shutdown drains are also bounded by the same ceiling when enabled."
+    ]
+  },
+  {
     "version": "3.63.2",
     "date": "2026-12-05",
     "title": "Make shared background work more reliable",

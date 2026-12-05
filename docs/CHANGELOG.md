@@ -2,6 +2,12 @@
 
 Generated from releases.json. Use tools/release.py to add a release.
 
+## 3.64.0 — 2026-12-05
+
+Opt-in hung job recovery
+
+- Shared job workers can now be replaced automatically when a provider or model call hangs: set OFFERPATH_JOB_HANG_SECONDS (minimum 60) to enable. Off by default; job shutdown drains are also bounded by the same ceiling when enabled.
+
 ## 3.63.2 — 2026-12-05
 
 Make shared background work more reliable

@@ -21,7 +21,7 @@ concurrency), the frontend tests, and the production build with regenerated `fro
 
 ## Proposals: need approval, not started
 
-### P-01 Recover hung job workers (F-07)
+### P-01 Recover hung job workers (F-07): approved, implemented opt-in in `3d8a665e` (3.64.0)
 - Change: let `/_internal/ready` return 503 when `WorkerProgress` reports `consumer_stalled`, or
   `operation_slow` beyond a hard ceiling (e.g. 2× `slow_seconds`). Give `SharedPool.stop` a drain
   timeout that falls back to kill.
