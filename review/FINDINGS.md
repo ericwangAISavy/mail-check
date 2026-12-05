@@ -33,9 +33,9 @@ is fixed gets a committed regression test that fails before the fix.
   of a job that was only slow, not lost, is safe: operations are idempotent, and `complete_unique`
   ignores ids that don't match the marker (existing behaviour).
 - Verification: `test_lost_confirmed_job_is_republished_with_same_identity_once_stale`,
-  `test_claimed_job_refreshes_only_its_own_marker` (broker), `test_consumer_refreshes_marker_when_it_claims_a_job` (consumer);
+  `test_claimed_job_refreshes_only_its_own_marker` (broker), `test_consumer_refreshes_marker_when_it_claims_a_job` (consumer), `test_manual_jobs_have_no_pending_marker_to_refresh`;
   the existing `test_reconciliation_does_not_rewrite_an_unchanged_marker` must stay green.
-- Status: open
+- Status: fixed (`cb902fbe`)
 
 ### F-02 One slow session lookup permanently disconnects a tab's live updates
 - Dimension: reliability
@@ -58,8 +58,9 @@ is fixed gets a committed regression test that fails before the fix.
   `degraded` by reconnecting with backoff (`realtime.ts:L59`), and reconnection goes through the
   normal middleware auth path.
 - Verification: `test_transient_authorization_failure_degrades_instead_of_ending_session` (frames)
-  and `test_event_route_lookup_timeout_is_not_a_revocation` (route-level, real `install`).
-- Status: open
+  and `test_event_route_lookup_timeout_is_not_a_revocation[locked|revoked]` (route-level, real `install`).
+  Client contract pinned by `realtime.test.ts`: "reconnects without ending the session when the server cannot verify it".
+- Status: fixed (`ea3fe40f`)
 - Related: the legacy Redis route `web/realtime_routes.py:L19-L33`, `L161-L168` has the same pattern
   with a 5 s timeout. It is out of this branch's scope; noted for follow-up.
 
@@ -80,7 +81,7 @@ is fixed gets a committed regression test that fails before the fix.
   repairs a deleted queue or exchange the same way as before.
 - Verification: `test_topology_is_declared_once_per_process_and_redeclared_after_failure`, plus
   before and after benchmark numbers.
-- Status: open
+- Status: fixed (`60d4cb33`). Benchmark: RPCs per short-lived enqueue 112 → 3; p50/p95/p99 119.75/123.86/126.99 → 5.18/5.67/6.63 ms; throughput 8.3 → 173.3/s
 
 ### F-04 Manual dispatch receipts store the raw session bearer token on disk
 - Dimension: security
@@ -95,9 +96,10 @@ is fixed gets a committed regression test that fails before the fix.
   hashed-at-rest design of `control.db` exists to prevent exactly this.
 - Fix (local): store `token_hash` and validate by hash (`ControlStore.validate_dispatch_hash`). Keep
   reading legacy receipts that hold `token`, so jobs queued before an upgrade still run.
-- Verification: `test_manual_receipt_never_stores_the_session_token`, and the existing manual
-  lifecycle and gateway tests stay green.
-- Status: open
+- Verification: `test_manual_receipt_never_stores_the_session_token`, `test_receipt_queued_before_upgrade_still_validates_its_session`
+  (`test_shared_manual_lifecycle.py`), `test_dispatch_can_be_validated_by_session_hash_without_the_token` (`test_control_store.py`).
+  The existing manual lifecycle and gateway tests stay green.
+- Status: fixed (`396caba4`)
 
 ### F-05 Read-warning de-duplication is shared across workspaces and unbounded
 - Dimension: stability / operability (cross-workspace leakage)
@@ -113,7 +115,7 @@ is fixed gets a committed regression test that fails before the fix.
   process lifetime.
 - Fix (local): key by `(workspace_id, account_id, warning)` and bound the set.
 - Verification: `test_read_warning_is_reported_once_per_workspace_account`.
-- Status: open
+- Status: fixed (`93d86e24`)
 
 ### F-06 Restart budget and backoff for shared processes are untested
 - Dimension: test-gap
@@ -123,7 +125,7 @@ is fixed gets a committed regression test that fails before the fix.
   budget and the 10·2^(n-1) s backoff have no test.
 - Fix: add tests for the budget and the window reset. Test-only; no runtime change.
 - Verification: `test_shared_spawn_budget_backs_off_then_blocks_then_recovers`.
-- Status: open
+- Status: fixed (`e1e1c38b`, test-only)
 
 ### F-07 A hung job is never recovered; job-worker health never fails on stall
 - Dimension: reliability
@@ -256,7 +258,7 @@ is fixed gets a committed regression test that fails before the fix.
 - Fix: the test waits for the sign-in thread to finish (it captures the thread it starts) before it returns.
   This fixes synchronization, not a retry. No app change: draining after `connected` is intended.
 - Verification: the same 0.5 s slow-drain probe passes after the fix. The test passes 3 full-suite runs.
-- Status: open
+- Status: fixed (`085864c7`, test-only)
 
 ---
 

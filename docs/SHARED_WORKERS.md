@@ -148,6 +148,13 @@ Pending RabbitMQ hints can remain in the dedicated vhost; they are not a replace
 for application data. Restore the desired existing schedules explicitly. Do not
 start legacy mode while shared children are still draining.
 
+If the vhost is reset or a work/retry queue is purged, the per-account markers under
+`control_root/shared-runtime/<workspace>/pending/` still name the lost jobs. Since
+3.63.2 a confirmed marker that no consumer has claimed for one hour is published
+again under the same job identity, so collection resumes on its own; you do not need
+to delete the folder. (A consumer refreshes the marker each time it claims the job, so
+live or retrying work is never republished.)
+
 ## Verification
 
 Use a dedicated disposable RabbitMQ vhost/service:
