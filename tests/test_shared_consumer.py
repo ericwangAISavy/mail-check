@@ -141,3 +141,33 @@ def test_calendar_sign_in_failure_is_typed_for_the_worker():
     from mailcheck.shared import runtime
     assert runtime._needs_reconnect(NeedsReconnect('expired'))
     assert not runtime._needs_reconnect(RuntimeError('Calendar collection unavailable; retrying.'))
+
+
+def test_consumer_refreshes_marker_when_it_claims_a_job(tmp_path,monkeypatch):
+    """F-01: claiming proves the job still exists, so reconciliation must not republish it."""
+    import json
+    from types import SimpleNamespace
+    from mailcheck.shared import runtime
+    from mailcheck.shared.broker import STALE_MARKER_SECONDS
+    job=str(uuid.uuid4())
+    fields=dict(version=1,id=job,workspace_id='legacy',account_id=1,
+                kind='mail',reason='reconcile',attempt=0,payload={},dispatch_id=None)
+    marker=tmp_path/'shared-runtime'/'legacy'/'pending'/'mail-1.json'
+    marker.parent.mkdir(parents=True)
+    old=time.time()-STALE_MARKER_SECONDS-60
+    marker.write_text(json.dumps(dict(id=job,dirty=False,confirmed=True,timestamp=old)))
+    consumer=Consumer(SimpleNamespace(root=tmp_path),(),'amqp://test','collection')
+    seen=[]
+    class Broker:
+        def claim(self,kind):return (7,fields) if kind=='mail' and not seen else None
+        def process_events(self,limit=0):time.sleep(.001)
+        def complete_unique(self,body,root):pass
+        def ack(self,tag):seen.append(tag);consumer.stop.set()
+        def close(self):pass
+    def execute(*args):
+        seen.append(json.loads(marker.read_text())['timestamp'])
+    monkeypatch.setattr(runtime,'RabbitBroker',lambda *args:Broker())
+    monkeypatch.setattr(runtime,'execute_job',execute)
+    consumer.run()
+    assert seen[-1]==7
+    assert seen[0]>old+STALE_MARKER_SECONDS

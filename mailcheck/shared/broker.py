@@ -19,6 +19,11 @@ DEAD_NOTICES_QUEUE = 'offerpath.shared.dead-notices'
 MAX_PENDING_PER_LANE = 16
 MAX_PENDING_PER_WORKSPACE = 2 * MAX_PENDING_PER_LANE
 COLLECTION_KINDS = frozenset({'mail','calendar'})
+MANUAL_KINDS = frozenset({'manual-check', 'manual-reclassify'})
+#: A confirmed marker not refreshed by a claim for this long is presumed lost
+#: (vhost reset, purge) and its job is published again under the same identity.
+#: Longer than the whole retry ladder; a duplicate of a merely slow job is safe.
+STALE_MARKER_SECONDS = 3600
 
 
 class PendingCapacityError(RuntimeError):
@@ -80,6 +85,57 @@ def queue_name(kind):
     if kind not in KINDS:
         raise ValueError('unsupported job kind')
     return f'offerpath.shared.work.{kind}'
+
+
+def _pending_path(kind, account_id, workspace_id, coordination_root):
+    # Validate the complete envelope before using any routing value as a path.
+    validate_envelope(dict(version=1, id=str(uuid.uuid4()), workspace_id=workspace_id,
+        account_id=account_id, kind=kind, reason='reconcile', attempt=0,
+        payload={}, dispatch_id=None))
+    return Path(coordination_root) / workspace_id / 'pending' / f'{kind}-{account_id}.json'
+
+
+def _read_marker(path):
+    try:
+        marker = json.loads(path.read_text())
+    except FileNotFoundError:
+        return None
+    if (not isinstance(marker, dict) or set(marker) != {'id', 'dirty', 'confirmed', 'timestamp'}
+            or type(marker['dirty']) is not bool or type(marker['confirmed']) is not bool
+            or type(marker['timestamp']) not in (int, float)):
+        raise ValueError('invalid pending job marker')
+    _uuid(marker['id'])
+    return marker
+
+
+def _marker_stale(marker, now):
+    # A timestamp in the future (clock change) is as untrustworthy as an old one.
+    return marker['confirmed'] and not 0 <= now - marker['timestamp'] <= STALE_MARKER_SECONDS
+
+
+def touch_pending(fields, coordination_root, *, wait=2.0):
+    """Record that a delivery of this job exists, so reconciliation keeps waiting for it.
+
+    Best effort with a bounded lock wait: the caller is a consumer's connection
+    thread, and a missed refresh can at worst cause one harmless duplicate.
+    Returns whether this job's marker was refreshed.
+    """
+    from .state import OperationLock, atomic_json
+    validate_envelope(fields)
+    if fields['kind'] in MANUAL_KINDS:
+        return False
+    path = _pending_path(fields['kind'], fields['account_id'], fields['workspace_id'], coordination_root)
+    lock = OperationLock(path.with_suffix('.lock'))
+    if not path.exists() or not lock.acquire(True, wait):
+        return False
+    try:
+        marker = _read_marker(path)
+        if marker is None or marker['id'] != fields['id']:
+            return False
+        atomic_json(path, {**marker, 'timestamp': time.time()})
+        return True
+    finally:
+        lock.release()
 
 
 def ensure_topology(channel):
@@ -162,23 +218,9 @@ class RabbitBroker:
         return fields['id']
 
     def _unique_path(self, kind, account_id, workspace_id, coordination_root):
-        # Validate the complete envelope before using any routing value as a path.
-        validate_envelope(dict(version=1, id=str(uuid.uuid4()), workspace_id=workspace_id,
-            account_id=account_id, kind=kind, reason='reconcile', attempt=0,
-            payload={}, dispatch_id=None))
-        return Path(coordination_root) / workspace_id / 'pending' / f'{kind}-{account_id}.json'
+        return _pending_path(kind, account_id, workspace_id, coordination_root)
 
-    @staticmethod
-    def _read_marker(path):
-        try:
-            marker = json.loads(path.read_text())
-        except FileNotFoundError:
-            return None
-        if (not isinstance(marker, dict) or set(marker) != {'id', 'dirty', 'confirmed', 'timestamp'}
-                or type(marker['dirty']) is not bool or type(marker['confirmed']) is not bool):
-            raise ValueError('invalid pending job marker')
-        _uuid(marker['id'])
-        return marker
+    _read_marker = staticmethod(_read_marker)
 
     def enqueue_unique(self, kind, account_id, reason='notification', *, workspace_id=None,
                        coordination_root, dirty_existing=True):
@@ -204,6 +246,11 @@ class RabbitBroker:
                                 raise PendingCapacityError('workspace pending lane capacity reached')
                             marker = dict(id=str(uuid.uuid4()), dirty=False, confirmed=False, timestamp=time.time())
                             atomic_json(path, marker)
+                        elif _marker_stale(marker, time.time()):
+                            # No delivery has refreshed this marker: the message
+                            # was most likely lost. Publish the same identity
+                            # again; completion of either copy settles the key.
+                            marker.update(confirmed=False, timestamp=time.time())
                         elif dirty_existing and not marker['dirty']:
                             marker['dirty'] = True
                             atomic_json(path, marker)

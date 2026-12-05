@@ -472,3 +472,55 @@ def test_defer_publish_failure_preserves_original_delivery(broker):
     with pytest.raises(ConnectionError):
         b.defer(42, fields)
     assert not any(name == 'basic_ack' for name, _ in ch.calls)
+
+
+def _age_marker(path, seconds):
+    marker = json.loads(path.read_text())
+    marker['timestamp'] -= seconds
+    path.write_text(json.dumps(marker))
+    return marker
+
+
+def test_lost_confirmed_job_is_republished_with_same_identity_once_stale(broker, tmp_path):
+    """F-01: a confirmed job lost by the broker (vhost reset, purge) must not stall its key forever."""
+    from mailcheck.shared import broker as module
+    b, ch = broker
+    job = b.enqueue_unique('mail', 1, 'reconcile', coordination_root=tmp_path, dirty_existing=False)
+    assert len(ch.messages) == 1
+    marker = tmp_path/'legacy'/'pending'/'mail-1.json'
+    stale = _age_marker(marker, module.STALE_MARKER_SECONDS + 1)
+    assert b.enqueue_unique('mail', 1, 'reconcile', coordination_root=tmp_path, dirty_existing=False) == job
+    assert len(ch.messages) == 2
+    assert json.loads(ch.messages[-1]['body'])['id'] == job
+    refreshed = json.loads(marker.read_text())
+    assert refreshed['confirmed'] is True and refreshed['id'] == job
+    assert refreshed['timestamp'] > stale['timestamp'] + module.STALE_MARKER_SECONDS
+    # Fresh again: the next reconciliation does not publish a third copy.
+    b.enqueue_unique('mail', 1, 'reconcile', coordination_root=tmp_path, dirty_existing=False)
+    assert len(ch.messages) == 2
+
+
+def test_claimed_job_refreshes_only_its_own_marker(broker, tmp_path):
+    """F-01: a live (claimed, deferred, retried) job keeps its marker fresh and is never republished."""
+    from mailcheck.shared import broker as module
+    b, ch = broker
+    job = b.enqueue_unique('mail', 1, 'reconcile', coordination_root=tmp_path, dirty_existing=False)
+    marker = tmp_path/'legacy'/'pending'/'mail-1.json'
+    old = _age_marker(marker, module.STALE_MARKER_SECONDS + 1)
+    fields = dict(version=1, id=job, workspace_id='legacy', account_id=1, kind='mail',
+                  reason='reconcile', attempt=0, payload={}, dispatch_id=None)
+    assert module.touch_pending({**fields, 'id': str(uuid.uuid4())}, tmp_path) is False
+    assert json.loads(marker.read_text())['timestamp'] == old['timestamp']
+    assert module.touch_pending(fields, tmp_path) is True
+    assert json.loads(marker.read_text())['timestamp'] > old['timestamp'] + module.STALE_MARKER_SECONDS
+    b.enqueue_unique('mail', 1, 'reconcile', coordination_root=tmp_path, dirty_existing=False)
+    assert len(ch.messages) == 1
+
+
+def test_manual_jobs_have_no_pending_marker_to_refresh(tmp_path):
+    from mailcheck.shared.broker import touch_pending
+    dispatch = str(uuid.uuid4())
+    fields = dict(version=1, id=dispatch, workspace_id='legacy', account_id=0, kind='manual-check',
+                  reason='manual', attempt=0, payload={}, dispatch_id=dispatch)
+    assert touch_pending(fields, tmp_path) is False
+    assert not (tmp_path/'legacy').exists()

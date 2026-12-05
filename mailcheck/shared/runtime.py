@@ -24,7 +24,7 @@ from ..realtime.runtime import Runtime, AccountDisabled, WorkDeferred
 from ..realtime.graph import GraphSubscriptions
 from ..sources.base import collection_scope
 from ..workspaces import WorkspaceContext, bind_workspace, bind_commit_guard, copy_context
-from .broker import RabbitBroker, PendingCapacityError
+from .broker import RabbitBroker, PendingCapacityError, touch_pending
 from .state import JobState, OperationLock, RuntimeStateUnavailable, account_lease, atomic_json, runtime_root
 
 log = logging.getLogger(__name__)
@@ -612,6 +612,13 @@ class Consumer:
                             found = self.inflight = True
                             tag,fields = delivery
                             self.health.start(fields)
+                            try:
+                                # A claimed delivery proves the job exists; keep
+                                # reconciliation from republishing it as lost.
+                                touch_pending(fields,self.reader.root/'shared-runtime')
+                            except (OSError,ValueError) as exc:
+                                log.warning('Pending job marker could not be refreshed; a duplicate may run later. workspace=%s kind=%s job_id=%s error=%s',
+                                            fields['workspace_id'],kind,fields['id'],type(exc).__name__)
                             from .telemetry import record
                             record(self.reader.root/'shared-runtime',fields['workspace_id'],kind,'started',fields['id'])
                             future = executor.submit(execute_job,self.reader,self.legacy_paths,fields)
