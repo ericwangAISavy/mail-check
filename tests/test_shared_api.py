@@ -1,4 +1,5 @@
 import asyncio
+import pytest
 import time
 
 import httpx
@@ -307,3 +308,37 @@ def test_monitor_probes_each_shared_process_once_per_sweep(tmp_path, monkeypatch
     slots = sorted(set(pool.assignments.values()))
     assert sorted(call.args[0] for call in probe.call_args_list) == slots
     assert sorted(call.args[0]['id'] for call in ensure.call_args_list) == slots
+
+
+def test_shared_spawn_budget_backs_off_then_blocks_then_recovers(tmp_path, monkeypatch):
+    """F-06: three spawns per 300 s, with 10 s then 20 s back-off; the window then expires."""
+    from mailcheck.shared import pool as module
+    now = [1_000_000.0]
+    monkeypatch.setattr(module.time, 'time', lambda: now[0])
+    def popen(command, **kwargs):
+        process = Mock()
+        process.poll.return_value = 1  # every start "crashes"
+        return process
+    monkeypatch.setattr(module.subprocess, 'Popen', popen)
+    pool = SharedPool(SimpleNamespace(root=tmp_path), 'http://gateway', (tmp_path/'c', tmp_path/'d'))
+    slot = 'shared-api-0'
+    pool._spawn({'id': slot})
+    now[0] += 9
+    with pytest.raises(RuntimeError, match='waiting for recovery'):
+        pool._spawn({'id': slot})
+    now[0] += 1
+    pool._spawn({'id': slot})
+    now[0] += 19
+    with pytest.raises(RuntimeError, match='waiting for recovery'):
+        pool._spawn({'id': slot})
+    now[0] += 1
+    pool._spawn({'id': slot})
+    now[0] += 200
+    with pytest.raises(RuntimeError, match='restart limit reached'):
+        pool._spawn({'id': slot})
+    # Budget counts spawns in the last 300 s: once the first ages out, one more is allowed.
+    now[0] = 1_000_000.0 + 300 + 1
+    pool._spawn({'id': slot})
+    assert len([at for at in pool.failures[slot] if at > now[0] - 300]) == 3
+    for worker in pool.workers.values():
+        worker.log.close()
