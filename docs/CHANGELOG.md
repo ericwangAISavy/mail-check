@@ -2,6 +2,16 @@
 
 Generated from releases.json. Use tools/release.py to add a release.
 
+## 3.63.2 — 2026-12-05
+
+Make shared background work more reliable
+
+- If RabbitMQ loses a queued job (for example after a queue purge or broker reset), background mail, calendar, classification and scheduled checks for that account start again within about an hour instead of stopping until the queue folder is cleared by hand.
+- Live updates keep working when sign-in checks are briefly slow: the page reconnects instead of silently stopping updates until it is reloaded.
+- Check now and Microsoft change notifications are queued much faster in shared-worker mode.
+- Queued manual checks no longer keep your sign-in session cookie on disk while they wait.
+- Mark-as-read warnings are logged for every workspace, not only the first workspace that reported the same message.
+
 ## 3.63.1 — 2026-12-03
 
 Stop retrying expired Microsoft sign-ins
