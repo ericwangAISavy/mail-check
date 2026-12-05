@@ -144,3 +144,34 @@ def test_calendar_job_rechecks_manual_reservation_after_acquiring_workspace_lock
         execute_job(reader, legacy, {'kind': 'calendar-analysis', 'workspace_id': 'legacy', 'account_id': 0})
     analyze.assert_not_called()
     assert state['message'] == 'Manual check queued'
+
+
+def test_manual_receipt_never_stores_the_session_token(tmp_path, monkeypatch):
+    """F-04: receipts keep the session hash, as control.db does, never the bearer cookie."""
+    import hashlib
+    from mailcheck.shared import dispatch
+    reader, legacy, _, _ = manual_fixture(tmp_path)
+    broker = Mock()
+    monkeypatch.setattr(dispatch, 'RabbitBroker', lambda *_: broker)
+    submit_manual(reader, legacy, 'legacy', 'secret-session-value', 'manual-check', b'{}', 'amqp://test')
+    job = broker.enqueue.call_args.kwargs['job_id']
+    raw = (reader.root/'shared-runtime'/'dispatch'/f'{job}.json').read_text()
+    digest = hashlib.sha256(b'secret-session-value').hexdigest()
+    assert 'secret-session-value' not in raw
+    assert json.loads(raw)['token_hash'] == digest
+    fields = dict(version=1, id=job, workspace_id='legacy', account_id=0, kind='manual-check',
+                  reason='manual', attempt=0, payload={}, dispatch_id=job)
+    operation = Mock(return_value='done')
+    execute_job(reader, legacy, fields, handler=operation)
+    operation.assert_called_once()
+    reader.validate_dispatch_hash.assert_called_with(digest, 'legacy', read_only=True)
+    reader.validate_dispatch.assert_called_once_with('secret-session-value', 'legacy', read_only=True)
+
+
+def test_receipt_queued_before_upgrade_still_validates_its_session(tmp_path):
+    """F-04: a legacy receipt holding the raw token is validated by its hash."""
+    import hashlib
+    reader, legacy, fields, _ = manual_fixture(tmp_path)
+    execute_job(reader, legacy, fields, handler=Mock(return_value='done'))
+    reader.validate_dispatch_hash.assert_called_with(hashlib.sha256(b'test-session').hexdigest(), 'legacy', read_only=True)
+    reader.validate_dispatch.assert_not_called()

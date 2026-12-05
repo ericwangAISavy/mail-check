@@ -1,7 +1,9 @@
 """Private manual-dispatch receipts and queue ownership, outside application DBs."""
 from contextlib import contextmanager
 from contextvars import ContextVar
+import hashlib
 import json
+import re
 import time
 import uuid
 
@@ -43,6 +45,20 @@ def read_dispatch(root,fields):
         return record
     except (KeyError,OSError,ValueError,TypeError):
         raise PermissionError('Manual dispatch authorization unavailable') from None
+
+
+def session_hash(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def receipt_session_hash(record):
+    """The receipt's session hash; receipts queued before 3.63.2 hold the raw token."""
+    value=record.get('token_hash')
+    if value is None and isinstance(record.get('token'),str):
+        value=session_hash(record['token'])
+    if not isinstance(value,str) or not re.fullmatch(r'[0-9a-f]{64}',value):
+        raise PermissionError('Manual dispatch authorization is unavailable')
+    return value
 
 
 def pending_dispatch(root,workspace,status=None):

@@ -6,7 +6,7 @@ import uuid
 from ..workspaces import WorkspaceContext
 from .broker import RabbitBroker
 from .state import JobState, OperationLock, atomic_json, runtime_root
-from .manual import pending_dispatch
+from .manual import pending_dispatch, session_hash
 
 QUEUED_MESSAGE = 'Queued for a shared worker'
 
@@ -38,7 +38,9 @@ def submit_manual(store, legacy_paths, workspace_id, token, kind, body, url):
             try:
                 dispatch = str(uuid.uuid4())
                 path = store.root/'shared-runtime'/'dispatch'/f'{dispatch}.json'
-                atomic_json(path,dict(workspace_id=workspace_id,kind=kind,token=token,body=parsed,
+                # Like control.db, keep only the session hash at rest; the worker
+                # re-validates it, and the bearer cookie never reaches disk.
+                atomic_json(path,dict(workspace_id=workspace_id,kind=kind,token_hash=session_hash(token),body=parsed,
                                       expires=time.time()+7200,state='queued'))
                 state.update(running=True,message=QUEUED_MESSAGE,detail='',ok=True,
                              queued_at=time.time(),stage_started=None,job_id=dispatch)

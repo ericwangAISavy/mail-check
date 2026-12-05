@@ -263,7 +263,8 @@ def _dispatch_record(reader, fields):
     if (record['workspace_id'] != fields['workspace_id'] or record['kind'] != fields['kind']
             or record['expires'] < time.time()):
         raise PermissionError('Manual dispatch authorization expired or mismatched')
-    reader.validate_dispatch(record['token'],fields['workspace_id'],read_only=True)
+    from .manual import receipt_session_hash
+    reader.validate_dispatch_hash(receipt_session_hash(record),fields['workspace_id'],read_only=True)
     return record
 
 
@@ -342,7 +343,8 @@ def _execute_job(reader, legacy_paths, fields, *, handler=None):
                         if current_account != account:
                             raise AccountDisabled('Selected account was disabled, removed or replaced')
             if manual:
-                reader.validate_dispatch(record['token'],context.workspace_id,read_only=True)
+                from .manual import receipt_session_hash
+                reader.validate_dispatch_hash(receipt_session_hash(record),context.workspace_id,read_only=True)
             elif kind in {'scheduled-check','live-inbox'}:
                 if not config.load().watch.auto_check:
                     raise AccountDisabled('Scheduled checks disabled')

@@ -228,3 +228,20 @@ def test_read_dispatch_rejects_completed_owner_switch_and_password_change(store)
     store.legacy_auth.change_password('admin','updated-owner-pass')
     with pytest.raises(RevokedSession):
         store.validate_dispatch(switched,wid,read_only=True)
+
+
+def test_dispatch_can_be_validated_by_session_hash_without_the_token(store):
+    """F-04: shared workers re-check a queued manual job's session from its hash alone."""
+    import hashlib
+    from mailcheck.control_store import RevokedSession
+    digest=hashlib.sha256(store.owner_token.encode()).hexdigest()
+    assert store.validate_dispatch_hash(digest,'legacy',read_only=True)['workspace_id']=='legacy'
+    wid=store.create_admin(store.owner_token,'hashy','Hash workspace','temporary-pass-123')
+    temporary=store.login('hashy','temporary-pass-123','local')
+    for value,workspace in ((digest,wid),('0'*64,'legacy'),('not-a-hash','legacy'),(store.owner_token,'legacy'),
+                            (hashlib.sha256(temporary.encode()).hexdigest(),wid)):
+        with pytest.raises(RevokedSession):
+            store.validate_dispatch_hash(value,workspace,read_only=True)
+    store.logout(store.owner_token)
+    with pytest.raises(RevokedSession):
+        store.validate_dispatch_hash(digest,'legacy',read_only=True)

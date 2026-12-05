@@ -93,9 +93,13 @@ class ControlStore:
     def require_session(self,conn,token,*,owner=False,workspace=None):
         # Call under BEGIN IMMEDIATE for mutations: a password reset/logout
         # cannot race between this validation and the protected write.
+        digest=hashlib.sha256(token.encode()).hexdigest() if isinstance(token,str) and len(token)<=128 else None
+        return self._require_session_hash(conn,digest,owner=owner,workspace=workspace)
+
+    def _require_session_hash(self,conn,digest,*,owner=False,workspace=None):
         row=None
-        if isinstance(token,str) and len(token)<=128:
-            row=conn.execute('SELECT *,workspace_id AS selected_workspace FROM sessions WHERE token_hash=?',(hashlib.sha256(token.encode()).hexdigest(),)).fetchone()
+        if isinstance(digest,str) and re.fullmatch(r'[0-9a-f]{64}',digest):
+            row=conn.execute('SELECT *,workspace_id AS selected_workspace FROM sessions WHERE token_hash=?',(digest,)).fetchone()
         identity=self._identity(conn,row) if row else None
         if not identity or workspace is not None and identity['workspace_id']!=workspace:
             raise RevokedSession('Your session changed. Sign in again.')
@@ -108,6 +112,14 @@ class ControlStore:
             # Mutating dispatch retains serialization with session revocation.
             conn.execute('BEGIN' if read_only else 'BEGIN IMMEDIATE')
             identity=self.require_session(conn,token,workspace=workspace)
+            if identity['must_change_password']:raise RevokedSession('Change your temporary password before continuing.')
+            return identity
+
+    def validate_dispatch_hash(self,token_hash,workspace,*,read_only=False):
+        """validate_dispatch for queued work that stores only the session's hash."""
+        with self.connect() as conn:
+            conn.execute('BEGIN' if read_only else 'BEGIN IMMEDIATE')
+            identity=self._require_session_hash(conn,token_hash,workspace=workspace)
             if identity['must_change_password']:raise RevokedSession('Change your temporary password before continuing.')
             return identity
 
