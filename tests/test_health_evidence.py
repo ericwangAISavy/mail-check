@@ -272,3 +272,37 @@ def test_incident_persistence_retries_even_without_a_new_status_change(tmp_path)
         observer.record_service_changes(sample())
     observer.record_service_changes(sample())
     assert json.loads((tmp_path/'monitor-incidents.json').read_text())[0]['component']=='gateway'
+
+
+def test_hang_ceiling_is_opt_in_and_rejects_unsafe_values(caplog):
+    from mailcheck.shared.health_evidence import hang_ceiling
+    assert hang_ceiling({}) is None
+    assert hang_ceiling({'OFFERPATH_JOB_HANG_SECONDS': ''}) is None
+    assert hang_ceiling({'OFFERPATH_JOB_HANG_SECONDS': '0'}) is None
+    assert hang_ceiling({'OFFERPATH_JOB_HANG_SECONDS': '1800'}) == 1800
+    for value in ('abc', '59', '-5', 'nan', 'inf'):
+        assert hang_ceiling({'OFFERPATH_JOB_HANG_SECONDS': value}) is None
+    assert 'OFFERPATH_JOB_HANG_SECONDS' in caplog.text
+
+
+def test_hung_consumer_or_operation_fails_readiness_only_when_recovery_is_enabled():
+    from types import SimpleNamespace
+    from mailcheck.shared.health_evidence import WorkerProgress
+    from mailcheck.shared.runtime import job_readiness
+    clock = [100.0]
+    consumer = SimpleNamespace(health=WorkerProgress(clock=lambda: clock[0]), inflight=True)
+    alive = [SimpleNamespace(is_alive=lambda: True)]
+    consumer.health.poll()
+    consumer.health.start(dict(id='job-1', workspace_id='legacy', kind='classify', attempt=0))
+    assert job_readiness(alive, consumer, None, 120)[0] == 200
+    clock[0] += 121
+    consumer.health.poll()  # polling continues while a provider call never returns
+    assert job_readiness(alive, consumer, None, None)[0] == 200  # default: report only, never restart
+    status, body = job_readiness(alive, consumer, None, 120)
+    assert status == 503 and body['reason'] == 'operation_hung' and body['job_id'] == 'job-1'
+    consumer.health.finish()
+    assert job_readiness(alive, consumer, None, 120)[0] == 200
+    clock[0] += 121  # the consumer thread itself stopped polling
+    status, body = job_readiness(alive, consumer, None, 120)
+    assert status == 503 and body['reason'] == 'consumer_hung'
+    assert job_readiness([SimpleNamespace(is_alive=lambda: False)], consumer, None, None)[0] == 503

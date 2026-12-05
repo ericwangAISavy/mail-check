@@ -141,9 +141,15 @@ is fixed gets a committed regression test that fails before the fix.
   worker's lane capacity is gone until a human restarts it. With both model workers hung,
   classification and manual checks stop for every workspace. Monitoring does show "degraded",
   but nothing self-heals. Shutdown (`SharedPool.stop`) then waits forever for the drain.
-- Fix: **proposal P-01**. Changing restart semantics for in-flight business operations needs a
-  decision on the kill threshold and on idempotency of the interrupted operation.
-- Status: proposal
+- Fix: **proposal P-01**, approved and implemented. `WorkerProgress.hung(ceiling)` reports `operation_hung`
+  or `consumer_hung`; `job_readiness` returns 503 for it, so the pool's three-probe rule replaces the
+  worker; `SharedPool` bounds job drains (30 s after failed probes, otherwise the ceiling) and then kills.
+  It is opt-in through `OFFERPATH_JOB_HANG_SECONDS`, per the plan's migration step; unset keeps the old behaviour.
+- Verification: `test_hung_consumer_or_operation_fails_readiness_only_when_recovery_is_enabled`,
+  `test_hang_ceiling_is_opt_in_and_rejects_unsafe_values`,
+  `test_hung_job_worker_is_killed_after_a_short_grace_when_health_recovery_stops_it`,
+  `test_job_shutdown_drain_is_bounded_by_the_hang_ceiling`, `test_job_drain_waits_indefinitely_when_hang_recovery_is_off`.
+- Status: fixed, opt-in (see the P-01 commit)
 
 ### F-08 Model lane mixes long workspace checks with short classifications; no per-workspace fairness
 - Dimension: reliability / performance (noisy neighbour, head-of-line blocking)

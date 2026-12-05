@@ -111,6 +111,18 @@ opaque dispatch identity. Manual checks remain usable without realtime opt-in.
 - Shared processes request graceful shutdown and finish their in-flight operation;
   the supervisor does not force-kill ready processes. A slow provider/model can
   consequently delay shutdown. Use the drained cutover procedure above.
+- **Hung-job recovery (opt-in, since 3.64.0).** By default a job process whose
+  provider or model call never returns is only reported as degraded
+  (`operation_slow` after 15 minutes) and keeps its lane until someone restarts it.
+  Set `OFFERPATH_JOB_HANG_SECONDS` (minimum 60; `0` or unset means off) to let the
+  gateway replace it: once an operation, or the consumer's polling, makes no progress
+  for that long, the process fails its readiness probe, gets 30 seconds to exit after
+  three failed probes, and is then killed and restarted. Shutdown drains also stop
+  waiting after the same ceiling. The killed job is not acknowledged, so RabbitMQ
+  redelivers it (the broker's delivery limit still applies), and a manual check shows
+  as retrying. Choose a ceiling well above your longest legitimate scheduled check,
+  for example `1800`. Watch `operation_age_seconds` in System monitoring for a week
+  before enabling it; the worker log states the active setting at startup.
 
 Monitoring separates global queues/shared processes from per-workspace sync and
 outbox evidence. Telemetry is bounded and best effort, not an audit trail. Broker

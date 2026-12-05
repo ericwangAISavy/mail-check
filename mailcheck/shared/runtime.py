@@ -716,6 +716,19 @@ class Consumer:
                 self.stop.wait(1)
 
 
+def job_readiness(threads,consumer,coordinator,hang_seconds):
+    """Status code and body for the job worker's readiness probe."""
+    if not threads or not all(thread.is_alive() for thread in threads):
+        return 503,{'ready':False,'reason':'thread_stopped'}
+    evidence=job_health(consumer,coordinator)
+    hung=consumer.health.hung(hang_seconds)
+    if hung:
+        log.warning('Shared job worker is hung; failing readiness so it is replaced. worker=%s reason=%s workspace=%s kind=%s job_id=%s ceiling=%ss',
+                    os.environ.get('OFFERPATH_WORKER_ID','unknown'),hung,evidence.get('workspace'),evidence.get('kind'),evidence.get('job_id'),hang_seconds)
+        return 503,{**evidence,'ready':False,'status':'unavailable','reason':hung}
+    return 200,{'ready':True,'inflight':consumer.inflight,**evidence}
+
+
 def job_health(consumer,coordinator=None):
     evidence=consumer.health.snapshot()
     if coordinator:
@@ -733,6 +746,7 @@ def main():
     process_diagnostics.configure_process('shared-job')
     from contextlib import asynccontextmanager
     from fastapi import FastAPI,Request,HTTPException,Response
+    from fastapi.responses import JSONResponse
     from .control import ControlReader
     parser=argparse.ArgumentParser()
     parser.add_argument('--port',type=int,required=True)
@@ -767,14 +781,18 @@ def main():
         if not secrets.compare_digest(request.headers.get('x-offerpath-worker','').encode(), worker_token):
             raise HTTPException(403)
 
+    from .health_evidence import hang_ceiling
+    hang_seconds=hang_ceiling()
+    log.info('Hung-job recovery: %s.', f'replace after {hang_seconds:g}s without progress' if hang_seconds else 'off (report only)')
+
     @app.get('/_internal/ready')
     def ready(request:Request):
         authenticate_worker(request)
-        if not threads or not all(thread.is_alive() for thread in threads):
-            raise HTTPException(503, 'A job processing thread has stopped.')
-        evidence = job_health(consumer,coordinator)
+        status,body = job_readiness(threads,consumer,coordinator,hang_seconds)
+        if status != 200:
+            return JSONResponse(body,status_code=status)
         from .telemetry import health_snapshot
-        return {'ready':True,'inflight':consumer.inflight, **evidence, **health_snapshot()}
+        return {**body, **health_snapshot()}
     from ..workspace_workers import InstanceLock
     from .lifecycle import supervise
     from ..web.server import GracefulServer, ClosingSafeH11Protocol

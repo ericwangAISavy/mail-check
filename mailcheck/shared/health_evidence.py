@@ -1,6 +1,8 @@
 """Safe diagnostic categories and process-local progress evidence."""
 import errno
+import logging
 import math
+import os
 import re
 import sqlite3
 import threading
@@ -46,6 +48,31 @@ def safe_evidence(value):
     return result
 
 
+HANG_ENV = 'OFFERPATH_JOB_HANG_SECONDS'
+MIN_HANG_SECONDS = 60
+
+
+def hang_ceiling(environ=None):
+    """Seconds after which a job worker counts as hung, or None (report only, the default).
+
+    Opt-in: a worker past the ceiling fails readiness and the pool replaces it.
+    The interrupted delivery is redelivered, so the ceiling has to exceed the
+    longest legitimate operation.
+    """
+    raw = (os.environ if environ is None else environ).get(HANG_ENV, '').strip()
+    if raw in ('', '0'):
+        return None
+    try:
+        value = float(raw)
+    except ValueError:
+        value = math.nan
+    if not math.isfinite(value) or value < MIN_HANG_SECONDS:
+        logging.getLogger(__name__).warning('%s must be 0 (off) or at least %s seconds; hung-job recovery stays off.',
+                                            HANG_ENV, MIN_HANG_SECONDS)
+        return None
+    return value
+
+
 class WorkerProgress:
     def __init__(self, *, clock=time.monotonic, slow_seconds=900, poll_timeout=30):
         self.clock, self.slow_seconds, self.poll_timeout = clock, slow_seconds, poll_timeout
@@ -70,6 +97,18 @@ class WorkerProgress:
     def failed(self, exc):
         with self.lock:
             self.error = failure(exc)
+
+    def hung(self, ceiling):
+        """Return why this worker is past the hard ceiling, or None."""
+        if not ceiling:
+            return None
+        with self.lock:
+            now = self.clock()
+            if self.last_poll is not None and now-self.last_poll > ceiling:
+                return 'consumer_hung'
+            if self.operation and now-self.operation['began'] > ceiling:
+                return 'operation_hung'
+        return None
 
     def snapshot(self):
         with self.lock:

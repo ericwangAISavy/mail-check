@@ -342,3 +342,53 @@ def test_shared_spawn_budget_backs_off_then_blocks_then_recovers(tmp_path, monke
     assert len([at for at in pool.failures[slot] if at > now[0] - 300]) == 3
     for worker in pool.workers.values():
         worker.log.close()
+
+
+def _hung_job_pool(tmp_path, monkeypatch, ceiling):
+    import subprocess
+    from mailcheck.shared import pool as module
+    from mailcheck.workspace_workers import Worker
+    if ceiling is None:
+        monkeypatch.delenv('OFFERPATH_JOB_HANG_SECONDS', raising=False)
+    else:
+        monkeypatch.setenv('OFFERPATH_JOB_HANG_SECONDS', str(ceiling))
+    pool = SharedPool(SimpleNamespace(root=tmp_path), '', (), amqp_url='amqp://test', job_size=1, model_size=1)
+    monkeypatch.setattr(pool, '_request_job_drain', lambda worker: True)
+    slot = 'shared-job-model-0'
+    process = Mock()
+    process.poll.return_value = None
+    waits = []
+    def wait(timeout=None):
+        waits.append(timeout)
+        if timeout is not None and len(waits) == 1:
+            raise subprocess.TimeoutExpired('worker', timeout)
+        return 0
+    process.wait.side_effect = wait
+    worker = Worker(slot, 1234, 'token', process, Mock(), ready=True)
+    pool.workers[slot] = worker
+    return pool, slot, worker, process, waits
+
+
+def test_hung_job_worker_is_killed_after_a_short_grace_when_health_recovery_stops_it(tmp_path, monkeypatch):
+    from mailcheck.shared import pool as module
+    pool, slot, worker, process, waits = _hung_job_pool(tmp_path, monkeypatch, 1800)
+    worker.health_failures = 3
+    assert pool.stop(slot, suspended=False, expected=worker)
+    assert waits[0] == module.HUNG_DRAIN_GRACE_SECONDS
+    process.kill.assert_called_once()
+    assert slot not in pool.workers
+
+
+def test_job_shutdown_drain_is_bounded_by_the_hang_ceiling(tmp_path, monkeypatch):
+    pool, slot, worker, process, waits = _hung_job_pool(tmp_path, monkeypatch, 1800)
+    assert pool.stop(slot)
+    assert waits[0] == 1800
+    process.kill.assert_called_once()
+
+
+def test_job_drain_waits_indefinitely_when_hang_recovery_is_off(tmp_path, monkeypatch):
+    pool, slot, worker, process, waits = _hung_job_pool(tmp_path, monkeypatch, None)
+    worker.health_failures = 3
+    assert pool.stop(slot, suspended=False, expected=worker)
+    assert waits == [None]
+    process.kill.assert_not_called()

@@ -16,6 +16,11 @@ import time
 import httpx
 
 from ..workspace_workers import Worker, WorkerPool, _log_size
+from .health_evidence import hang_ceiling
+
+# A job worker that failed three health probes is not expected to finish its
+# operation; give it a short chance to exit cleanly before it is killed.
+HUNG_DRAIN_GRACE_SECONDS = 30
 
 
 class SharedPool(WorkerPool):
@@ -32,6 +37,8 @@ class SharedPool(WorkerPool):
         self.assignments = {}
         self.job_slots = ([f'shared-job-collection-{i}' for i in range(job_size)] + [f'shared-job-model-{i}' for i in range(model_size)]) if self.amqp_url else []
         self._slots = {f'shared-api-{i}' for i in range(size)} | set(self.job_slots)
+        # None keeps the original unbounded drain; see health_evidence.hang_ceiling.
+        self.job_drain_seconds = hang_ceiling()
 
     def slot(self, wid):
         index = int.from_bytes(hashlib.sha256(wid.encode()).digest(), 'big') % self.size
@@ -150,7 +157,7 @@ class SharedPool(WorkerPool):
                     except OSError:
                         if worker.process.poll() is None:
                             raise
-                worker.process.wait()
+                self._wait_for_job_drain(wid, worker)
                 worker.log.close()
                 with self._lock:
                     if self.workers.get(wid) is worker:
@@ -164,6 +171,20 @@ class SharedPool(WorkerPool):
                 self.stopped.add(wid)
             self.assignments.pop(wid, None)
         return True
+
+    def _wait_for_job_drain(self, wid, worker):
+        if self.job_drain_seconds is None:
+            worker.process.wait()
+            return
+        grace = HUNG_DRAIN_GRACE_SECONDS if worker.health_failures >= 3 else self.job_drain_seconds
+        try:
+            worker.process.wait(timeout=grace)
+        except subprocess.TimeoutExpired:
+            logging.getLogger(__name__).warning(
+                'Shared job process %s did not drain within %gs; stopping it. Its unacknowledged job returns to the queue.',
+                wid, grace)
+            worker.process.kill()
+            worker.process.wait(timeout=10)
 
     def close(self):
         with self._lock:
