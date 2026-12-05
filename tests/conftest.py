@@ -52,3 +52,12 @@ def isolate_application_data(tmp_path_factory, monkeypatch):
                        ('OFFERPATH_CONTROL_ROOT', root / 'control')):
         if not os.environ.get(name):
             monkeypatch.setenv(name, str(path))
+
+
+@pytest.fixture(autouse=True)
+def isolate_broker_topology_memo():
+    """Each test starts as a fresh process: no broker topology is known to be declared."""
+    from mailcheck.shared.broker import _reset_topology_cache
+    _reset_topology_cache()
+    yield
+    _reset_topology_cache()

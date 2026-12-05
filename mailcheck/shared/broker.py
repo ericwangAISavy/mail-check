@@ -3,7 +3,7 @@
 A consumer must call ``process_events`` while a separate thread performs long
 business operations. Only the connection owner calls claim/ack/fail.
 """
-from contextlib import ExitStack, suppress
+from contextlib import ExitStack, contextmanager, suppress
 import importlib
 import json
 import os
@@ -168,6 +168,29 @@ def ensure_topology(channel):
                        routing_key='changes.#')
 
 
+# Broker URLs whose (durable) topology this process has already declared.
+# Short-lived connections otherwise repeat ~109 synchronous declare RPCs per
+# publish. Any channel failure forgets the URL, so a deleted queue/exchange is
+# declared again on the next connection, exactly as before.
+_declared = set()
+_declared_lock = threading.Lock()
+
+
+def _reset_topology_cache():
+    with _declared_lock:
+        _declared.clear()
+
+
+@contextmanager
+def _forget_topology_on_failure(url):
+    try:
+        yield
+    except BaseException:
+        with _declared_lock:
+            _declared.discard(url)
+        raise
+
+
 class RabbitBroker:
     def __init__(self, url=None, workspace_id=None):
         self.url = url or os.environ.get('AMQP_URL')
@@ -190,10 +213,17 @@ class RabbitBroker:
             self._owner = threading.get_ident()
             try:
                 self._channel = self._connection.channel()
-                ensure_topology(self._channel)
+                with _declared_lock:
+                    declared = self.url in _declared
+                if not declared:
+                    ensure_topology(self._channel)
+                    with _declared_lock:
+                        _declared.add(self.url)
                 self._channel.confirm_delivery()
                 self._channel.basic_qos(prefetch_count=1)
             except Exception:
+                with _declared_lock:
+                    _declared.discard(self.url)
                 with suppress(Exception):
                     self.close()
                 raise
@@ -201,10 +231,11 @@ class RabbitBroker:
 
     def _publish(self, exchange, routing_key, body):
         channel = self._connect()
-        result = channel.basic_publish(exchange=exchange, routing_key=routing_key,
-            body=json.dumps(body, separators=(',', ':'), allow_nan=False).encode(), mandatory=True,
-            properties=self._pika.BasicProperties(content_type='application/json', delivery_mode=2,
-                                                   message_id=str(body.get('id', body.get('event_id', '')))))
+        with _forget_topology_on_failure(self.url):
+            result = channel.basic_publish(exchange=exchange, routing_key=routing_key,
+                body=json.dumps(body, separators=(',', ':'), allow_nan=False).encode(), mandatory=True,
+                properties=self._pika.BasicProperties(content_type='application/json', delivery_mode=2,
+                                                       message_id=str(body.get('id', body.get('event_id', '')))))
         if result is False:
             raise RuntimeError('broker did not confirm publication')
 
@@ -310,7 +341,8 @@ class RabbitBroker:
 
     def claim_dead_notice(self):
         channel = self._connect()
-        method, properties, body = channel.basic_get(queue=DEAD_NOTICES_QUEUE, auto_ack=False)
+        with _forget_topology_on_failure(self.url):
+            method, properties, body = channel.basic_get(queue=DEAD_NOTICES_QUEUE, auto_ack=False)
         if method is None:
             return None
         try:
@@ -322,7 +354,8 @@ class RabbitBroker:
 
     def claim(self, kind):
         channel = self._connect()
-        method, properties, body = channel.basic_get(queue=queue_name(kind), auto_ack=False)
+        with _forget_topology_on_failure(self.url):
+            method, properties, body = channel.basic_get(queue=queue_name(kind), auto_ack=False)
         if method is None:
             return None
         try:
@@ -335,7 +368,9 @@ class RabbitBroker:
         return method.delivery_tag, fields
 
     def ack(self, tag):
-        self._connect().basic_ack(delivery_tag=tag)
+        channel = self._connect()
+        with _forget_topology_on_failure(self.url):
+            channel.basic_ack(delivery_tag=tag)
 
     def fail(self, tag, fields):
         validate_envelope(fields)
@@ -366,7 +401,8 @@ class RabbitBroker:
 
     def process_events(self, time_limit=0):
         self._connect()
-        self._connection.process_data_events(time_limit=time_limit)
+        with _forget_topology_on_failure(self.url):
+            self._connection.process_data_events(time_limit=time_limit)
 
     def close(self):
         if self._connection is not None:

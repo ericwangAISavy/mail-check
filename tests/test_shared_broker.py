@@ -524,3 +524,43 @@ def test_manual_jobs_have_no_pending_marker_to_refresh(tmp_path):
                   reason='manual', attempt=0, payload={}, dispatch_id=dispatch)
     assert touch_pending(fields, tmp_path) is False
     assert not (tmp_path/'legacy').exists()
+
+
+def test_topology_is_declared_once_per_process_and_redeclared_after_failure(monkeypatch):
+    """F-03: short-lived connections must not repeat ~109 declare RPCs per publish."""
+    from mailcheck.shared import broker as module
+    channels = []
+    failing = []
+    def connect(params):
+        channel = Channel()
+        if failing:
+            channel.error = failing.pop()
+        channels.append(channel)
+        return types.SimpleNamespace(channel=lambda: channel, close=lambda: None,
+                                     process_data_events=lambda **kw: None)
+    monkeypatch.setitem(sys.modules, 'pika', types.SimpleNamespace(
+        URLParameters=lambda url: types.SimpleNamespace(), BlockingConnection=connect,
+        BasicProperties=lambda **kwargs: types.SimpleNamespace(**kwargs)))
+    def declares(channel):
+        return sum(name in ('queue_declare', 'exchange_declare', 'queue_bind') for name, _ in channel.calls)
+    def enqueue():
+        b = module.RabbitBroker('amqp://topology-test', 'legacy')
+        try:
+            b.enqueue('mail', 1)
+        finally:
+            b.close()
+    enqueue()
+    enqueue()
+    assert declares(channels[0]) > 100
+    assert declares(channels[1]) == 0
+    # Confirms and QoS are per channel and must still be set on every connection.
+    assert ('confirm_delivery', {}) in channels[1].calls
+    assert ('basic_qos', {'prefetch_count': 1}) in channels[1].calls
+    assert len(channels[1].calls) <= 4
+    # An unroutable/closed-channel failure may mean the topology was deleted:
+    # the next connection declares it again.
+    failing.append(RuntimeError('NOT_FOUND - no exchange'))
+    with pytest.raises(RuntimeError):
+        enqueue()
+    enqueue()
+    assert declares(channels[3]) > 100
