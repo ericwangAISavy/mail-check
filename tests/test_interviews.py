@@ -269,18 +269,29 @@ class InterviewApiTests(unittest.TestCase):
 
 
     def test_outlook_reconnect_preserves_account_and_calendar_records(self):
-        import time
+        import threading
         cfg=config.Config();cfg.outlook.client_id="test";config.save(cfg)
         with db.session() as conn:
             account_id=db.add_account(conn,label="outlook",email="me@example.test",provider="outlook")
         pending=web.outlook_auth.PendingFlow(label="outlook",client_id="test",flow={
             "user_code":"TEST","verification_uri":"https://microsoft.com/devicelogin"})
-        with patch.object(web.outlook_auth,"begin_device_flow",return_value=pending),patch.object(web.outlook_auth,"complete_device_flow",return_value="me@example.test"):
+        # The sign-in thread reports "connected" and then drains queued read
+        # updates with mail.db open. Wait for the thread itself, not the state,
+        # or teardown can delete the database while it is still open.
+        started=[]
+        class RecordingThread(threading.Thread):
+            def start(self):
+                started.append(self);super().start()
+        class AppThreading:
+            Thread=RecordingThread
+            def __getattr__(self,name):return getattr(threading,name)
+        with patch.object(web.outlook_auth,"begin_device_flow",return_value=pending),patch.object(web.outlook_auth,"complete_device_flow",return_value="me@example.test"),patch.object(web,"threading",AppThreading()):
             response=self.client.post("/api/outlook/start",json={"label":"outlook","reconnect":True})
             self.assertEqual(response.status_code,200)
-            for _ in range(100):
-                if web._outlook['state']!='waiting':break
-                time.sleep(.01)
+            self.assertTrue(started,"sign-in thread was not started")
+            for thread in started:
+                thread.join(timeout=10)
+                self.assertFalse(thread.is_alive(),"sign-in thread did not finish")
             self.assertEqual(web._outlook['state'],'connected')
         self.assertEqual(db.get_account(self.conn,"outlook").id,account_id)
         self.assertEqual(len(db.list_accounts(self.conn)),3)
