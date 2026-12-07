@@ -2,7 +2,7 @@
 
 Generated from releases.json. Use tools/release.py to add a release.
 
-## 3.65.0 — 2026-12-07
+## 3.72.0 — 2026-12-07
 
 OfferPath Bid queue integration
 
