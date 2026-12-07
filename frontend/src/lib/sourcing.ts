@@ -21,6 +21,8 @@ export interface SheetColumn {
   kind: "company" | "role" | "link" | "check" | null;
   width: number;
 }
+export type AutoBidRow = {queueItemId: string; status: 'queued' | 'claimed' | 'exposed' | 'submitting' | 'needs_verification' | 'submitted' | 'cancelled'; mode?: string; attemptId?: string; reason?: string}
+
 export interface Snapshot {
   filtered?: {duplicates: number; blocked_companies: number; blocked_roles?:number};
   verification?: {day: string; timezone: string; checked: number; future_checked?: number; account_email?:string|null; unmatched_count?:number; unmatched?:{row_id:string;sheet_row:number;work_date:string;company:string;reason:string}[]};
@@ -28,6 +30,7 @@ export interface Snapshot {
   rows: Cell[][];
   row_ids: string[];
   opened_row_ids?: string[];
+  auto_bid_rows?: Record<string, AutoBidRow>;
   row_dates?: (string | null)[];
   /** Seconds since the epoch when each row first held a job; null for blank rows. */
   row_created?: (number | null)[];

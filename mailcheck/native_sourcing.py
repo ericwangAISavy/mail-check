@@ -419,6 +419,10 @@ def _snapshot(conn, tab, *, compact=False):
     )
     confirmed_times = {r['row_id']: r['confirmed_at'] for r in conn.execute(
         "SELECT e.row_id,e.confirmed_at FROM sourcing_check_activity e JOIN native_rows r ON r.id=e.row_id WHERE r.tab_id=?", (tab['id'],))}
+    from .auto_bid_queue import row_statuses
+    integrated_rows = row_statuses(conn, tab['id'])
+    if integrated_rows:
+        result['auto_bid_rows'] = integrated_rows
     if compact:
         row_positions = {key: i for i, key in enumerate(row_ids, start=1)}
         column_positions = {column['id']: i for i, column in enumerate(columns)}
@@ -480,7 +484,7 @@ def search_rows(conn, tab, words, context=""):
     try:
         _check_snapshot_budget(conn, tab)
         records = conn.execute(
-            "SELECT r.id,r.work_date,c.value,col.kind FROM native_rows r "
+            "SELECT r.id,r.work_date,r.created_at,c.value,col.kind FROM native_rows r "
             "LEFT JOIN native_cells c ON c.row_id=r.id "
             "LEFT JOIN native_columns col ON col.id=c.column_id "
             "WHERE r.tab_id=? ORDER BY r.position,r.id,col.position,col.id",
@@ -496,7 +500,7 @@ def search_rows(conn, tab, words, context=""):
                 continue
             fields = {cell['kind']: cell['value'] for cell in values if cell['kind']}
             yield {
-                'row': number, 'row_id': row_id, 'work_date': values[0]['work_date'],
+                'row': number, 'row_id': row_id, 'work_date': values[0]['work_date'], 'created_at': values[0]['created_at'],
                 **{kind: fields.get(kind, '') for kind in ('company', 'role', 'link')},
             }
     finally:

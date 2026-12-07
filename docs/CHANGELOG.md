@@ -2,6 +2,12 @@
 
 Generated from releases.json. Use tools/release.py to add a release.
 
+## 3.65.0 — 2026-12-07
+
+OfferPath Bid queue integration
+
+- Add an opt-in connection that filters scraped jobs into Job Sourcing and coordinates application claims and outcomes with the OfferPath Bid companion.
+
 ## 3.64.0 — 2026-12-05
 
 Opt-in hung job recovery

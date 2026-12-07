@@ -52,7 +52,7 @@ def specification(url):
                 return 'greenhouse',org,jid
         if host in {'jobs.ashbyhq.com','jobs.lever.co','jobs.eu.lever.co'} and len(path)>=2:
             org,jid=path[:2]
-            if _SEGMENT.fullmatch(org) and _UUID.fullmatch(jid):
+            if re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}', org) and _UUID.fullmatch(jid):
                 return ('ashby' if host=='jobs.ashbyhq.com' else 'lever'),org,jid.lower()
         if host.endswith('.myworkdayjobs.com'):
             match=re.search(r'(?<![A-Za-z0-9])(R[-_]?\d{4,})(?![A-Za-z0-9])',unquote(parts.path),re.I)

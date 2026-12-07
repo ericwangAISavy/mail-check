@@ -55,6 +55,8 @@ def confirm(conn, row_id, received, message_id):
            OR sourcing_check_activity.bidder_id IS NOT excluded.bidder_id
            OR sourcing_check_activity.work_date IS NOT excluded.work_date""",
         (row_id,row['bidder_id'],row['account_id'],row['work_date'],now().isoformat(),received.isoformat(),message_id))
+    from .auto_bid_queue import confirm_receipt
+    confirm_receipt(conn, row_id, message_id)
 
 
 def record(conn, source, *, sample=False):

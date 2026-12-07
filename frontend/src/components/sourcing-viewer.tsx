@@ -1,3 +1,4 @@
+import {AutoBidLink} from "./auto-bid-link"
 import {usePageState} from "@/lib/page-state"
 import {useEffect,useId,useMemo,useRef,useState,type ReactNode} from "react"
 import {useQuery,useQueryClient} from "@tanstack/react-query"
@@ -139,7 +140,8 @@ export default function SourcingViewer({tab,highlightId,highlightRow,initialDay,
     const cell=cells[col],definition=snapshot!.columns[col]
     const value=text(cell),url=String(cell?.value??""),isLink=definition.kind==="link"&&/^https?:\/\//i.test(url)
     return <td key={definition.id} className={`sheet-${definition.kind}-col`} style={{fontWeight:cell?.style?.bold?700:undefined,fontStyle:cell?.style?.italic?"italic":undefined,textAlign:cell?.style?.align}}>{definition.kind==="check"?<span aria-label={url==="true"?"Checked":"Not checked"}>{url==="true"?"✓":"—"}</span>:isLink?<div className="sourcing-viewer-link">
-     <a href={url} target="_blank" rel="noopener noreferrer" title={`${jobSite(value)} · ${url}`} className="sheet-link-site" aria-label={url} aria-describedby={isOpened?openedDescription:undefined} onClick={()=>void openJob(rowId,createdAt)} onAuxClick={event=>{if(event.button===1)void openJob(rowId,createdAt)}}><ExternalLink size={15} aria-hidden="true"/></a>
+     {snapshot!.auto_bid_rows?.[rowId] ? <AutoBidLink key={rowId} tabId={tab.id} rowId={rowId} createdAt={createdAt} job={snapshot!.auto_bid_rows[rowId]}/> :
+     <a href={url} target="_blank" rel="noopener noreferrer" title={`${jobSite(value)} · ${url}`} className="sheet-link-site" aria-label={url} aria-describedby={isOpened?openedDescription:undefined} onClick={()=>void openJob(rowId,createdAt)} onAuxClick={event=>{if(event.button===1)void openJob(rowId,createdAt)}}><ExternalLink size={15} aria-hidden="true"/></a>}
      <Button variant="ghost" size="icon" aria-label={`Copy job link ${currentPage*100+offset+1}`} disabled={copying} onClick={()=>void copy(url)}><Copy size={14}/></Button>
     </div>:<span className="sheet-job-text" title={value}>{value}</span>}</td>
    })}</tr>})}</tbody></table></div>

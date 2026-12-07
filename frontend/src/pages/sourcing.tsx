@@ -17,13 +17,14 @@ import {
   UserRound,
 } from "lucide-react";
 import { api, request } from "@/lib/api";
-import type { Index, QueueCounts, Snapshot, Tab } from "@/lib/sourcing";
+import type { AutoBidRow, Index, QueueCounts, Snapshot, Tab } from "@/lib/sourcing";
 import { chicagoDay } from "@/lib/sourcing";
 import { useAuth } from "@/components/auth";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import SourcingViewer from "@/components/sourcing-viewer";
 import SourcingEditor from "@/components/sourcing-editor";
+import {AutoBidLink} from "@/components/auto-bid-link";
 import SourcingFilters from "@/components/sourcing-filters";
 import SourcingSettings from "@/components/sourcing-settings";
 import "./sourcing.css";
@@ -38,6 +39,8 @@ interface SearchResult {
   link: string;
   row: number;
   refreshed_at: number;
+  created_at?: number | null;
+  auto_bid?: AutoBidRow;
 }
 /** fullToolbar shows the sheet editor's own tool row; the app keeps it hidden. */
 export default function SourcingPage({ fullToolbar = false }: { fullToolbar?: boolean } = {}) {
@@ -284,7 +287,8 @@ export default function SourcingPage({ fullToolbar = false }: { fullToolbar?: bo
                     </td>
                     <td>{r.work_date || "Undated"}</td>
                     <td>
-                      {/^https?:\/\//i.test(r.link) ? (
+                      {r.auto_bid ? <AutoBidLink tabId={r.tab_id} rowId={r.row_id} createdAt={r.created_at} job={r.auto_bid} admin={admin} /> :
+                        /^https?:\/\//i.test(r.link) ? (
                         <a href={r.link} target="_blank" rel="noreferrer">
                           Open job <ExternalLink size={13} />
                         </a>

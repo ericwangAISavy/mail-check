@@ -867,6 +867,9 @@ def create_app(*, allowed_hosts: list[str] | None = None, secure_cookies: bool =
         return None
 
     install_sourcing(app, frontend_page, secure_cookies, gateway_managed=bool(worker_secret))
+    if worker_secret:
+        from .auto_bid_routes import install as install_auto_bid
+        install_auto_bid(app)
     from .feedback_routes import install as install_feedback
     install_feedback(app,gateway_managed=bool(worker_secret))
 

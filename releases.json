@@ -1,5 +1,13 @@
 [
   {
+    "version": "3.65.0",
+    "date": "2026-12-07",
+    "title": "OfferPath Bid queue integration",
+    "changes": [
+      "Add an opt-in connection that filters scraped jobs into Job Sourcing and coordinates application claims and outcomes with the OfferPath Bid companion."
+    ]
+  },
+  {
     "version": "3.64.0",
     "date": "2026-12-05",
     "title": "Opt-in hung job recovery",

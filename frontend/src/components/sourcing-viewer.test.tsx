@@ -132,3 +132,20 @@ it("restores a clicked job after leaving and returning to the sheet", async () =
  page.rerender(draw(7))
  expect((await screen.findByText("Acme")).closest("tr")?.dataset.activeJob).toBe("true")
 })
+it("requires a platform hold before navigating an integrated employer link",async()=>{
+ const createdAt=Date.now()/1000
+ const tab={opener:window,location:{replace:vi.fn()},close:vi.fn()}
+ const open=vi.spyOn(window,"open").mockReturnValue(tab as unknown as Window)
+ try{
+  let grant:(value:unknown)=>void=()=>{}
+  vi.mocked(request).mockImplementation(async(_,init)=>init?.method==="POST"?
+   new Promise(resolve=>{grant=resolve}) as never:
+   {...snapshot,row_created:[null,createdAt,createdAt+1],auto_bid_rows:{a:{queueItemId:"q1",status:"queued"}}} as never)
+  mount()
+  fireEvent.click(await screen.findByRole("button",{name:"Open application"}))
+  expect(tab.location.replace).not.toHaveBeenCalled()
+  expect(request).toHaveBeenCalledWith("/api/sourcing/tabs/7/opened",expect.objectContaining({method:"POST"}))
+  grant({applyUrl:"https://jobs.test/1",attemptId:"a1"})
+  await waitFor(()=>expect(tab.location.replace).toHaveBeenCalledWith("https://jobs.test/1"))
+ }finally{open.mockRestore()}
+})

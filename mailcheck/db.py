@@ -15,7 +15,7 @@ from . import config
 from .models import Classification, NormalizedMessage
 
 # Version 39 was used by a later-reverted release; do not reuse it.
-SCHEMA_VERSION = 66
+SCHEMA_VERSION = 67
 SHARED_SCHEMA_MIN_VERSION = 50
 
 #: ``INSERT ... RETURNING`` needs SQLite 3.35 (2021). Python 3.11 bundles far
@@ -345,9 +345,10 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
                 from .pipeline_engine import SCHEMA as ENGINE_SCHEMA
                 from .sourcing_postings import SCHEMA as POSTING_SCHEMA
                 from .sourcing_fallbacks import SCHEMA as MATCH_EVIDENCE_SCHEMA
+                from .auto_bid_queue import SCHEMA as AUTO_BID_SCHEMA, install_triggers as install_auto_bid_triggers
                 # executescript commits an existing transaction, so execute
                 # these simple DDL statements individually to retain the lock.
-                for statement in (SCHEMA + READ_SCHEMA + CHECKPOINT_SCHEMA + ASSISTANT_SCHEMA + FOLLOWUP_SCHEMA + PAYMENT_SCHEMA + REPLY_SCHEMA + OUTGOING_SCHEMA + SOURCING_SCHEMA + NATIVE_SCHEMA + PROCESS_SCHEMA + PIPELINE_SCHEMA + ENGINE_SCHEMA + ACTIVITY_SCHEMA + POSTING_SCHEMA + MATCH_EVIDENCE_SCHEMA).split(";"):
+                for statement in (SCHEMA + READ_SCHEMA + CHECKPOINT_SCHEMA + ASSISTANT_SCHEMA + FOLLOWUP_SCHEMA + PAYMENT_SCHEMA + REPLY_SCHEMA + OUTGOING_SCHEMA + SOURCING_SCHEMA + NATIVE_SCHEMA + PROCESS_SCHEMA + PIPELINE_SCHEMA + ENGINE_SCHEMA + ACTIVITY_SCHEMA + POSTING_SCHEMA + MATCH_EVIDENCE_SCHEMA + AUTO_BID_SCHEMA).split(";"):
                     if statement.strip():
                         conn.execute(statement)
                 _migrate(conn)
@@ -355,6 +356,7 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
                     if statement.strip():
                         conn.execute(statement)
                 migrate_native(conn)
+                install_auto_bid_triggers(conn)
                 from .realtime.storage import initialize as initialize_realtime
                 initialize_realtime(conn)
                 initialize_activity(conn)

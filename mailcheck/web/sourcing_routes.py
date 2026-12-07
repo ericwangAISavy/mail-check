@@ -41,6 +41,15 @@ class OpenedLink(BaseModel):
     model_config = ConfigDict(extra="forbid")
     row_id: Key
     job_created_at: FiniteFloat
+    operationId: uuid.UUID | None = None
+
+
+class ManualOutcome(BaseModel):
+    row_id: Key
+    operationId: uuid.UUID
+    attemptId: Key
+    outcome: Literal['submitted', 'needs_verification', 'not_submitted']
+    evidence: Literal['operator_reconciliation', 'ambiguous_dispatch', 'no_click_tab_closed'] | None = None
 
 
 class Style(BaseModel):
@@ -432,14 +441,46 @@ def install(app, frontend_page, secure_cookies, *, gateway_managed=False):
         # The snapshot already contains JSON-compatible values.
         return JSONResponse(data)
 
+    def operator(req):
+        identity = principal(req)
+        if identity["role"] == "bidder":
+            return f"bidder:{identity['bidder_id']}"
+        if gateway_managed:
+            return req.headers.get("x-offerpath-auto-bid-operator")
+        return "admin:standalone"
+
     @router.post("/api/sourcing/tabs/{tab_id}/opened")
     def open_link(tab_id: int, body: OpenedLink, req: Request):
-        if principal(req)["role"] != "bidder":
-            raise HTTPException(403, "Bidder access required.")
-        with db.session() as conn, sheets.atomic(conn):
-            if not sheets.mark_link_opened(conn, owned(conn, tab_id, req), body.row_id, body.job_created_at):
-                raise HTTPException(404, "Job link not found.")
-        return {"ok": True}
+        from .. import auto_bid_queue
+        from .auto_bid_routes import queue_error
+
+        try:
+            with db.session() as conn, db.atomic_write(conn):
+                tab = owned(conn, tab_id, req)
+                result = auto_bid_queue.manual_open(conn, tab, body.row_id, body.job_created_at,
+                                                    str(body.operationId) if body.operationId else None, operator(req))
+                if result is not None:
+                    return result
+                if principal(req)["role"] != "bidder":
+                    raise HTTPException(403, "Bidder access required.")
+                if not sheets.mark_link_opened(conn, tab, body.row_id, body.job_created_at):
+                    raise HTTPException(404, "Job link not found.")
+            return {"ok": True}
+        except auto_bid_queue.QueueError as exc:
+            return queue_error(exc)
+
+    @router.post("/api/sourcing/tabs/{tab_id}/application-outcome")
+    def resolve_manual(tab_id: int, body: ManualOutcome, req: Request):
+        from .. import auto_bid_queue
+        from .auto_bid_routes import queue_error
+
+        try:
+            with db.session() as conn:
+                tab = owned(conn, tab_id, req)
+                return auto_bid_queue.manual_outcome(conn, tab, body.row_id,
+                    body.model_dump(mode="json", exclude_none=True, exclude={"row_id"}), operator(req))
+        except auto_bid_queue.QueueError as exc:
+            return queue_error(exc)
 
     @router.post("/api/sourcing/tabs/{tab_id}/save")
     def save(tab_id: int, body: Save, req: Request):
@@ -557,10 +598,13 @@ def install(app, frontend_page, secure_cookies, *, gateway_managed=False):
                 ).fetchone()[0]
                 context = ' '.join([tab['name'], title, tab['account_label']])
                 try:
+                    from ..auto_bid_queue import row_statuses
+                    statuses = row_statuses(conn, tab['id'])
                     for match in sheets.search_rows(conn, dict(tab), words, context):
                         if len(results) < 500:
                             results.append({
                                 **match, "tab_id": tab['id'], "bidder": tab['name'],
+                                **({'auto_bid': statuses[match['row_id']]} if match['row_id'] in statuses else {}),
                                 "profile": title, "account_id": tab['account_id'],
                                 "refreshed_at": tab['updated_at'],
                             })

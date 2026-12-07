@@ -19,6 +19,7 @@ from starlette.requests import ClientDisconnect
 from pydantic import BaseModel, Field
 
 from ..bidder_access import BidderAccess, username_key, viewer_read_allowed
+from ..auto_bid_access import AutoBidAccess, credential_path
 from .. import bidder_visits
 from datetime import date
 from ..maintenance import MaintenanceLock, lock_path
@@ -64,6 +65,12 @@ class Login(BaseModel):
     password: str = Field(min_length=1,max_length=256)
     role: str | None = Field(default=None,max_length=16)
     bidder_id: int | None = Field(default=None,ge=1)
+
+
+class AutoBidDevice(BaseModel):
+    accountId: int = Field(gt=0)
+    bidderId: int = Field(gt=0)
+    label: str = Field(min_length=1, max_length=100, pattern=r"\S")
 
 
 class BidderPassword(BaseModel):
@@ -119,6 +126,7 @@ def create_gateway(*,allowed_hosts=None,secure_cookies=False,max_workspaces=4,st
     admin_change_lock=threading.Lock()
     bidder_change_lock=asyncio.Lock()
     bidder_access=BidderAccess(store)
+    auto_bid_access = AutoBidAccess(store)
     visits_path=store.root/bidder_visits.FILENAME
 
     async def note_visit(identity,request,*,sign_in=False):
@@ -293,6 +301,17 @@ def create_gateway(*,allowed_hosts=None,secure_cookies=False,max_workspaces=4,st
         if not identity or not identity['is_owner']:raise HTTPException(403,'Owner access required.')
         return identity
 
+    async def companion_identity(request, account_id):
+        kind, _, secret = request.headers.get('authorization', '').partition(' ')
+        if kind.lower() != 'bearer':
+            return None
+        workspace = request.headers.get('x-offerpath-workspace', '')
+        grant = await asyncio.to_thread(auto_bid_access.authenticate, secret, workspace, account_id)
+        if not grant:
+            return None
+        return {**grant, 'role': 'companion', 'workspace_id': workspace,
+                'must_change_password': False, 'is_owner': False}
+
     @app.middleware('http')
     async def boundary(request,call_next):
         host=urlparse('//'+request.headers.get('host','')).hostname or ''
@@ -309,13 +328,19 @@ def create_gateway(*,allowed_hosts=None,secure_cookies=False,max_workspaces=4,st
         if request.method not in ('GET','HEAD','OPTIONS'):
             origin=request.headers.get('origin')
             if (origin and origin!=f'{request.url.scheme}://{request.headers.get("host","")}') or request.headers.get('sec-fetch-site')=='cross-site':return JSONResponse({'error':'Cross-origin requests are not allowed.'},403)
+        companion_account = credential_path(path, request.method)
+        if path.startswith('/api/v1/applicants/') and companion_account is None:
+            return JSONResponse({'error': 'Not found.'}, status_code=404)
         asset_request=path.startswith('/assets/')
         public_file=asset_request or path.startswith('/static/') or path=='/login'
         if request.method in ('GET','HEAD'):
             request.state.read_deadline=asyncio.get_running_loop().time()+READ_REQUEST_TIMEOUT
         try:
             async with asyncio.timeout(AUTH_REQUEST_TIMEOUT):
-                identity=None if public_file else await asyncio.to_thread(identity_for,request.cookies.get(COOKIE))
+                if companion_account is not None:
+                    identity = await companion_identity(request, companion_account)
+                else:
+                    identity = None if public_file else await asyncio.to_thread(identity_for, request.cookies.get(COOKIE))
         except (TimeoutError,sqlite3.Error) as exc:
             request.state.failure_evidence = failure(exc)
             logging.getLogger(__name__).warning('Session storage is busy or unavailable (%s); authentication request deferred.',type(exc).__name__)
@@ -609,10 +634,70 @@ def create_gateway(*,allowed_hosts=None,secure_cookies=False,max_workspaces=4,st
         owner(request)
         with store.connect() as conn:return {'events':[dict(r) for r in conn.execute('SELECT id,at,actor,action,target FROM audit ORDER BY id DESC LIMIT 100')]}
 
+    @app.get('/api/admin/auto-bid/scopes')
+    async def auto_bid_scopes(request: Request):
+        owner(request)
+        return await proxy_request('api/v1/auto-bid/admin/scopes', request, auto_bid_admin=True)
+
+    @app.get('/api/admin/auto-bid/devices')
+    async def auto_bid_devices(request: Request):
+        identity = owner(request)
+        return {'devices': await asyncio.to_thread(auto_bid_access.list_devices, identity['workspace_id'])}
+
+    @app.post('/api/admin/auto-bid/devices')
+    async def create_auto_bid_device(body: AutoBidDevice, request: Request):
+        import json
+
+        identity = owner(request)
+        checked = await proxy_request('api/v1/auto-bid/admin/scope', request, auto_bid_admin=True)
+        if checked.status_code != 200:
+            return checked
+        scope = json.loads(checked.body)
+        await asyncio.to_thread(store.validate_dispatch, request.cookies.get(COOKIE), identity['workspace_id'])
+        result = await asyncio.to_thread(
+            auto_bid_access.provision, identity['workspace_id'], body.accountId, scope['accountGeneration'],
+            body.bidderId, body.label.strip(), actor=identity['user_id'],
+        )
+        return JSONResponse(result, status_code=201)
+
+    @app.post('/api/admin/auto-bid/devices/{device_id}/rotate')
+    async def rotate_auto_bid_device(device_id: str, request: Request):
+        identity = owner(request)
+        await asyncio.to_thread(store.validate_dispatch, request.cookies.get(COOKIE), identity['workspace_id'])
+        try:
+            return await asyncio.to_thread(auto_bid_access.rotate, identity['workspace_id'], device_id,
+                                           actor=identity['user_id'])
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from exc
+
+    @app.delete('/api/admin/auto-bid/devices/{device_id}')
+    async def revoke_auto_bid_device(device_id: str, request: Request):
+        identity = owner(request)
+        await asyncio.to_thread(store.validate_dispatch, request.cookies.get(COOKIE), identity['workspace_id'])
+        try:
+            await asyncio.to_thread(auto_bid_access.revoke, identity['workspace_id'], device_id,
+                                    actor=identity['user_id'])
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        return {'ok': True}
+
+    @app.post('/api/admin/auto-bid/accounts/{account_id}/mode')
+    async def set_auto_bid_mode(account_id: int, request: Request):
+        owner(request)
+        return await proxy_request(f'api/v1/auto-bid/admin/accounts/{account_id}/mode', request, auto_bid_admin=True)
+
+    @app.post('/api/admin/auto-bid/accounts/{account_id}/items/{item_id}/outcome')
+    async def reconcile_auto_bid_item(account_id: int, item_id: str, request: Request):
+        owner(request)
+        if not item_id or not item_id.isascii() or not item_id.replace('-', '').isalnum():
+            raise HTTPException(404, 'Not found.')
+        return await proxy_request(f'api/v1/auto-bid/admin/accounts/{account_id}/items/{item_id}/outcome',
+                                   request, auto_bid_admin=True)
+
     @app.api_route('/api/admin/{path:path}',methods=['GET','POST','PUT','DELETE','PATCH'])
     def missing_admin(path:str,request:Request):owner(request);raise HTTPException(404,'Not found.')
 
-    async def proxy_request(path:str,request:Request):
+    async def proxy_request(path:str,request:Request, *, auto_bid_admin=False):
         if not path.startswith('api/'):
             return page()
         from urllib.parse import unquote
@@ -621,18 +706,26 @@ def create_gateway(*,allowed_hosts=None,secure_cookies=False,max_workspaces=4,st
         if any(segment in ('.','..') for segment in normalized.split('/')) or '\\' in normalized:
             raise HTTPException(400,'Invalid API path.')
         identity=request.state.identity
+        if normalized.startswith('api/v1/auto-bid/admin/') and not auto_bid_admin:
+            raise HTTPException(404, 'Not found.')
+        if normalized.startswith('api/v1/applicants/') and identity['role'] != 'companion':
+            raise HTTPException(401, 'A companion credential is required.')
         global_settings=path.startswith(('api/settings','api/rules')) or path.rstrip('/')=='api/autocheck'
         if global_settings and not identity['is_owner']:raise HTTPException(403,'Settings are managed by the owner.')
         target='legacy' if global_settings else identity['workspace_id']
         body=await request.body()
-        if len(body)>4_000_000:raise HTTPException(413,'Request is too large.')
+        limit = 512_000 if identity['role'] == 'companion' else 4_000_000
+        if len(body)>limit:raise HTTPException(413,'Request is too large.')
         try:worker=await ready_workspace(target)
         except (RuntimeError,OSError,ValueError):raise HTTPException(503,'This workspace worker is unavailable. Contact the owner or retry later.')
         # Revalidate after potentially slow body reads and worker startup.
         # A reset, suspension, logout or workspace switch may have completed
         # since the initial middleware check.
         async def validate_dispatch():
-            if identity['role']=='bidder':
+            if identity['role'] == 'companion':
+                if await companion_identity(request, identity['accountId']) != identity:
+                    raise RevokedSession('Sign in again to connect the companion.')
+            elif identity['role']=='bidder':
                 await asyncio.to_thread(bidder_access.validate_dispatch,request.cookies.get(COOKIE),identity['workspace_id'])
             else:
                 await asyncio.to_thread(store.validate_dispatch,request.cookies.get(COOKIE),identity['workspace_id'],
@@ -664,6 +757,18 @@ def create_gateway(*,allowed_hosts=None,secure_cookies=False,max_workspaces=4,st
         if identity['role']=='bidder':
             headers['x-offerpath-viewer']='bidder'
             headers['x-offerpath-bidder']=str(identity['bidder_id'])
+        if identity['role'] == 'companion':
+            headers.update({
+                'x-offerpath-auto-bid-device': identity['deviceId'],
+                'x-offerpath-auto-bid-account': str(identity['accountId']),
+                'x-offerpath-auto-bid-generation': identity['accountGeneration'],
+                'x-offerpath-auto-bid-bidder': str(identity['bidderId']),
+            })
+        elif identity['role'] == 'admin' and path.startswith('api/sourcing/'):
+            headers['x-offerpath-auto-bid-operator'] = 'admin:' + str(identity['user_id'])
+        if auto_bid_admin:
+            headers['x-offerpath-auto-bid-admin'] = 'owner'
+            headers['x-offerpath-auto-bid-operator'] = 'admin:' + str(identity['user_id'])
         if identity['role']=='admin' and path.startswith('api/pipeline-board'):
             # Company feedback lives here; the worker's pipeline engine receives the
             # companies to exclude from tracking (workers cannot read this store).
