@@ -17,13 +17,13 @@ from uuid import UUID
 
 from starlette.concurrency import run_in_threadpool
 from fastapi import FastAPI, Query, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from .static_files import CompressedStaticFiles, PortableStaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field, ValidationError
 
 from .. import config as cfgmod
-from .. import followups, db, replies, outgoing, outlook_auth, secrets, interviews, interview_processes, payments, sourcing_verification
+from .. import followups, db, replies, outgoing, outlook_auth, secrets, interviews, interview_processes, payments, sourcing_verification, account_profiles
 from ..analytics import DashboardFilters, dashboard_data
 from .. import bidder_visits
 from ..pipeline import build_source, check_once, reclassify
@@ -2290,6 +2290,71 @@ def create_app(*, allowed_hosts: list[str] | None = None, secure_cookies: bool =
         with db.session() as conn:
             db.remove_account(conn, label)
         return {"ok": True, "message": f"Removed {label}."}
+
+    def _bidder_assigned_to_account(conn, bidder_id, account_id):
+        day = payments.today().isoformat()
+        return bool(conn.execute(
+            "SELECT 1 FROM bidder_assignments WHERE account_id=? AND bidder_id=? AND start_date<=? AND (end_date IS NULL OR end_date>=?)",
+            (account_id, bidder_id, day, day),
+        ).fetchone())
+
+    @app.get("/api/accounts/{account_id}/profile")
+    def api_account_profile(account_id: int, request: Request):
+        with db.session() as conn:
+            if request.state.role == "bidder" and not _bidder_assigned_to_account(conn, request.state.bidder_id, account_id):
+                return _err("No such account.", 404)
+            if not db.get_account_by_id(conn, account_id):
+                return _err("No such account.", 404)
+            fields = account_profiles.profile(conn, account_id) or {}
+            resume = account_profiles.resume_meta(conn, account_id)
+        return {"text": fields.get("text"), "resume": resume}
+
+    @app.post("/api/accounts/{account_id}/profile")
+    def api_save_account_profile(account_id: int, body: account_profiles.ProfileText, request: Request):
+        if request.state.role != "admin":
+            return _err("Admin access required.", 403)
+        with db.session() as conn:
+            if not db.get_account_by_id(conn, account_id):
+                return _err("No such account.", 404)
+            account_profiles.save_profile(conn, account_id, body)
+        return {"ok": True, "message": "Profile info saved."}
+
+    @app.post("/api/accounts/{account_id}/resume")
+    def api_upload_account_resume(account_id: int, body: account_profiles.ResumeUpload, request: Request):
+        if request.state.role != "admin":
+            return _err("Admin access required.", 403)
+        with db.session() as conn:
+            if not db.get_account_by_id(conn, account_id):
+                return _err("No such account.", 404)
+            try:
+                revision = account_profiles.save_resume(conn, account_id, body)
+            except account_profiles.ProfileError as exc:
+                return _err(str(exc))
+        return {"ok": True, "message": "Resume uploaded.", "revision": revision}
+
+    @app.post("/api/accounts/{account_id}/resume/remove")
+    def api_remove_account_resume(account_id: int, request: Request):
+        if request.state.role != "admin":
+            return _err("Admin access required.", 403)
+        with db.session() as conn:
+            if not db.get_account_by_id(conn, account_id):
+                return _err("No such account.", 404)
+            account_profiles.remove_resume(conn, account_id)
+        return {"ok": True, "message": "Resume removed."}
+
+    @app.get("/api/accounts/{account_id}/resume")
+    def api_download_account_resume(account_id: int, request: Request):
+        with db.session() as conn:
+            if request.state.role == "bidder" and not _bidder_assigned_to_account(conn, request.state.bidder_id, account_id):
+                return _err("No such account.", 404)
+            if not db.get_account_by_id(conn, account_id):
+                return _err("No such account.", 404)
+            resume = account_profiles.resume_bytes(conn, account_id)
+        if not resume:
+            return _err("No resume uploaded.", 404)
+        return Response(resume["data"], media_type=resume["content_type"],
+                         headers={"Content-Disposition": f'attachment; filename="{resume["filename"]}"',
+                                  "Cache-Control": "private, no-store"})
 
     def _drain_read_updates(label):
         """Apply queued Outlook read updates right after a reconnect grants access.

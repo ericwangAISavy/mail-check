@@ -359,6 +359,8 @@ def create_gateway(*,allowed_hosts=None,secure_cookies=False,max_workspaces=4,st
                 expected=request.query_params.get('workspace')
             if request.method == 'GET' and path.startswith(('/api/auth/avatars/admin/', '/api/auth/avatars/bidder/')):
                 expected=request.query_params.get('workspace')
+            if request.method == 'GET' and path.startswith('/api/teams/') and path.endswith('/avatar'):
+                expected=request.query_params.get('workspace')
             if not expected and request.method=='GET' and path.startswith('/api/admin/backups/file/'):
                 expected=request.query_params.get('workspace')
             if path.startswith('/api/') and expected!=identity['workspace_id']:
@@ -549,6 +551,9 @@ def create_gateway(*,allowed_hosts=None,secure_cookies=False,max_workspaces=4,st
 
     from .system_monitoring import install as install_monitoring
     install_monitoring(app, store, pool, owner, lambda: len(leases))
+
+    from .team_channel_routes import install as install_teams
+    install_teams(app, store, pool, original_db, COOKIE)
 
     async def origin_health():
         # Gateway liveness must not restart healthy services for a failed dependency.

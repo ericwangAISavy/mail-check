@@ -170,3 +170,19 @@ export async function downloadFile(url: string, filename: string) {
     anchor.remove();URL.revokeObjectURL(objectUrl)
   }
 }
+
+/** Like downloadFile, but for binary content: reads the body as a Blob instead of
+ * decoding it as text, so a PDF/DOC/DOCX byte stream is never corrupted. */
+export async function downloadBinaryFile(url: string, filename: string) {
+  const response = await fetch(url, { headers: workspaceId ? {"X-OfferPath-Workspace": workspaceId} : {} })
+  if (!response.ok) throw new ApiError(`The download could not be completed (${response.status}).`, response.status)
+  const blob = await response.blob()
+  const objectUrl = URL.createObjectURL(blob)
+  const anchor = document.createElement("a")
+  try {
+    anchor.href=objectUrl;anchor.download=filename
+    document.body.appendChild(anchor);anchor.click()
+  } finally {
+    anchor.remove();URL.revokeObjectURL(objectUrl)
+  }
+}

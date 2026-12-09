@@ -3,12 +3,23 @@
 :root body .app-frame .mc-chip.is-ok { color:color-mix(in srgb,var(--state-done,#12b886) 85%,var(--foreground)); border-color:color-mix(in srgb,var(--state-done,#12b886) 45%,transparent); background:color-mix(in srgb,var(--state-done,#12b886) 12%,transparent); }
 :root body .app-frame .mc-chip.is-danger { color:#fff; border-color:#c62f3d; background:#c62f3d; }
 
-:root body .app-frame .mc-alarm { display:flex; flex-shrink:0; align-items:center; gap:16px; padding:14px var(--ui-gutter,20px); background:#c62f3d; color:#fff; }
+/* Sticks just under the topbar so scrolling a long Dashboard or Payments page never hides it;
+   its own shadow keeps it visually in front of the content once it is stuck. */
+:root body .app-frame .mc-alarm { position:sticky; top:66px; z-index:14; display:flex; flex-shrink:0; align-items:center; gap:16px; padding:14px var(--ui-gutter,20px); background:#c62f3d; color:#fff; box-shadow:0 10px 18px -12px rgb(0 0 0 / .45); }
 :root body .app-frame .mc-alarm-icon { display:grid; flex:none; place-items:center; width:44px; height:44px; border-radius:50%; background:rgb(255 255 255 / .18); animation:mc-pulse 1.6s ease-out 4; }
 :root body .app-frame .mc-alarm > div { display:flex; flex-direction:column; gap:3px; min-width:0; }
 :root body .app-frame .mc-alarm strong { color:#fff; font-size:17px; line-height:22px; font-weight:700; }
 :root body .app-frame .mc-alarm span { color:#fff; font-size:13.5px; line-height:19px; }
+:root body .app-frame .mc-alarm-hint { color:rgb(255 255 255 / .88); font-size:12.5px !important; }
 :root body .app-frame .mc-alarm b { font-weight:700; }
 @keyframes mc-pulse { 0% { box-shadow:0 0 0 0 rgb(255 255 255 / .6); } 100% { box-shadow:0 0 0 12px rgb(255 255 255 / 0); } }
 @media (prefers-reduced-motion:reduce) { :root body .app-frame .mc-alarm-icon { animation:none; } }
 @media (max-width:700px) { :root body .app-frame .mc-chip span { display:none; } :root body .app-frame .mc-chip { padding:0 6px; } }
+@media (max-width:1023px) { :root body .app-frame .mc-alarm { top:59px; } }
+
+/* Replaces Inbox / Job sourcing outright: same calm empty-state layout the rest of the app
+   uses for "nothing here", but in the alarm's red so it still reads as a block, not emptiness. */
+:root body .app-frame .mc-lockout { border-style:solid; border-color:color-mix(in srgb,#c62f3d 45%,var(--border)); background:color-mix(in srgb,#c62f3d 7%,var(--card)); }
+:root body .app-frame .mc-lockout-mark { color:#c62f3d; border-color:color-mix(in srgb,#c62f3d 45%,var(--border)); background:color-mix(in srgb,#c62f3d 14%,transparent); }
+:root body .app-frame .mc-lockout h2 { color:#c62f3d; }
+:root body .app-frame .mc-lockout-hint { font-size:13px; }

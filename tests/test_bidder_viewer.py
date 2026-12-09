@@ -168,6 +168,18 @@ def test_bidder_sourcing_read_allowlist(system,worker_mock):
         assert bidder.post('/api/sourcing/tabs/7/opened/other',json={}).status_code==403
 
 
+def test_bidder_account_profile_read_allowlist(system,worker_mock):
+    app,store,pool=system
+    with TestClient(app) as admin,closing(TestClient(app)) as bidder:
+        login(admin);enable(admin)
+        bidder_login(bidder,admin.get('/api/auth/bidders').json()['bidders'][0])
+        for path in ['/api/accounts/7/profile','/api/accounts/7/resume']:
+            assert bidder.get(path).status_code==200,path
+        for path in ['/api/accounts/7/profile','/api/accounts/7/resume','/api/accounts/7/resume/remove']:
+            assert bidder.post(path,json={}).status_code==403,path
+        assert bidder.get('/api/accounts/abc/profile').status_code==403
+
+
 def test_typed_bidder_username_and_private_directories(system,worker_mock):
     app,store,pool=system
     with TestClient(app) as admin,closing(TestClient(app)) as bidder:

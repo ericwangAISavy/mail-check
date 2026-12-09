@@ -143,6 +143,21 @@ function mount(fullToolbar = true) {
     </QueryClientProvider>,
   );
 }
+it('opens the profile & resume view for the selected account and downloads its resume',async()=>{
+  const profile={text:"Jamie Rivera",
+    resume:{filename:"resume.pdf",content_type:"application/pdf",size:1234,revision:"r1",updated_at:"2026-01-01"}}
+  vi.stubGlobal('fetch',vi.fn(async(url:string)=>new Response(JSON.stringify(
+    url==='/api/sourcing'?index:String(url).startsWith('/api/accounts/')?profile:snapshot
+  ),{headers:{'content-type':'application/json'}})))
+  const apiLib=await import("@/lib/api")
+  const download=vi.spyOn(apiLib,'downloadBinaryFile').mockResolvedValue(undefined)
+  mount(false)
+  await screen.findByLabelText('Applicant account')
+  fireEvent.click(await screen.findByRole('button',{name:'Profile & resume'}))
+  await screen.findByText('Jamie Rivera')
+  fireEvent.click(screen.getByRole('button',{name:'Download resume'}))
+  await waitFor(()=>expect(download).toHaveBeenCalledWith('/api/accounts/1/resume','resume.pdf'))
+})
 it('switches applicant accounts from the labelled header selector',async()=>{
   const multi={...index,books:index.books.map(book=>({...book,tabs:[...book.tabs,{...book.tabs[0],id:2,title:'Second profile'}]}))}
   vi.stubGlobal('fetch',vi.fn(async(url:string)=>new Response(JSON.stringify(url==='/api/sourcing'?multi:snapshot),{headers:{'content-type':'application/json'}})))

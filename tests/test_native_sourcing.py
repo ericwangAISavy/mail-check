@@ -809,7 +809,8 @@ class NativeSheetTests(unittest.TestCase):
             for _ in range(2):
                 response = client.post(f'{url}/opened', headers=alex, json=payload)
                 self.assertEqual(response.status_code, 200, response.text)
-            self.assertNotIn('opened_row_ids', client.get(url, headers=worker).json())
+            # Only bidders record opens, but the tab's admin can see which jobs the bidder went through.
+            self.assertEqual(client.get(url, headers=worker).json()['opened_row_ids'], [row_id])
             self.assertEqual(client.get(other_url, headers=blair).json()['opened_row_ids'], [])
             self.assertEqual(client.get(url, headers=blair).status_code, 404)
         self.assertEqual(self.snapshot(), before)
@@ -833,6 +834,21 @@ class NativeSheetTests(unittest.TestCase):
             payload['job_created_at'] += 1
             self.assertEqual(client.post(f'{url}/opened', headers=alex, json=payload).status_code, 200)
             self.assertEqual(client.get(url, headers=alex).json()['opened_row_ids'], [row_id])
+
+    def test_tab_without_account_reports_no_opened_status(self):
+        from fastapi.testclient import TestClient
+        from mailcheck.web.app import create_app
+        tab = self.tab_id
+        # Deleting the account keeps the sheet but clears its account (ON DELETE SET NULL).
+        self.conn.execute('UPDATE native_tabs SET account_id=NULL WHERE id=?', (tab,))
+        self.conn.commit()
+        worker = {'x-offerpath-worker': 'worker-secret'}
+        bidder = {**worker, 'x-offerpath-viewer': 'bidder', 'x-offerpath-bidder': '1'}
+        with TestClient(create_app(worker_secret='worker-secret')) as client:
+            for headers in (worker, bidder):
+                response = client.get(f'/api/sourcing/tabs/{tab}', headers=headers)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertNotIn('opened_row_ids', response.json())
 
     def test_appended_job_fields_are_single_line(self):
         base=self.snapshot()

@@ -23,6 +23,8 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,at REAL NOT NULL,actor I
 '''
 from .interview_feedback import SCHEMA as FEEDBACK_SCHEMA
 SCHEMA+=FEEDBACK_SCHEMA
+from .teams import SCHEMA as TEAMS_SCHEMA
+SCHEMA+=TEAMS_SCHEMA
 
 
 class RevokedSession(PermissionError):
@@ -194,6 +196,12 @@ class ControlStore:
     def enabled_workspaces(self):
         with self.connect() as conn:return [dict(r) for r in conn.execute('SELECT * FROM workspaces WHERE enabled=1')]
 
+    def workspace_for_user(self,user_id):
+        with self.connect() as conn:
+            row=conn.execute('SELECT workspace_id FROM users WHERE id=? AND removed_at IS NULL',(user_id,)).fetchone()
+            if not row:raise LookupError('Admin not found.')
+            return row['workspace_id']
+
     def create_admin(self,token,username,name,password,*,expected_workspace=None):
         username=username.strip().casefold()
         if not re.fullmatch(r'[a-z][a-z0-9_.-]{2,63}',username) or username in ('owner','admin'):raise ValueError('Choose a unique username of 3–64 letters, digits, dots, underscores or hyphens; start with a letter.')
@@ -265,6 +273,9 @@ class ControlStore:
                 conn.execute("DELETE FROM account_avatars WHERE role='bidder' AND account_id IN (SELECT id FROM bidder_logins WHERE workspace_id=?)", (wid,))
                 conn.execute('DELETE FROM bidder_sessions WHERE login_id IN (SELECT id FROM bidder_logins WHERE workspace_id=?)',(wid,))
                 conn.execute('UPDATE bidder_logins SET enabled=0,salt=NULL,hash=NULL,version=? WHERE workspace_id=?',(secrets.token_hex(16),wid))
+            # A removed admin must not linger as a Team Channel member or manager
+            # under their tombstoned username.
+            conn.execute("UPDATE team_memberships SET status=CASE status WHEN 'invited' THEN 'cancelled' ELSE 'removed' END,removed_at=? WHERE user_id=? AND status IN('active','invited')",(time.time(),user_id))
             self.audit(conn,actor['user_id'],'remove-admin',f"{user_id}:{username}:{wid}")
             return wid
 
@@ -291,3 +302,260 @@ class ControlStore:
             self.audit(conn,user['id'],'switch-workspace',wid)
             conn.execute('DELETE FROM sessions WHERE token_hash=?',(hashlib.sha256(token.encode()).hexdigest(),))
             return self._session(conn,user,wid)
+
+    # ---------------------------------------------------------------- team channel
+    # Three tiers, enforced here rather than trusted from the client: the
+    # workspace owner (every team); a team's manager (their own team, plus the
+    # right to invite/remove/transfer within it); a team member (read-only
+    # access to their own team's aggregate view, and the right to leave it).
+    #
+    # The owner's authority tier is unconditional: _team_role always reports
+    # 'owner' for every team, regardless of whether the owner also holds an
+    # actual team_memberships row there. That row is a separate, optional
+    # thing — the owner opting in to being a *tracked teammate* of some team,
+    # so that team's manager sees the owner's own application/interview
+    # activity the same as anyone else's. It goes through the same invite and
+    # acceptance flow as any admin (see eligible_teammates, invite_members,
+    # set_manager) and is surfaced to clients only via the team's member list
+    # (team_detail/list_teams' `members`), never via `my_role`.
+
+    def _team_role(self,conn,team_id,user_id):
+        user=conn.execute('SELECT owner FROM users WHERE id=?',(user_id,)).fetchone()
+        if user and user['owner']:return 'owner'
+        row=conn.execute("SELECT role FROM team_memberships WHERE team_id=? AND user_id=? AND status='active'",(team_id,user_id)).fetchone()
+        return row['role'] if row else None
+
+    def _team_or_404(self,conn,team_id):
+        team=conn.execute('SELECT * FROM teams WHERE id=?',(team_id,)).fetchone()
+        if not team:raise ValueError('Team not found.')
+        return team
+
+    def _active_elsewhere(self,conn,user_id,*,exclude_team=None):
+        """True if user_id already has a membership (active or invited) in a team
+        other than exclude_team: a teammate belongs to at most one team at a time."""
+        row=conn.execute("SELECT 1 FROM team_memberships WHERE user_id=? AND status IN('active','invited') AND team_id IS NOT ?",(user_id,exclude_team)).fetchone()
+        return bool(row)
+
+    def _member_rows(self,conn,team_id):
+        return [dict(r) for r in conn.execute(
+            "SELECT m.*,u.username,u.enabled AS user_enabled,u.owner AS user_owner FROM team_memberships m JOIN users u ON u.id=m.user_id "
+            "WHERE m.team_id=? AND m.status IN('active','invited') ORDER BY m.role='manager' DESC,u.username",(team_id,))]
+
+    def _team_avatar_revision(self,conn,team_id):
+        row=conn.execute('SELECT revision FROM team_avatars WHERE team_id=?',(team_id,)).fetchone()
+        return row['revision'] if row else None
+
+    def eligible_teammates(self,token,*,expected_workspace=None):
+        """Enabled admins with no current team membership anywhere — the pool a
+        team can be built or grown from. Includes the owner: the owner already
+        has unconditional oversight of every team (see _team_role), but can also
+        opt in to being a tracked teammate — their own application/interview
+        activity visible to a team's manager — the same as any other admin. Any
+        admin may list this pool (a team manager needs it to invite); only the
+        owner or a team's own manager can actually send an invitation."""
+        with self.connect() as conn:
+            self.require_session(conn,token,workspace=expected_workspace)
+            return [dict(r) for r in conn.execute(
+                "SELECT u.id,u.username,u.owner,w.name AS workspace_name FROM users u JOIN workspaces w ON w.id=u.workspace_id "
+                "WHERE u.removed_at IS NULL AND u.enabled=1 AND NOT EXISTS("
+                "SELECT 1 FROM team_memberships m WHERE m.user_id=u.id AND m.status IN('active','invited')) ORDER BY u.username")]
+
+    def create_team(self,token,name,manager_user_id,invite_user_ids=None,*,expected_workspace=None):
+        if not name.strip() or len(name)>100:raise ValueError('Enter a team name of 1–100 characters.')
+        invite_user_ids=[uid for uid in (invite_user_ids or []) if uid!=manager_user_id]
+        with self._lock,self.connect() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            actor=self.require_session(conn,token,owner=True,workspace=expected_workspace)['user_id']
+            manager=conn.execute('SELECT * FROM users WHERE id=? AND removed_at IS NULL AND enabled=1',(manager_user_id,)).fetchone()
+            if not manager:raise ValueError('Choose an existing, enabled admin as manager.')
+            if self._active_elsewhere(conn,manager_user_id):raise ValueError('That admin already belongs to another team.')
+            tid=secrets.token_hex(12)
+            now=time.time()
+            conn.execute('INSERT INTO teams(id,name,created_by,created_at) VALUES(?,?,?,?)',(tid,name.strip(),actor,now))
+            conn.execute("INSERT INTO team_memberships(team_id,user_id,role,status,invited_by,invited_at,responded_at,active_since) VALUES(?,?,'manager','active',?,?,?,?)",
+                         (tid,manager_user_id,actor,now,now,now))
+            for uid in invite_user_ids:
+                member=conn.execute('SELECT * FROM users WHERE id=? AND removed_at IS NULL AND enabled=1',(uid,)).fetchone()
+                if not member or self._active_elsewhere(conn,uid):continue
+                conn.execute("INSERT INTO team_memberships(team_id,user_id,role,status,invited_by,invited_at) VALUES(?,?,'member','invited',?,?)",(tid,uid,actor,now))
+            self.audit(conn,actor,'create-team',tid)
+            return tid
+
+    def list_teams(self,token,*,expected_workspace=None):
+        with self.connect() as conn:
+            identity=self.require_session(conn,token,workspace=expected_workspace)
+            if identity['is_owner']:
+                teams=[dict(r) for r in conn.execute('SELECT * FROM teams ORDER BY created_at')]
+            else:
+                teams=[dict(r) for r in conn.execute(
+                    "SELECT t.* FROM teams t JOIN team_memberships m ON m.team_id=t.id WHERE m.user_id=? AND m.status='active' ORDER BY t.created_at",
+                    (identity['user_id'],))]
+            for team in teams:
+                members=self._member_rows(conn,team['id'])
+                team['members']=members
+                team['manager']=next((m for m in members if m['role']=='manager' and m['status']=='active'),None)
+                team['my_role']=self._team_role(conn,team['id'],identity['user_id'])
+                team['avatar_revision']=self._team_avatar_revision(conn,team['id'])
+            pending=[dict(r) for r in conn.execute(
+                "SELECT m.team_id,t.name AS team_name,m.invited_at,"
+                "(SELECT u.username FROM team_memberships mm JOIN users u ON u.id=mm.user_id WHERE mm.team_id=t.id AND mm.role='manager' AND mm.status='active') AS manager_name "
+                "FROM team_memberships m JOIN teams t ON t.id=m.team_id WHERE m.user_id=? AND m.status='invited' ORDER BY m.invited_at",
+                (identity['user_id'],))]
+            return {'teams':teams,'pending_invites':pending,'is_owner':identity['is_owner']}
+
+    def team_detail(self,token,team_id,*,expected_workspace=None):
+        with self.connect() as conn:
+            identity=self.require_session(conn,token,workspace=expected_workspace)
+            team=dict(self._team_or_404(conn,team_id))
+            role=self._team_role(conn,team_id,identity['user_id'])
+            if not role:raise PermissionError('You do not have access to this team.')
+            team['members']=self._member_rows(conn,team_id)
+            team['my_role']=role
+            team['avatar_revision']=self._team_avatar_revision(conn,team_id)
+            return team
+
+    def invite_members(self,token,team_id,user_ids,*,expected_workspace=None):
+        with self._lock,self.connect() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            identity=self.require_session(conn,token,workspace=expected_workspace)
+            self._team_or_404(conn,team_id)
+            if self._team_role(conn,team_id,identity['user_id']) not in('owner','manager'):raise PermissionError('Only the team manager or the owner can invite.')
+            now=time.time()
+            invited=[]
+            for uid in user_ids:
+                member=conn.execute('SELECT * FROM users WHERE id=? AND removed_at IS NULL AND enabled=1',(uid,)).fetchone()
+                if not member:continue
+                existing=conn.execute('SELECT * FROM team_memberships WHERE team_id=? AND user_id=?',(team_id,uid)).fetchone()
+                if existing and existing['status'] in('active','invited'):continue
+                if self._active_elsewhere(conn,uid,exclude_team=team_id):continue
+                if existing:
+                    conn.execute("UPDATE team_memberships SET role='member',status='invited',invited_by=?,invited_at=?,responded_at=NULL,active_since=NULL,removed_at=NULL WHERE id=?",(identity['user_id'],now,existing['id']))
+                else:
+                    conn.execute("INSERT INTO team_memberships(team_id,user_id,role,status,invited_by,invited_at) VALUES(?,?,'member','invited',?,?)",(team_id,uid,identity['user_id'],now))
+                invited.append(uid)
+            self.audit(conn,identity['user_id'],'invite-team-member',f'{team_id}:{invited}')
+            return invited
+
+    def respond_to_invite(self,token,team_id,accept,*,expected_workspace=None):
+        with self._lock,self.connect() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            identity=self.require_session(conn,token,workspace=expected_workspace)
+            row=conn.execute("SELECT * FROM team_memberships WHERE team_id=? AND user_id=? AND status='invited'",(team_id,identity['user_id'])).fetchone()
+            if not row:raise ValueError('That invitation is no longer available.')
+            now=time.time()
+            if accept:
+                if self._active_elsewhere(conn,identity['user_id'],exclude_team=team_id):raise ValueError('You already belong to another team.')
+                conn.execute("UPDATE team_memberships SET status='active',responded_at=?,active_since=? WHERE id=?",(now,now,row['id']))
+                if row['role']=='manager':
+                    # An owner-initiated manager reassignment (set_manager) leaves the outgoing
+                    # manager active as a member until the incoming one actually accepts, rather
+                    # than assuming their consent the moment the owner sends the invite.
+                    conn.execute("UPDATE team_memberships SET role='member' WHERE team_id=? AND role='manager' AND status='active' AND id!=?",(team_id,row['id']))
+            else:
+                conn.execute("UPDATE team_memberships SET status='declined',responded_at=? WHERE id=?",(now,row['id']))
+            self.audit(conn,identity['user_id'],'accept-team-invite' if accept else 'decline-team-invite',team_id)
+            return accept
+
+    def cancel_invite(self,token,team_id,user_id,*,expected_workspace=None):
+        with self._lock,self.connect() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            identity=self.require_session(conn,token,workspace=expected_workspace)
+            if self._team_role(conn,team_id,identity['user_id']) not in('owner','manager'):raise PermissionError('Only the team manager or the owner can manage invitations.')
+            row=conn.execute("SELECT * FROM team_memberships WHERE team_id=? AND user_id=? AND status='invited'",(team_id,user_id)).fetchone()
+            if not row:raise ValueError('That invitation is no longer pending.')
+            conn.execute("UPDATE team_memberships SET status='cancelled',responded_at=? WHERE id=?",(time.time(),row['id']))
+            self.audit(conn,identity['user_id'],'cancel-team-invite',f'{team_id}:{user_id}')
+
+    def remove_member(self,token,team_id,user_id,*,expected_workspace=None):
+        with self._lock,self.connect() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            identity=self.require_session(conn,token,workspace=expected_workspace)
+            if self._team_role(conn,team_id,identity['user_id']) not in('owner','manager'):raise PermissionError('Only the team manager or the owner can remove a member.')
+            row=conn.execute("SELECT * FROM team_memberships WHERE team_id=? AND user_id=? AND status='active'",(team_id,user_id)).fetchone()
+            if not row:raise ValueError('That admin is not an active member of this team.')
+            if row['role']=='manager':raise ValueError('Reassign the manager before removing them.')
+            conn.execute("UPDATE team_memberships SET status='removed',removed_at=? WHERE id=?",(time.time(),row['id']))
+            self.audit(conn,identity['user_id'],'remove-team-member',f'{team_id}:{user_id}')
+
+    def leave_team(self,token,team_id,*,expected_workspace=None):
+        with self._lock,self.connect() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            identity=self.require_session(conn,token,workspace=expected_workspace)
+            row=conn.execute("SELECT * FROM team_memberships WHERE team_id=? AND user_id=? AND status='active'",(team_id,identity['user_id'])).fetchone()
+            if not row:raise ValueError('You are not an active member of this team.')
+            if row['role']=='manager':raise ValueError('Transfer the manager role to someone else before leaving.')
+            conn.execute("UPDATE team_memberships SET status='removed',removed_at=? WHERE id=?",(time.time(),row['id']))
+            self.audit(conn,identity['user_id'],'leave-team',team_id)
+
+    def set_manager(self,token,team_id,new_manager_user_id,*,expected_workspace=None):
+        """Owner-only reassignment to any eligible admin, or a manager handing
+        the role to an existing active member of their own team (self-transfer)."""
+        with self._lock,self.connect() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            identity=self.require_session(conn,token,workspace=expected_workspace)
+            role=self._team_role(conn,team_id,identity['user_id'])
+            if role not in('owner','manager'):raise PermissionError('Only the team manager or the owner can change the manager.')
+            current=conn.execute("SELECT * FROM team_memberships WHERE team_id=? AND role='manager' AND status='active'",(team_id,)).fetchone()
+            if current and current['user_id']==new_manager_user_id:return  # already the manager
+            now=time.time()
+            if role=='manager':
+                target=conn.execute("SELECT * FROM team_memberships WHERE team_id=? AND user_id=? AND role='member' AND status='active'",(team_id,new_manager_user_id)).fetchone()
+                if not target:raise ValueError('Choose an existing, active member of this team to hand the role to.')
+                conn.execute("UPDATE team_memberships SET role='manager' WHERE id=?",(target['id'],))
+                if current:conn.execute("UPDATE team_memberships SET role='member' WHERE id=?",(current['id'],))
+            else:
+                member=conn.execute('SELECT * FROM users WHERE id=? AND removed_at IS NULL AND enabled=1',(new_manager_user_id,)).fetchone()
+                if not member:raise ValueError('Choose an existing, enabled admin.')
+                existing=conn.execute('SELECT * FROM team_memberships WHERE team_id=? AND user_id=?',(team_id,new_manager_user_id)).fetchone()
+                if existing and existing['status']=='active':
+                    # Already a consenting member of this team: promoting them to manager
+                    # needs no further acceptance, so the hand-off happens immediately.
+                    conn.execute("UPDATE team_memberships SET role='manager' WHERE id=?",(existing['id'],))
+                    if current:conn.execute("UPDATE team_memberships SET role='member' WHERE id=?",(current['id'],))
+                elif existing and existing['status']=='invited':
+                    conn.execute("UPDATE team_memberships SET role='manager' WHERE id=?",(existing['id'],))
+                elif self._active_elsewhere(conn,new_manager_user_id,exclude_team=team_id):
+                    raise ValueError('That admin already belongs to another team.')
+                elif existing:
+                    # Not currently a member here (declined/removed/cancelled before): becoming
+                    # manager is a new responsibility, so this is an invitation, not an
+                    # assumption of consent — respond_to_invite demotes the outgoing manager
+                    # only once this one actually accepts.
+                    conn.execute("UPDATE team_memberships SET role='manager',status='invited',invited_by=?,invited_at=?,responded_at=NULL,active_since=NULL,removed_at=NULL WHERE id=?",(identity['user_id'],now,existing['id']))
+                else:
+                    conn.execute("INSERT INTO team_memberships(team_id,user_id,role,status,invited_by,invited_at) VALUES(?,?,'manager','invited',?,?)",(team_id,new_manager_user_id,identity['user_id'],now))
+            self.audit(conn,identity['user_id'],'change-team-manager',f'{team_id}:{new_manager_user_id}')
+
+    def set_team_avatar(self,token,team_id,pixels,*,expected_workspace=None):
+        """Replace or remove a team's photo — the team's manager, or the owner,
+        the same tier that can already invite, remove or hand off the manager
+        role. pixels is the same base64 fixed-size-RGB encoding personal avatar
+        uploads use (see avatars.encode_avatar); None removes the photo."""
+        from .avatars import encode_avatar
+        with self._lock,self.connect() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            identity=self.require_session(conn,token,workspace=expected_workspace)
+            self._team_or_404(conn,team_id)
+            if self._team_role(conn,team_id,identity['user_id']) not in('owner','manager'):
+                raise PermissionError('Only the team manager or the owner can change the team photo.')
+            if pixels is None:
+                conn.execute('DELETE FROM team_avatars WHERE team_id=?',(team_id,))
+                revision=None
+            else:
+                png=encode_avatar(pixels)
+                revision=hashlib.sha256(png).hexdigest()[:24]
+                conn.execute("INSERT INTO team_avatars(team_id,revision,png) VALUES(?,?,?) "
+                             "ON CONFLICT(team_id) DO UPDATE SET revision=excluded.revision,png=excluded.png",(team_id,revision,png))
+            self.audit(conn,identity['user_id'],'set-team-avatar',team_id)
+            return revision
+
+    def team_avatar_png(self,token,team_id,*,expected_workspace=None):
+        """The team's photo bytes, for anyone with access to the team (same
+        boundary as team_detail); None if no photo has been set."""
+        with self.connect() as conn:
+            identity=self.require_session(conn,token,workspace=expected_workspace)
+            self._team_or_404(conn,team_id)
+            if not self._team_role(conn,team_id,identity['user_id']):
+                raise PermissionError('You do not have access to this team.')
+            row=conn.execute('SELECT png FROM team_avatars WHERE team_id=?',(team_id,)).fetchone()
+            return row['png'] if row else None

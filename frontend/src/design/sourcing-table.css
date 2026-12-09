@@ -91,7 +91,7 @@
 :root body .app-frame .sourcing-viewer-link :is(a.sheet-link-site,.btn) { display:inline-grid; place-items:center; width:28px; min-width:28px; height:28px; min-height:28px; padding:0; border-radius:5px; color:var(--muted-foreground); }
 :root body .app-frame .sourcing-viewer-link a.sheet-link-site:hover { background:var(--ui-row-hover,var(--muted)); color:var(--foreground); }
 :root body .app-frame .sourcing-viewer-link a.sheet-link-site:focus-visible { outline:2px solid var(--ring); outline-offset:-1px; }
-:root body .app-frame .sourcing-viewer-link a.sheet-link-site[aria-describedby] { color:var(--chart-2,var(--primary)); }
+:root body .app-frame .sourcing-viewer-link a.sheet-link-site[aria-describedby]:not(:hover,:focus-visible) { opacity:.55; }
 
 /* Keep the last worked row visible after focus moves outside the table. */
 :root body .app-frame .sourcing-grid.is-row-mode .rdg-row.sheet-active-job > .rdg-cell,

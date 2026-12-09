@@ -26,7 +26,7 @@ LIFETIME = 30 * 24 * 60 * 60
 def credential_path(path, method):
     match = re.fullmatch(
         r"/api/v1/applicants/([1-9][0-9]{0,17})/job-queue/"
-        r"(changes|ingest|outcomes|items/[A-Za-z0-9_-]{1,128}/claim)", path,
+        r"(changes|ingest|ingest-complex|outcomes|items/[A-Za-z0-9_-]{1,128}/claim)", path,
     )
     if match and method == ("GET" if match[2] == "changes" else "POST"):
         return int(match[1])

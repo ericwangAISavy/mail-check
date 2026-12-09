@@ -2,6 +2,12 @@ from tests.test_workspace_gateway import system
 from mailcheck.control_store import ControlStore
 from mailcheck.web.auth import AuthStore
 
+def test_credential_path_matches_the_complex_ingest_route():
+    from mailcheck.auto_bid_access import credential_path
+
+    assert credential_path("/api/v1/applicants/42/job-queue/ingest-complex", "POST") == 42
+    assert credential_path("/api/v1/applicants/42/job-queue/ingest-complex", "GET") is None
+
 def test_device_credential_is_scoped_and_rotation_retires_old_secret(tmp_path):
     auth = AuthStore(lambda: tmp_path / "auth.json")
     auth.change_password("admin", "fixture-owner-password")
@@ -126,3 +132,50 @@ def test_private_worker_ingest_manual_open_and_competing_device(tmp_path, monkey
                            json={"operationId":str(uuid4()),"action":"claim","mode":"auto"})
     assert response.status_code == 409
     assert response.json()["code"] == "item_unavailable"
+
+def test_private_worker_ingest_complex_docks_into_a_different_bidders_sheet(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    from uuid import uuid4
+    from fastapi.testclient import TestClient
+    from mailcheck import auto_bid_queue, db, native_sourcing as sheets
+    from mailcheck.web.app import create_app
+
+    file = tmp_path / "workspace.sqlite"
+    normal_session = db.session
+
+    @contextmanager
+    def local_session(*args, **kwargs):
+        with normal_session(file) as conn:
+            yield conn
+
+    with local_session() as conn:
+        account = db.add_account(conn, label="Example", email="example@example.test")
+        conn.execute("INSERT INTO bidders(name,created_at) VALUES('EW','2020-01-01')")
+        conn.execute("INSERT INTO bidders(name,created_at) VALUES('Sam','2020-01-01')")
+        conn.execute("""INSERT INTO bidder_assignments(bidder_id,account_id,start_date,account_label)
+                        VALUES(1,?,'2020-01-01','Example')""",(account,))
+        conn.execute("""INSERT INTO bidder_assignments(bidder_id,account_id,start_date,account_label)
+                        VALUES(2,?,'2020-01-01','Example')""",(account,))
+        conn.commit()
+        book = sheets.create_book(conn, 2)
+        tab = sheets.create_tab(conn, book, account, "Complex applications")
+        generation = auto_bid_queue.credential_scope(conn, account, 2)
+
+    monkeypatch.setattr(db, "session", local_session)
+    worker = TestClient(create_app(worker_secret="worker-fixture"))
+    base = f"/api/v1/applicants/{account}/job-queue"
+    companion = {"x-offerpath-worker": "worker-fixture", "x-offerpath-auto-bid-device": "complex-device",
+                 "x-offerpath-auto-bid-account": str(account), "x-offerpath-auto-bid-bidder": "2",
+                 "x-offerpath-auto-bid-generation": generation}
+    url = "https://careers.example.test/apply/complex-role"
+    batch = {"batchId": str(uuid4()), "source": "jobright",
+             "jobs": [{"clientItemId":"1", "company":"Example", "role":"Engineer", "applyUrl":url,
+                       "applicationType":"complex", "applicationVariant":"hosted"}]}
+    response = worker.post(base+"/ingest-complex", headers=companion, json=batch)
+    assert response.status_code == 200, response.text
+    item, = response.json()["accepted"]
+    assert item["status"] == "submitted"
+    tab_url = f"/api/sourcing/tabs/{tab}"
+    admin = {"x-offerpath-worker": "worker-fixture", "x-offerpath-auto-bid-operator":"admin:1"}
+    snapshot = worker.get(tab_url, headers=admin).json()
+    assert any(cell["value"] == url for cell in snapshot["rows"][1])

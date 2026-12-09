@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from urllib.parse import urlsplit
 
 from starlette.responses import JSONResponse
 
+from ..account_profiles import ENCODED_RESUME_SIZE
 from ..avatars import ENCODED_SIZE
 
 BODY_LIMIT = 4_000_000
@@ -107,6 +109,8 @@ class HTTPBoundary:
         limit = AUTH_BODY_LIMIT if scope['path'].startswith('/api/auth/') else BODY_LIMIT
         if scope['method'] == 'POST' and scope['path'] == '/api/auth/avatars':
             limit = ENCODED_SIZE + 256  # Allow the fixed-size image and its JSON envelope.
+        if scope['method'] == 'POST' and re.fullmatch(r'/api/accounts/[0-9]+/resume', scope['path']):
+            limit = ENCODED_RESUME_SIZE + 1024  # Allow the base64 resume and its JSON envelope.
         if lengths:
             if len(lengths) != 1 or not lengths[0].isdigit():
                 return await deny(400, 'Invalid Content-Length header.')

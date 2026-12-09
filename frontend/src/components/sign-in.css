@@ -7,6 +7,7 @@
   --login-field: var(--ui-field, var(--card));
   --login-control-height: 46px;
   --login-transition: 150ms ease-out;
+  --login-brand-block: 60px; /* logo row (32px) plus the gap under it (28px) */
   position: fixed;
   inset: 0 auto auto 0;
   width: 100%;
@@ -26,9 +27,13 @@
   margin-inline: auto;
   display: flex;
   flex-direction: column;
-  padding-top: clamp(28px, 18vh, 176px);
-  padding-bottom: clamp(18px, 5vh, 48px);
+  padding-block: 24px;
 }
+/* The fields, not the logo above them, sit on the viewport's vertical centre: the logo row hangs
+   above the form, so the space above the form is the free height plus that row, and the space
+   below it (which holds the footer) is given the row's height as extra base size to match. */
+.offerpath-login .login-layout::before { content: ""; flex: 1 1 24px; }
+.offerpath-login .login-layout:has(> .login-pending)::before { content: none; }
 .offerpath-login .login-brand-header { margin-bottom: 28px; }
 .offerpath-login .sign-in-brand {
   display: flex;
@@ -169,17 +174,20 @@
 .offerpath-login .login-footer {
   display: flex;
   justify-content: center;
+  box-sizing: border-box;
+  align-items: flex-end;
+  flex: 1 1 calc(24px + var(--login-brand-block)); /* spacer base plus the logo row, so the form is centred */
   gap: 10px;
-  margin-top: auto;
   padding-top: 24px;
   color: var(--login-muted);
   font-size: 13px;
 }
-.offerpath-login .login-pending { margin-block: auto; text-align: center; }
+.offerpath-login .login-pending { display: grid; flex: 1; place-items: center; text-align: center; }
 .offerpath-login .inline-error { margin-bottom: 16px; }
 .offerpath-login .inline-error button { text-decoration: underline; }
 @media (max-width: 560px), (max-height: 760px) {
-  .offerpath-login .login-layout { padding-block: clamp(16px, 8vh, 48px) 18px; }
+  .offerpath-login .login-layout { padding-block: 16px; }
+  .sign-in-page.offerpath-login { --login-brand-block: 54px; }
   .offerpath-login .login-brand-header { margin-bottom: 22px; }
 }
 @media (forced-colors: active) {

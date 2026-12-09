@@ -679,17 +679,20 @@
 .sourcing-viewer-message { padding: 12px 16px; color: var(--muted-foreground); }
 .sourcing-viewer-pagination { display:flex; align-items:center; gap:12px; padding:12px; flex-wrap:wrap; }
 .sourcing-viewer-highlight { background: var(--muted); }
-.sourcing-viewer-table tbody tr[data-opened="true"] {
-  --sourcing-opened-tint: color-mix(in srgb, var(--muted-foreground) 9%, var(--card));
-}
-.sourcing-viewer-table tbody tr[data-opened="true"]:hover {
-  --sourcing-opened-tint: color-mix(in srgb, var(--muted-foreground) 13%, var(--card));
-}
-:root body .app-frame .sourcing-page .sourcing-viewer-table tbody tr[data-opened="true"]:not(.sourcing-viewer-highlight) > :is(th,td) {
-  background: var(--sourcing-opened-tint);
+/* Inbox convention: an unread dot marks jobs never opened; opened jobs lose it
+   and recede. Row background stays reserved for hover, the last-worked row and
+   search hits. The dot sits in the cell padding so names stay aligned. */
+:root body .app-frame .sourcing-page .sourcing-viewer-table tbody td:has(> .sourcing-unread-dot) { position: relative; }
+.sourcing-unread-dot {
+  position: absolute; left: 2px; top: 50%;
+  width: 6px; height: 6px; margin-top: -3px; border-radius: 50%;
+  background: var(--primary);
 }
 :root body .app-frame .sourcing-page .sourcing-viewer-table tbody tr[data-opened="true"] > td {
-  color: color-mix(in srgb, var(--foreground) 78%, var(--muted-foreground));
+  color: var(--muted-foreground);
+}
+:root body .app-frame .sourcing-page .sourcing-viewer-table tbody tr[data-opened="true"] > td.sheet-company-col {
+  font-weight: 500;
 }
 
 /* Row selection owns copying; ordinary rendered cell text is never browser-selected. */

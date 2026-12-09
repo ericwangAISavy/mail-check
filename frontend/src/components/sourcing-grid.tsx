@@ -80,6 +80,14 @@ export function SheetGrid({
   const count = snapshot.columns.length;
   const headerHeight = rowMode ? 36 : 28;
   const checkedRows = useMemo(()=>checkedSourcingRows(snapshot,changes),[snapshot,changes]);
+  // Which saved jobs the tab's bidder has opened; absent when the tab cannot track opens.
+  const openedRows = useMemo(()=>snapshot.opened_row_ids ? new Set(snapshot.opened_row_ids) : null,[snapshot.opened_row_ids]);
+  const linkColumn = snapshot.columns.findIndex(column => column.kind === "link");
+  const jobOpenState = (rowId: number) => {
+    if (!openedRows || rowId <= 0 || snapshot.row_created?.[rowId] == null || linkColumn < 0 ||
+      !/^https?:\/\//i.test(String(snapshot.rows[rowId]?.[linkColumn]?.value ?? ""))) return null;
+    return openedRows.has(snapshot.row_ids[rowId]) ? "opened" : "unopened";
+  };
   const visible = useMemo(
     () => visibleRows(snapshot, changes, view).filter(row=>row>0 && (!rowMode || snapshot.columns.some((column,c)=>column.kind!=='check' && String(snapshot.rows[row]?.[c]?.value ?? '').trim()))),
     [snapshot, changes, view, rowMode],
@@ -336,6 +344,8 @@ export function SheetGrid({
             }}
             title={text}
           >
+            {rowMode && definition.kind === "company" && jobOpenState(row.id) === "unopened" &&
+              <span className="sourcing-unread-dot" data-testid="unread-dot" title="Not opened by the bidder yet" aria-hidden="true" />}
             {!showAdded && definition.kind === "company" && row.id > 0 && view.queue && rowLifecycle(snapshot, row.id, (_, col) => String(row[String(col)] ?? ""), view.queue.now, view.queue.dayStart).expiring ? (
               <><span className="sheet-expiring" role="img" aria-label="Expiring soon" title="Expiring soon: less than 48 hours left"><Clock3 size={14} aria-hidden="true" /></span><span className="sheet-company-text">{text}</span></>
             ) : definition.kind === "link" && snapshot.auto_bid_rows?.[snapshot.row_ids[row.id]] ? (
@@ -353,7 +363,7 @@ export function SheetGrid({
                   // Pointer clicks select the row, while keyboard activation follows the link.
                   if (event.detail > 0 && !event.ctrlKey && !event.metaKey) event.preventDefault();
                 }}
-                title={`${rowMode ? jobSite(text) + " · " : ""}${text}
+                title={`${rowMode && jobOpenState(row.id) === "opened" ? "Opened by the bidder · " : ""}${rowMode ? jobSite(text) + " · " : ""}${text}
 ${checkedRows.has(row.id)?"Checked job · read only. Ctrl/Cmd+click to open.":"Click to select row. Ctrl/Cmd+click to open."}`}
                 className={rowMode ? "sheet-link-site" : undefined}
                 aria-label={rowMode ? text : undefined}
@@ -412,6 +422,7 @@ ${checkedRows.has(row.id)?"Checked job · read only. Ctrl/Cmd+click to open.":"C
         rowClass={(row) => {
           const index = indices.get(row.id) ?? -1;
           return [activeJob && snapshot.row_ids[row.id] === activeJob ? "sheet-active-job" : "", row.id === highlightRow ? "sheet-highlight-row" : "", checkedRows.has(row.id)?"sheet-checked-row":"",
+            rowMode && jobOpenState(row.id) === "opened" ? "sheet-opened-row" : "",
             row.id > 0 && index >= Math.min(anchor.current.row, position.row) && index <= Math.max(anchor.current.row, position.row) ? "sheet-row-selected" : ""].filter(Boolean).join(" ") || undefined;
         }}
         onActivePositionChange={({ rowIdx, column }) => {

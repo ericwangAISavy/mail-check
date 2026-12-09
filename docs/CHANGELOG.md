@@ -2,11 +2,147 @@
 
 Generated from releases.json. Use tools/release.py to add a release.
 
+## 3.75.0 — 2026-12-09
+
+Shared motion system
+
+- Page entrance, tab-color transitions, and metric count-up now share one set of motion tokens, applied first to Team Channel's KPIs and charts and to Dashboard's trend charts
+- Numeric tweens and chart animation honor the OS reduced-motion setting app-wide
+
+## 3.74.2 — 2026-12-09
+
+Compact team roster status
+
+- Team Channel roster rows now show a brief icon count and a color-matched mini interview bar instead of word-labeled stats, so the panel stays compact at enterprise density
+
+## 3.74.1 — 2026-12-09
+
+Team Channel: remove repeated data, fix chart labels
+
+- Fixed a stray 0 that appeared beside every teammate's name on Team Channel.
+- Fixed week totals of 1,000 or more being cut off on the chart axis (1,050 showed as 050).
+- Comparisons against last week now use finished days only, so a day that has just started no longer looks like a drop. Today is drawn as a dotted run ending in an open marker.
+- Removed numbers that were shown twice: the team total beside its chart, the member count, the day-by-day mini bars in the team list, and the Interviews card, whose values are the team list's interview counts.
+- The four headline tiles now line up, and sit two across on phones. A manager with no activity shows a short note instead of zeros.
+
+## 3.74.0 — 2026-12-09
+
+Redesigned Team Channel
+
+- Team Channel now opens on a weekly overview: four headline tiles (applications, interviews, average applications per day per member, active members) with the change against the previous week, shown against the same days when the week is still in progress.
+- New charts: applications per member by day, team applications against the previous week with the best day called out, and interviews per member. Hover any bar or point for the exact numbers.
+- A team panel on the right lists every member with their week at a glance and the existing application and interview drill-downs, plus Invite member and Manage team buttons.
+- Click a name in the chart legend, or use the members menu, to filter every number on the page to one teammate. A manager with no activity is left out of the charts.
+- Works on narrow screens and in light and dark themes.
+
+## 3.73.5 — 2026-12-09
+
+Center the sign-in fields
+
+- The sign-in fields now sit on the vertical centre of the window, with the logo and title above them.
+
+## 3.73.4 — 2026-12-09
+
+Center the sign-in page
+
+- The sign-in form is now centered vertically in the window at any height, with the Privacy and Terms footer in the lower half. It used to sit high on tall screens.
+
+## 3.73.3 — 2026-12-08
+
+Use the correct address for Auto-Bid pairing
+
+- Copied Auto-Bid pairing commands use the OfferPath address you are signed in to.
+
+## 3.73.2 — 2026-12-07
+
+Show pairing errors and add --development flag
+
+- Companion pairing now prints success or error messages in the terminal
+- Copy pair command includes --development for local HTTP origins
+
+## 3.73.1 — 2026-12-07
+
+Fix Auto-Bid settings panel crash
+
+- Fix AttributeError on the Auto-Bid admin scopes endpoint (_chicago_today already returns a string).
+
+## 3.73.0 — 2026-12-07
+
+Route complex job links to a second bidder
+
+- Admins can pair a separate bidder for an applicant's one-page and other/complex job queues.
+
 ## 3.72.0 — 2026-12-07
 
 OfferPath Bid queue integration
 
 - Add an opt-in connection that filters scraped jobs into Job Sourcing and coordinates application claims and outcomes with the OfferPath Bid companion.
+
+## 3.71.0 — 2026-12-07
+
+Account profile & resume
+
+- Admins can attach applicant profile info and a resume to each account; assigned bidders can view and download it in-app.
+
+## 3.70.0 — 2026-12-07
+
+Teams can have their own photo
+
+- A team's manager, or the owner, can now upload a photo for the team itself (Manage team > Team photo), shown next to the team's name across Team Channel — separate from each admin's personal profile photo
+
+## 3.69.1 — 2026-12-07
+
+Team Channel: profile photos and a quick link to edit them
+
+- Team Channel now shows each teammate's uploaded profile photo instead of always falling back to initials, matching every other admin list in the app
+- Your own row now has a quick edit-photo link straight into Settings' profile photo section
+
+## 3.69.0 — 2026-12-07
+
+Team Channel redesign: per-team view and application status
+
+- Team Channel now shows the selected team's own name as the page title, and its activity view is redesigned into one compact table — a sparkline and totals per teammate instead of three stacked chart cards
+- Managers (and the owner) can now view an individual teammate's application status for the week — applied, interview, or rejected — the same privacy-restricted detail view already used for interviews
+
+## 3.68.0 — 2026-12-07
+
+Owner can join a team; weekly stats cover the full week
+
+- The owner can now opt in to being a tracked Team Channel member or manager of a team, the same as any other admin: invite/accept flow, Owner badge in the roster, and able to leave like any member, while keeping unconditional oversight of every team
+- Weekly application and interview counts now reflect everything booked in the selected week, regardless of when a teammate joined the team; previously, activity before someone's join date was hidden from their manager
+
+## 3.67.1 — 2026-12-06
+
+Team Channel fixes
+
+- Manager hand-off to anyone not already an active team member now requires their acceptance, instead of assuming consent the moment the owner or manager sends it; the outgoing manager stays in place until the new one actually accepts
+- Permanently removing an admin now also drops them from any Team Channel membership or manager role, instead of leaving a stale entry behind
+- Team Channel's default week now uses the same America/Chicago "today" as the rest of the app, instead of the server's raw local date
+
+## 3.67.0 — 2026-12-06
+
+Team Channel
+
+- Managers can see their own team's daily application counts and weekly interview volume, with a restricted interview-calendar drawer that never shows company, role, recruiter, link, or mail content
+- Owners create teams and pick a manager from existing admins; invitations, removal, and manager hand-off are all in-app, with no email, links, or passwords involved
+
+## 3.66.0 — 2026-12-06
+
+Location lockout for bidders outside the United States
+
+- A bidder's Inbox and Job sourcing now lock automatically while their connection is outside the United States: both pages are replaced with a clear explanation and a manual recheck button, the sidebar marks the two locked links, and the existing location alarm now says what is locked and mentions turning on a VPN. Everything unlocks on its own once the connection shows United States again.
+
+## 3.65.0 — 2026-12-06
+
+Admins see which jobs bidders opened
+
+- In Job sourcing, admins now see the bidder's opened status on each sheet: an unread dot marks jobs the bidder has not opened, opened jobs fade back, and the link tooltip says "Opened by the bidder". Only the bidder's own clicks record a job as opened. Sheets whose account was deleted show no opened marks.
+
+## 3.64.1 — 2026-12-06
+
+Unread dot for new jobs in Job sourcing
+
+- Job sourcing now marks jobs a bidder has not opened yet with an unread dot, like the Inbox; opened jobs lose the dot and fade back (muted text, faded link icon, "Opened" in the link tooltip) instead of tinting the whole row, which made opened rows look highlighted in dark mode.
 
 ## 3.64.0 — 2026-12-05
 

@@ -38,13 +38,17 @@ it("marks an opened link immediately and restores the same job after returning t
   return (opened.length?{
    ...snapshot,row_ids:["h","b","a"],row_dates:[null,"2026-10-20","2026-10-20"],row_created:[null,createdAt+1,createdAt],
    rows:[snapshot.rows[0],snapshot.rows[2],snapshot.rows[1]],opened_row_ids:opened,
-  }:{...snapshot,row_created:[null,createdAt,createdAt+1]}) as never
+  }:{...snapshot,row_created:[null,createdAt,createdAt+1],opened_row_ids:[]}) as never
  })
  mount()
  const link=await screen.findByRole("link",{name:"https://jobs.test/1"})
  expect(link.getAttribute("target")).toBe("_blank")
+ expect(link.getAttribute("title")).not.toMatch(/^Opened/)
+ expect(link.closest("tr")?.querySelector("[data-testid=unread-dot]")).toBeTruthy()
  fireEvent.click(link)
  expect(link.closest("tr")?.getAttribute("data-opened")).toBe("true")
+ expect(link.closest("tr")?.querySelector("[data-testid=unread-dot]")).toBeNull()
+ expect(link.getAttribute("title")).toMatch(/^Opened · /)
  expect(screen.getByRole("button",{name:/Completed 0/})).toBeTruthy()
  expect(request).toHaveBeenCalledWith("/api/sourcing/tabs/7/opened",expect.objectContaining({
   method:"POST",body:JSON.stringify({row_id:"a",job_created_at:createdAt}),keepalive:true,
@@ -56,6 +60,7 @@ it("marks an opened link immediately and restores the same job after returning t
  mount()
  expect((await screen.findByText("Acme")).closest("tr")?.getAttribute("data-opened")).toBe("true")
  expect(screen.getByText("Beta").closest("tr")?.hasAttribute("data-opened")).toBe(false)
+ expect(screen.getByText("Beta").closest("tr")?.querySelectorAll("[data-testid=unread-dot]").length).toBe(1)
 })
 
 vi.mock("@/components/auth",()=>({useAuth:()=>({role:"bidder"})}))
@@ -78,6 +83,8 @@ it("shows a bidder every unfinished job across days, marks the ones expiring soo
  vi.mocked(request).mockResolvedValue(queued)
  render(<QueryClientProvider client={client}><SourcingViewer tab={{id:7,title:"Work",account_id:1,header_row:1,refreshed_at:0}}/></QueryClientProvider>)
  await screen.findByText("Aging")
+ // No opened_row_ids: this tab cannot track opens, so no unread dots either.
+ expect(document.querySelector("[data-testid=unread-dot]")).toBeNull()
  expect(screen.getByText("Fresh")).toBeTruthy()
  expect(screen.queryByText("Lapsed")).toBeNull()
  expect(screen.getAllByLabelText("Expiring soon").length).toBeGreaterThan(0)

@@ -31,6 +31,7 @@ def viewer_read_allowed(path, method):
         return re.fullmatch(r'/api/(?:messages/[0-9]+/handled|sourcing/tabs/[0-9]+/(?:opened|application-outcome))', path) is not None
     return method in ('GET', 'HEAD') and (re.fullmatch(r'/api/messages/[0-9]+',path) is not None or path in VIEWER_APIS or path in VIEWER_PAGES
         or re.fullmatch(r'/api/sourcing/tabs/[0-9]+',path) is not None
+        or re.fullmatch(r'/api/accounts/[0-9]+/(?:profile|resume)', path) is not None
 )
 
 

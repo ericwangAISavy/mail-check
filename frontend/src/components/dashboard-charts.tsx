@@ -2,6 +2,7 @@ import type { KeyboardEvent } from "react"
 import { useId } from "react"
 import { Bar, CartesianGrid, Cell, ComposedChart, Customized, Line, ResponsiveContainer, Tooltip, XAxis, YAxis, type TooltipProps } from "recharts"
 import { dayLabel, signed, type Bucket } from "@/lib/dashboard-metrics"
+import { chartMotion, useReducedMotion } from "@/lib/motion"
 
 export type Series = {
   key: string
@@ -77,6 +78,7 @@ export function TrendChart({ buckets, series, grain, format, percentage = false,
   picked?: boolean; onPick?: (key: string) => void; columns?: boolean
 }) {
   const partialFillId = useId()
+  const motion = chartMotion(useReducedMotion())
   const partialAt = buckets.findIndex(b => b.partial)
   const rows = buckets.map((bucket, index) => {
     const row: Record<string, string | number | null> = { start: bucket.start }
@@ -116,13 +118,13 @@ export function TrendChart({ buckets, series, grain, format, percentage = false,
         <YAxis allowDecimals={percentage} domain={percentage ? [0, (max: number) => Math.min(1, Math.max(0.1, Math.ceil(max * 10) / 10))] : [0, "auto"]} tickFormatter={(v: number) => percentage ? `${Math.round(v * 100)}%` : v.toLocaleString("en-US")} tick={{ fontSize: 12, fill: "var(--muted-foreground)" }} tickLine={false} axisLine={false} width={52} />
         <Tooltip isAnimationActive={false} cursor={columns ? { fill: "var(--primary)", fillOpacity: 0.08 } : { stroke: "var(--muted-foreground)", strokeOpacity: 0.45, strokeWidth: 1 }}
           content={(props: TooltipProps<number, string>) => props.active ? <ChartTip index={buckets.findIndex(b => b.start === props.label)} buckets={buckets} series={series} grain={grain} format={format} percentage={percentage} note={note} /> : null} />
-        {columns ? series.map(s => <Bar key={s.key} dataKey={s.key} name={s.name} fill={s.color} maxBarSize={grain === "weekly" ? 44 : 28} radius={[3, 3, 0, 0]} activeBar={{ stroke: "var(--foreground)", strokeWidth: 1 }} isAnimationActive={false}>
+        {columns ? series.map(s => <Bar key={s.key} dataKey={s.key} name={s.name} fill={s.color} maxBarSize={grain === "weekly" ? 44 : 28} radius={[3, 3, 0, 0]} activeBar={{ stroke: "var(--foreground)", strokeWidth: 1 }} {...motion}>
           {buckets.map(bucket => <Cell key={bucket.start} fill={bucket.partial ? `url(#${partialFillId})` : s.color} fillOpacity={0.85} />)}
         </Bar>) : series.flatMap(s => (["s", "d"] as const).map(part => <Line key={`${part}:${s.key}`} className={s.className} type={grain === "daily" ? "linear" : "monotone"} dataKey={`${part}:${s.key}`} name={s.name}
           stroke={s.color} strokeWidth={picked ? 2.75 : 2.25} strokeLinecap="round" strokeDasharray={part === "d" ? "5 5" : undefined}
 
           dot={part === (partialAt >= 0 && lastIndex[s.key] >= partialAt ? "d" : "s") ? marker(s, part) : false}
-          activeDot={{ r: 4.5, strokeWidth: 2, stroke: "var(--card)", fill: s.color, className: s.className }} connectNulls={false} isAnimationActive={false} />))}
+          activeDot={{ r: 4.5, strokeWidth: 2, stroke: "var(--card)", fill: s.color, className: s.className }} connectNulls={false} {...motion} />))}
         {!columns && <Customized component={(props: { width?: number; offset?: { top?: number; height?: number } }) => <EndLabels ends={ends} series={series} width={props.width ?? 0} top={props.offset?.top ?? 0} bottom={(props.offset?.top ?? 0) + (props.offset?.height ?? 0)} picked={picked} onPick={onPick} />} />}
       </ComposedChart>
     </ResponsiveContainer>
@@ -132,6 +134,7 @@ export function TrendChart({ buckets, series, grain, format, percentage = false,
 /** Daily counts as one bar strip per contributor on a shared scale: crossing lines become
  * separate rows that can be compared at a glance. Unfinished and upcoming days are faded. */
 export function DailyStrips({ buckets, series, label, note }: { buckets: Bucket[]; series: Series[]; label: string; note?: (index: number) => string | null }) {
+  const motion = chartMotion(useReducedMotion())
   const max = Math.max(1, ...series.flatMap(s => s.values.map(v => v ?? 0)))
   if (!series.some(s => s.values.some(v => v != null))) return <p className="od-chart-empty">No records are available for this selection.</p>
   return <div className={`od-strips${series.length === 1 ? " is-single" : ""}`} role="group" aria-label={label}>
@@ -149,8 +152,8 @@ export function DailyStrips({ buckets, series, label, note }: { buckets: Bucket[
             <YAxis domain={[0, max]} ticks={[0, max]} allowDecimals={false} tick={{ fontSize: 11, fill: "var(--muted-foreground)" }} tickLine={false} axisLine={false} width={48} />
             <Tooltip isAnimationActive={false} cursor={{ fill: "color-mix(in srgb, var(--foreground) 7%, transparent)" }}
               content={(props: TooltipProps<number, string>) => props.active ? <ChartTip index={buckets.findIndex(b => b.start === props.label)} buckets={buckets} series={[s]} grain="daily" format={v => v.toLocaleString("en-US")} percentage={false} note={note} /> : null} />
-            <Bar dataKey="value" stackId="d" name={s.name} fill={s.color} className={s.className} maxBarSize={22} radius={[2, 2, 0, 0]} isAnimationActive={false} />
-            <Bar dataKey="open" stackId="d" name={s.name} fill={s.color} fillOpacity={0.4} className={s.className} maxBarSize={22} radius={[2, 2, 0, 0]} isAnimationActive={false} />
+            <Bar dataKey="value" stackId="d" name={s.name} fill={s.color} className={s.className} maxBarSize={22} radius={[2, 2, 0, 0]} {...motion} />
+            <Bar dataKey="open" stackId="d" name={s.name} fill={s.color} fillOpacity={0.4} className={s.className} maxBarSize={22} radius={[2, 2, 0, 0]} {...motion} />
           </ComposedChart>
         </ResponsiveContainer></div>
       </section>

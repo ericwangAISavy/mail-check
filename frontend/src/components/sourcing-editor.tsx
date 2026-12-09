@@ -180,6 +180,11 @@ export default function SourcingEditor({
   const selecting = useRef(false), deferredLoad = useRef(false), deferredClock = useRef(false);
   draft.current = changes;
   base.current = snapshot;
+  // Save and import responses omit the bidder's opened jobs; keep the last loaded ones
+  // until the next poll so the admin's opened marks don't blink out after an edit.
+  const keepOpened = (result: Snapshot) =>
+    result.opened_row_ids === undefined && base.current?.id === result.id && base.current.opened_row_ids
+      ? {...result, opened_row_ids: base.current.opened_row_ids} : result;
   auxDirty.current = importDirty || assignOpen;
   const dirty =
       changes.length > 0 ||
@@ -330,7 +335,7 @@ export default function SourcingEditor({
             history.current = [];
             future.current = [];
           }
-          setSnapshot(result);
+          setSnapshot(keepOpened(result));
           setChanges([]);
           compactAfterPaste.current = false;
           if (structural) setView(defaultView);
@@ -1081,7 +1086,7 @@ export default function SourcingEditor({
                 }}
                 onDirty={setImportDirty}
                 onSaved={(result) => {
-                  setSnapshot(result);
+                  setSnapshot(keepOpened(result));
                   setChanges([]);
                   history.current = [];
                   future.current = [];

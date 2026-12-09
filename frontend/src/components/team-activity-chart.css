@@ -1,0 +1,3 @@
+.team-spark { display: inline-flex; align-items: flex-end; gap: 3px; height: 28px; border-bottom: 1px solid var(--ui-hairline); }
+.team-spark-bar { display: flex; align-items: flex-end; width: 6px; height: 100%; }
+.team-spark-bar-fill { display: block; width: 100%; min-height: 2px; border-radius: 3px 3px 1px 1px; background: var(--ui-hairline); transition: height 160ms ease; }

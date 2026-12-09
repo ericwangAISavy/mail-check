@@ -90,6 +90,11 @@
 :root body .app-frame .sourcing-grid.is-row-mode .rdg-row .sheet-company-col { position:relative; }
 :root body .app-frame .sourcing-grid.is-row-mode .sheet-company-col .native-cell-content { position:static; }
 :root body .app-frame .sourcing-grid.is-row-mode .sheet-company-col .sheet-expiring { position:absolute; left:12px; top:50%; transform:translateY(-50%); }
+/* Admin sees the bidder's opened status with the bidder's own marks: an unread dot
+   in the company gutter for jobs not opened yet, and receding text once opened. */
+:root body .app-frame .sourcing-grid.is-row-mode .sheet-company-col .sourcing-unread-dot { left:4px; }
+:root body .app-frame .sourcing-grid.is-row-mode .rdg-row.sheet-opened-row :is(.sheet-company-col,.sheet-role-col) .native-cell-content { color:var(--muted-foreground); }
+:root body .app-frame .sourcing-grid.is-row-mode .rdg-row.sheet-opened-row .sheet-company-col .native-cell-content { font-weight:400; }
 
 :root body .app-frame .interviews-page .oc-panel .oc-toolbar .calendar-interview-counts { margin-left:10px; padding-left:14px; gap:0; cursor:default; }
 :root body .app-frame .interviews-page .oc-panel .oc-toolbar .calendar-interview-counts > strong { margin:0; color:var(--text-soft, var(--foreground)); font-size:13px; font-weight:500; }

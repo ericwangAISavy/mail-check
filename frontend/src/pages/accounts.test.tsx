@@ -43,6 +43,19 @@ it("previews deleted bidder links before clearing history", async () => {
   expect(post.mock.calls[1][1]).toMatchObject({ bidder_id: 9, start: null, end: null, preview_token: 'a'.repeat(64) })
 })
 
+it("opens the profile & resume dialog and saves edited text", async () => {
+  const current = vi.mocked(apiModule.request).getMockImplementation()!
+  vi.mocked(apiModule.request).mockImplementation((url, init) => url === '/api/accounts/1/profile' ?
+    Promise.resolve({ text: null, resume: null } as never) : current(url, init))
+  const post = vi.spyOn(api, 'post').mockResolvedValue({ ok: true } as never)
+  mount()
+  fireEvent.click(await screen.findByRole('button', { name: 'Profile & resume' }))
+  const text = await screen.findByLabelText('Profile info')
+  fireEvent.change(text, { target: { value: 'Jamie Rivera' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(post).toHaveBeenCalledWith('/api/accounts/1/profile', { text: 'Jamie Rivera' }))
+})
+
 it("shows pending Outlook read updates without asking to reconnect", async () => {
   accounts[0].provider = "outlook"
   accounts[0].pending_read_updates = 3

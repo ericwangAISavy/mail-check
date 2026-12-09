@@ -56,6 +56,8 @@ export default function SourcingViewer({tab,highlightId,highlightRow,initialDay,
   indices.splice(addedColumnIndex(snapshot.columns),0,null)
   return indices
  },[snapshot?.columns])
+ // Unopened jobs carry an unread dot in the first text column (the company, normally).
+ const dotColumn=useMemo(()=>displayColumns.find(col=>col!=null&&snapshot!.columns[col].kind!=="link"&&snapshot!.columns[col].kind!=="check"),[displayColumns,snapshot])
  const opened=useMemo(()=>new Set(snapshot?.opened_row_ids),[snapshot?.opened_row_ids])
  const [status,setStatus]=usePageState<QueueStatus>("/sourcing",`tab:${tab.id}:queue-status`,initialDay?"all":"todo",value=>["todo","completed","expired","all"].includes(value))
  const [focus,setFocus]=useState<QueueFocus|null>(null),[onlyOnePage,setOnlyOnePage]=useState(false),[reverse,setReverse]=useState(false),[now,setNow]=useState(()=>serverNow())
@@ -141,9 +143,9 @@ export default function SourcingViewer({tab,highlightId,highlightRow,initialDay,
     const value=text(cell),url=String(cell?.value??""),isLink=definition.kind==="link"&&/^https?:\/\//i.test(url)
     return <td key={definition.id} className={`sheet-${definition.kind}-col`} style={{fontWeight:cell?.style?.bold?700:undefined,fontStyle:cell?.style?.italic?"italic":undefined,textAlign:cell?.style?.align}}>{definition.kind==="check"?<span aria-label={url==="true"?"Checked":"Not checked"}>{url==="true"?"✓":"—"}</span>:isLink?<div className="sourcing-viewer-link">
      {snapshot!.auto_bid_rows?.[rowId] ? <AutoBidLink key={rowId} tabId={tab.id} rowId={rowId} createdAt={createdAt} job={snapshot!.auto_bid_rows[rowId]}/> :
-     <a href={url} target="_blank" rel="noopener noreferrer" title={`${jobSite(value)} · ${url}`} className="sheet-link-site" aria-label={url} aria-describedby={isOpened?openedDescription:undefined} onClick={()=>void openJob(rowId,createdAt)} onAuxClick={event=>{if(event.button===1)void openJob(rowId,createdAt)}}><ExternalLink size={15} aria-hidden="true"/></a>}
+     <a href={url} target="_blank" rel="noopener noreferrer" title={`${isOpened?"Opened · ":""}${jobSite(value)} · ${url}`} className="sheet-link-site" aria-label={url} aria-describedby={isOpened?openedDescription:undefined} onClick={()=>void openJob(rowId,createdAt)} onAuxClick={event=>{if(event.button===1)void openJob(rowId,createdAt)}}><ExternalLink size={15} aria-hidden="true"/></a>}
      <Button variant="ghost" size="icon" aria-label={`Copy job link ${currentPage*100+offset+1}`} disabled={copying} onClick={()=>void copy(url)}><Copy size={14}/></Button>
-    </div>:<span className="sheet-job-text" title={value}>{value}</span>}</td>
+    </div>:<>{col===dotColumn&&snapshot!.opened_row_ids&&!isOpened&&<span className="sourcing-unread-dot" data-testid="unread-dot" aria-hidden="true"/>}<span className="sheet-job-text" title={value}>{value}</span></>}</td>
    })}</tr>})}</tbody></table></div>
    {pages>1&&<div className="sourcing-viewer-pagination"><Button variant="outline" size="sm" disabled={currentPage===0} onClick={()=>setPage(currentPage-1)}>Previous rows</Button><span>Page {currentPage+1} of {pages} · {rows.length} jobs</span><Button variant="outline" size="sm" disabled={currentPage>=pages-1} onClick={()=>setPage(currentPage+1)}>Next rows</Button></div>}
   </>}

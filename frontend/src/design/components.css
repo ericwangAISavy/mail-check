@@ -1,8 +1,15 @@
 /* Component language shared by pages, dialogs and local monitoring. Presentation
    only: variants, states, semantics and event behavior belong to components. */
 @media screen {
- /* Page composition: a full-width title bar, then the work. */
- :root body .app-frame .page-wrap { width:100%; max-width:none; margin:0; padding:0 var(--ui-gutter) var(--ui-gutter); container-type:normal; }
+ /* Page composition: a full-width title bar, then the work. A page's content fades and
+    rises in on its first mount (route change, or a lazy chunk finishing); a background
+    refetch or a filter change re-renders the same node in place, so it never replays. */
+ @keyframes ui-page-rise { from { opacity:0; transform:translateY(3px); } to { opacity:1; transform:translateY(0); } }
+ :root body .app-frame .page-wrap { width:100%; max-width:none; margin:0; padding:0 var(--ui-gutter) var(--ui-gutter); container-type:normal; animation:ui-page-rise var(--motion-page) var(--ease-out-soft) both; }
+ @media (prefers-reduced-motion:reduce) { :root body .app-frame .page-wrap { animation:none; } }
+ /* Tab-style controls across the app (Dashboard, Triage, the pipeline inspector, Owner
+    tasks) share this one rule instead of each defining its own hover/selection timing. */
+ :root body .app-frame [role="tab"] { transition:background-color var(--ui-motion),border-color var(--ui-motion),color var(--ui-motion); }
  :root body .app-frame .page-wrap > .page-heading,
  :root body .app-frame .admin-management-page > .page-heading { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 20px; min-height:var(--ui-page-bar); margin:0 calc(var(--ui-gutter) * -1) 16px; padding:10px var(--ui-gutter); border-bottom:1px solid var(--ui-hairline); }
  :root body .app-frame .page-heading > div:first-child { display:flex; flex:1 1 220px; flex-wrap:wrap; align-items:baseline; gap:2px 12px; min-width:0; }

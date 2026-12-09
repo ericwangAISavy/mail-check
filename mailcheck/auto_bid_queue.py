@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS auto_bid_jobs (
  posting_key TEXT NOT NULL, source TEXT NOT NULL, source_job_id TEXT, company TEXT NOT NULL,
  role TEXT NOT NULL, url TEXT NOT NULL, variant TEXT NOT NULL, tab_id INTEGER, native_row TEXT UNIQUE,
  status TEXT NOT NULL, reason TEXT, attempt TEXT, owner TEXT, mode TEXT, lease REAL,
+ category TEXT NOT NULL DEFAULT 'one-page',
  UNIQUE(account_id,generation,posting_key)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS auto_bid_source_id
@@ -205,6 +206,15 @@ def _destination(url):
     return spec,canonical
 
 
+def _destination_complex(url):
+    if not _text(url, 2048) or url.strip()!=url or "\\" in url:
+        return None
+    parts = urlsplit(url)
+    if parts.scheme!="https" or not parts.hostname or parts.username or parts.password:
+        return None
+    return url
+
+
 def _rules(conn, account_id):
     return ([(filters.company_key(x),x) for x in filters.companies(conn)],
             [(filters.role_key(x),x) for x in filters.roles(conn,account_id)])
@@ -307,6 +317,69 @@ def ingest(conn, account_id, payload, *, bidder_id=None, account_generation=None
                 VALUES(?,?,?,?,?,?,?,?,?,?,?,'queued')""",(item,account_id,gen,key,source,source_id,company.strip(),role.strip(),url,job["applicationVariant"],tab["id"]))
             incoming.append((item,company.strip(),role.strip(),url))
             accepted.append({"clientItemId":client,"queueItemId":item,"status":"queued"})
+        if incoming:
+            _dock(conn,tab,incoming)
+        return _remember(conn,account_id,gen,batch,identity,{"batchId":batch,"accepted":accepted,"skipped":skipped},device_id)
+
+
+def ingest_complex(conn, account_id, payload, *, bidder_id=None, account_generation=None, device_id=None):
+    # Complex/other links are never auto-submitted: a dock to the bidder's
+    # sheet is the whole job, so each item lands 'submitted' immediately
+    # instead of entering the claim/expose/outcome state machine above.
+    batch = _uuid(payload.get("batchId"))
+    source = payload.get("source")
+    jobs = payload.get("jobs")
+    if source not in ("jobright","manual") or not isinstance(jobs,list) or not 1<=len(jobs)<=100:
+        raise QueueError("invalid_batch",422)
+    with atomic_write(conn):
+        gen = _scope(conn,account_id,bidder_id,account_generation)
+        identity = ["ingest_complex",device_id,payload]
+        prior = _replay(conn,account_id,gen,batch,identity)
+        if prior is not None:
+            return prior
+        tab = _tab(conn,account_id,bidder_id)
+        rules = _rules(conn,account_id)
+        native = _native_history(conn,account_id)
+        accepted, skipped, incoming, seen, clients = [], [], [], {}, set()
+        for job in jobs:
+            if not isinstance(job,dict) or not _text(job.get("clientItemId"),200) or job["clientItemId"] in clients:
+                raise QueueError("invalid_client_item_id",422)
+            client = job["clientItemId"]
+            clients.add(client)
+            company,role = job.get("company"),job.get("role")
+            url = _destination_complex(job.get("applyUrl"))
+            source_id = job.get("sourceJobId")
+            problem = None
+            if not _text(company,200) or not _text(role,500) or (source_id is not None and not _text(source_id,200)):
+                problem = {"reason":"invalid_job"}
+            elif not url or job.get("applicationType")!="complex":
+                problem = {"reason":"unsupported_application"}
+            else:
+                key = filters.link_key(url)
+                problem = _rule(rules,company,role)
+                if not problem and source_id:
+                    alias = conn.execute("""SELECT posting_key FROM auto_bid_jobs WHERE account_id=? AND generation=?
+                        AND source=? AND source_job_id=?""",(account_id,gen,source,source_id)).fetchone()
+                    if alias and alias[0]!=key:
+                        problem={"reason":"posting_identity_conflict"}
+                if not problem and key in seen:
+                    problem={"reason":"duplicate_in_batch","queueItemId":seen[key]}
+                if not problem:
+                    prior_job=conn.execute("SELECT id,status FROM auto_bid_jobs WHERE account_id=? AND generation=? AND posting_key=?",(account_id,gen,key)).fetchone()
+                    if prior_job:
+                        problem=_duplicate(prior_job)
+                    elif key in native:
+                        problem={"reason":"already_queued"}
+            if problem:
+                skipped.append({"clientItemId":client,**problem})
+                continue
+            item=str(uuid.uuid4())
+            seen[key]=item
+            conn.execute("""INSERT INTO auto_bid_jobs(id,account_id,generation,posting_key,source,source_job_id,company,role,url,variant,tab_id,status,category)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,'submitted','complex')""",
+                (item,account_id,gen,key,source,source_id,company.strip(),role.strip(),url,"hosted",tab["id"]))
+            incoming.append((item,company.strip(),role.strip(),url))
+            accepted.append({"clientItemId":client,"queueItemId":item,"status":"submitted"})
         if incoming:
             _dock(conn,tab,incoming)
         return _remember(conn,account_id,gen,batch,identity,{"batchId":batch,"accepted":accepted,"skipped":skipped},device_id)

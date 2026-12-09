@@ -92,6 +92,10 @@ def install(app):
     def ingest(account_id: int, body: Ingest, request: Request):
         return run(queue.ingest, account_id, body.model_dump(mode="json"), **companion_scope(request, account_id))
 
+    @router.post(base + "/ingest-complex")
+    def ingest_complex(account_id: int, body: Ingest, request: Request):
+        return run(queue.ingest_complex, account_id, body.model_dump(mode="json"), **companion_scope(request, account_id))
+
     @router.get(base + "/changes")
     def changes(account_id: int, request: Request, after: Annotated[str, Query(max_length=128)] = "",
                 limit: Annotated[int, Query(ge=1, le=100)] = 100):
@@ -111,7 +115,7 @@ def install(app):
     def scopes(request: Request):
         owner_scope(request)
         with db.session() as conn:
-            today = native_sourcing._chicago_today().isoformat()
+            today = native_sourcing._chicago_today()
             rows = conn.execute(
                 """SELECT DISTINCT a.id AS accountId,a.label AS accountLabel,b.id AS bidderId,b.name AS bidderName
                    FROM bidder_assignments ba JOIN accounts a ON a.id=ba.account_id

@@ -434,7 +434,9 @@ def install(app, frontend_page, secure_cookies, *, gateway_managed=False):
                 with sheets.atomic(conn, deferred=True):
                     tab = owned(conn, tab_id, req)
                     data = sheets.snapshot(conn, tab, compact=compact)
-                    if principal(req)["role"] == "bidder":
+                    # Only the tab's bidder records opens (see open_link); the bidder and the
+                    # admin both read them. A tab whose account was deleted cannot track opens.
+                    if tab["account_id"] is not None:
                         data["opened_row_ids"] = sheets.opened_rows(conn, tab)
             except sheets.SnapshotTooLarge as exc:
                 raise HTTPException(413, str(exc))

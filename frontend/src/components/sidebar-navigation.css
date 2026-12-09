@@ -145,10 +145,22 @@
   text-align: center;
 }
 :root body .workspace-sidebar .nav-count { grid-column: 2; }
+/* A standalone pill (a pending Team Channel invitation) has no companion count
+   to its right, so it gets its own single-column track instead of leaving a gap. */
+:root body .workspace-sidebar .nav-badges.nav-badges-single { grid-template-columns: max-content; }
 :root body .workspace-sidebar .nav-new {
   grid-column: 1;
   color: var(--primary);
   background: var(--sidebar-selection);
+}
+
+/* A destination the bidder's own location currently locks (Inbox, Job sourcing): the
+   link still opens, to the full explanation, so it only dims rather than disables. */
+:root body .workspace-sidebar .side-link.is-locked { color: var(--muted-foreground); }
+:root body .workspace-sidebar .nav-lock {
+  flex: none;
+  margin-inline-start: auto;
+  color: #c62f3d;
 }
 
 .sidebar-footer {
@@ -219,6 +231,9 @@
 }
 :root body [data-navigation-mode="rail"] .nav-badges[data-fresh="true"] { background: var(--primary); }
 [data-navigation-mode="rail"] .nav-badges > span { display: none; }
+/* The rail's hover tooltip already says "Locked…"; a second lock icon beside the nav
+   icon would crowd a rail this narrow. */
+[data-navigation-mode="rail"] .nav-lock { display: none; }
 [data-navigation-mode="rail"] .sidebar-footer { flex-direction: column-reverse; align-items: stretch; }
 [data-navigation-mode="rail"] .sidebar-version > span { display: none; }
 

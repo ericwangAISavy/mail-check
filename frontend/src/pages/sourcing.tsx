@@ -8,6 +8,7 @@ import {
   Filter,
   ChevronDown,
   FileSpreadsheet,
+  FileText,
   Mail,
   MoreHorizontal,
   Settings2,
@@ -27,6 +28,7 @@ import SourcingEditor from "@/components/sourcing-editor";
 import {AutoBidLink} from "@/components/auto-bid-link";
 import SourcingFilters from "@/components/sourcing-filters";
 import SourcingSettings from "@/components/sourcing-settings";
+import AccountProfileView from "@/components/account-profile-view";
 import "./sourcing.css";
 interface SearchResult {
   tab_id: number;
@@ -53,6 +55,7 @@ export default function SourcingPage({ fullToolbar = false }: { fullToolbar?: bo
     [settings, setSettings] = useState(false),
     [toolsOpen, setToolsOpen] = usePageState("/sourcing", "tools-open", false),
     [filtersOpen, setFiltersOpen] = usePageState("/sourcing", "filters-open", false),
+    [profileViewOpen, setProfileViewOpen] = useState(false),
     [dirty, setDirty] = useState(false);
   const index = useQuery({
     queryKey: ["sourcing-index"],
@@ -211,6 +214,9 @@ export default function SourcingPage({ fullToolbar = false }: { fullToolbar?: bo
               {tabTodo != null && <span className="sourcing-select-count" aria-label={`${tabTodo} to do`}>{tabTodo.toLocaleString()}</span>}
               <ChevronDown size={14} aria-hidden="true" />
             </label>
+            {tab?.account_id != null && <Button variant="ghost" size="icon" className="sourcing-topbar-button" title="Profile & resume" aria-label="Profile & resume" onClick={() => setProfileViewOpen(true)}>
+              <FileText size={14} aria-hidden="true" />
+            </Button>}
           </>}
         </div>
         <div className="sourcing-topbar-end">
@@ -345,6 +351,12 @@ export default function SourcingPage({ fullToolbar = false }: { fullToolbar?: bo
         </div>
       )}
       <Dialog open={filtersOpen} onOpenChange={setFiltersOpen}>{filtersOpen && <SourcingFilters accountId={tab?.account_id}/>}</Dialog>
+      <Dialog open={profileViewOpen} onOpenChange={setProfileViewOpen}>
+        {profileViewOpen && tab?.account_id != null && <DialogContent><DialogTitle>Profile &amp; resume · {tab.title}</DialogTitle>
+          <DialogDescription>Applicant info and resume for this account, kept in one place.</DialogDescription>
+          <AccountProfileView accountId={tab.account_id} />
+        </DialogContent>}
+      </Dialog>
       <Dialog open={deleting !== null} onOpenChange={open => {if (!open && !deletion.isPending) setDeleting(null)}}>
         {deleting && <DialogContent><DialogTitle>Delete {deleting.title} tab?</DialogTitle>
           <DialogDescription>This permanently deletes this tab and its job rows. This cannot be undone.</DialogDescription>

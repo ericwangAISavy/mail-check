@@ -15,7 +15,7 @@ from . import config
 from .models import Classification, NormalizedMessage
 
 # Version 39 was used by a later-reverted release; do not reuse it.
-SCHEMA_VERSION = 70
+SCHEMA_VERSION = 71
 SHARED_SCHEMA_MIN_VERSION = 50
 
 #: ``INSERT ... RETURNING`` needs SQLite 3.35 (2021). Python 3.11 bundles far
@@ -345,10 +345,27 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
                 from .pipeline_engine import SCHEMA as ENGINE_SCHEMA
                 from .sourcing_postings import SCHEMA as POSTING_SCHEMA
                 from .sourcing_fallbacks import SCHEMA as MATCH_EVIDENCE_SCHEMA
+                from .account_profiles import SCHEMA as ACCOUNT_PROFILE_SCHEMA
+                if version < 69:
+                    # account_profiles briefly shipped with separate name/email/phone/...
+                    # columns before it was redesigned to one free-form text column.
+                    # Check the actual column shape rather than trusting the version a
+                    # database already reports: some databases upgraded straight to 68
+                    # while 67 and 68 briefly described different table shapes, so their
+                    # stored user_version alone cannot be trusted to tell the two apart.
+                    cols = {row[1] for row in conn.execute("PRAGMA table_info(account_profiles)").fetchall()}
+                    if cols and "text" not in cols:
+                        conn.execute("DROP TABLE IF EXISTS account_profiles")
                 from .auto_bid_queue import SCHEMA as AUTO_BID_SCHEMA, install_triggers as install_auto_bid_triggers
+                if version < 71:
+                    # auto_bid_jobs gained a category column (one-page vs complex
+                    # routing); add it to any table that predates that column.
+                    cols = {row[1] for row in conn.execute("PRAGMA table_info(auto_bid_jobs)").fetchall()}
+                    if cols and "category" not in cols:
+                        conn.execute("ALTER TABLE auto_bid_jobs ADD COLUMN category TEXT NOT NULL DEFAULT 'one-page'")
                 # executescript commits an existing transaction, so execute
                 # these simple DDL statements individually to retain the lock.
-                for statement in (SCHEMA + READ_SCHEMA + CHECKPOINT_SCHEMA + ASSISTANT_SCHEMA + FOLLOWUP_SCHEMA + PAYMENT_SCHEMA + REPLY_SCHEMA + OUTGOING_SCHEMA + SOURCING_SCHEMA + NATIVE_SCHEMA + PROCESS_SCHEMA + PIPELINE_SCHEMA + ENGINE_SCHEMA + ACTIVITY_SCHEMA + POSTING_SCHEMA + MATCH_EVIDENCE_SCHEMA + AUTO_BID_SCHEMA).split(";"):
+                for statement in (SCHEMA + READ_SCHEMA + CHECKPOINT_SCHEMA + ASSISTANT_SCHEMA + FOLLOWUP_SCHEMA + PAYMENT_SCHEMA + REPLY_SCHEMA + OUTGOING_SCHEMA + SOURCING_SCHEMA + NATIVE_SCHEMA + PROCESS_SCHEMA + PIPELINE_SCHEMA + ENGINE_SCHEMA + ACTIVITY_SCHEMA + POSTING_SCHEMA + MATCH_EVIDENCE_SCHEMA + ACCOUNT_PROFILE_SCHEMA + AUTO_BID_SCHEMA).split(";"):
                     if statement.strip():
                         conn.execute(statement)
                 _migrate(conn)
@@ -512,6 +529,11 @@ def list_accounts(conn: sqlite3.Connection, only_enabled: bool = False) -> list[
 
 def get_account(conn: sqlite3.Connection, label: str) -> Account | None:
     row = conn.execute("SELECT * FROM accounts WHERE label = ?", (label,)).fetchone()
+    return _row_to_account(row) if row else None
+
+
+def get_account_by_id(conn: sqlite3.Connection, account_id: int) -> Account | None:
+    row = conn.execute("SELECT * FROM accounts WHERE id = ?", (account_id,)).fetchone()
     return _row_to_account(row) if row else None
 
 

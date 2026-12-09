@@ -16,7 +16,7 @@ import { Card } from "@/components/ui/card"
 import { Loading, PageHeading, ToastProvider, useToast } from "@/components/common"
 import type { Bootstrap } from "@/lib/types"
 import { AuthGate, useAuth } from "@/components/auth"
-import { MyConnectionAlarm, MyConnectionChip } from "@/components/my-connection"
+import { LocationLockout, MyConnectionAlarm, MyConnectionChip, useLocationLock } from "@/components/my-connection"
 import { useRealtimeUpdates } from "@/lib/realtime"
 import { bidderAlertScope, useBidderAlertPreferences, useBidderMailAlerts } from "@/lib/bidder-mail-alerts"
 
@@ -33,15 +33,19 @@ const pageImports = {
   interviewProcesses: () => import("@/pages/interview-processes"),
   interviewPipelineManual: () => import("@/pages/interview-pipeline-manual"),
   accounts: () => import("@/pages/accounts"),
+  teamChannel: () => import("@/pages/team-channel"),
   adminManagement: () => import("@/pages/admin-management"),
   settings: () => import("@/pages/settings"),
 }
+// Mail content and application links: locked for a bidder outside the United States.
+const LOCKED_PATHS = new Set(["/inbox", "/sourcing"])
 const routeImports: Record<string, () => Promise<unknown>> = {
   "/": pageImports.triage, "/inbox": pageImports.triage, "/sourcing": pageImports.sourcing,
   "/job-links": pageImports.jobLinks,
   "/dashboard": pageImports.dashboard, "/payments": pageImports.payments, "/interviews": pageImports.interviews,
   "/interview-processes": pageImports.interviewPipeline, "/interview-processes/legacy": pageImports.interviewProcesses, "/interview-processes/manual": pageImports.interviewPipelineManual,
   "/accounts": pageImports.accounts,
+  "/team-channel": pageImports.teamChannel,
   "/admin-management": pageImports.adminManagement, "/settings": pageImports.settings,
 }
 /** Start downloading a page's code; failures are left to the real navigation. */
@@ -56,6 +60,7 @@ const InterviewPipelinePage = lazy(pageImports.interviewPipeline)
 const InterviewProcessesPage = lazy(pageImports.interviewProcesses)
 const InterviewPipelineManualPage = lazy(pageImports.interviewPipelineManual)
 const AccountsPage = lazy(pageImports.accounts)
+const TeamChannelPage = lazy(pageImports.teamChannel)
 const AdminManagement = lazy(pageImports.adminManagement)
 const SettingsPage = lazy(pageImports.settings)
 const PersonalSettingsPage = lazy(() => pageImports.settings().then(module => ({ default: module.PersonalSettingsPage })))
@@ -222,6 +227,10 @@ function Workspace({ bootstrap }: { bootstrap: Bootstrap }) {
   const admin = role === "admin"
   const canManageSettings = admin && (!session?.workspace_id || !!session.is_owner)
   const canViewJobLinks = admin && (canManageSettings || session?.job_links_access === true)
+  // Inbox and Job sourcing hold mail content and application links; both lock for a bidder
+  // whose connection is outside the United States, until it shows United States again.
+  const { locked: locationLocked } = useLocationLock(!admin)
+  const lockedPaths = !admin && locationLocked ? LOCKED_PATHS : undefined
   const toast = useToast()
   const [collapsed, setCollapsed] = useState(readBrowserPreference("mailcheck.sidebar") === "collapsed")
   const [mobileNav, setMobileNav] = useState(false)
@@ -284,6 +293,15 @@ function Workspace({ bootstrap }: { bootstrap: Bootstrap }) {
   })
   const actionable = queue.data?.actionable ?? bootstrap.counts.actionable ?? 0
   const latestSeen = queue.data?.latest
+  // Shares its cache key with the Team Channel page, so this poll never doubles a visit's own fetch.
+  const teams = useQuery({
+    queryKey: ["teams"],
+    queryFn: ({ signal }) => request<{ pending_invites: { team_id: string }[] }>("/api/teams", { signal }),
+    enabled: admin,
+    refetchInterval: 120_000,
+    staleTime: 60_000,
+  })
+  const pendingTeamInvites = teams.data?.pending_invites?.length ?? 0
   const onTriage = location.pathname === "/"
   // Mail counts as noticed only while Triage is actually on screen.
   const [visible, setVisible] = useState(() => document.visibilityState !== "hidden")
@@ -323,7 +341,7 @@ function Workspace({ bootstrap }: { bootstrap: Bootstrap }) {
     {mobileNav && <div className="mobile-scrim" aria-hidden="true" onClick={() => setMobileNav(false)} />}
     <WorkspaceSidebar panelRef={mobileNavPanel} admin={admin} owner={!!session?.is_owner} canViewJobLinks={canViewJobLinks}
       drawer={compactNav || mobileNav} open={mobileNav} collapsed={collapsed} pendingPath={pendingPath}
-      actionable={actionable} fresh={fresh} onNavigate={navigateSidebar} onPreload={preloadRoute}
+      actionable={actionable} fresh={fresh} locked={lockedPaths} badges={{ "/team-channel": pendingTeamInvites }} onNavigate={navigateSidebar} onPreload={preloadRoute}
       onToggle={toggleSidebar} onClose={() => setMobileNav(false)} />
 
     <section className={`app-content ${["/sourcing","/job-links"].includes(location.pathname) ? "sourcing-workspace" : ""}`}>
@@ -333,16 +351,17 @@ function Workspace({ bootstrap }: { bootstrap: Bootstrap }) {
       <main className="page-content"><PageQueryBoundary><Suspense fallback={<Loading />}><Routes>
         <Route path="/" element={admin ? <TriagePage bootstrap={bootstrap} canManageSettings={canManageSettings} /> : <Navigate to="/dashboard" replace />} />
         <Route path="/followups" element={admin ? <Navigate to="/interview-processes" replace /> : <Navigate to="/dashboard" replace />} />
-        <Route path="/inbox" element={admin ? <Navigate to="/" replace /> : <TriagePage bootstrap={bootstrap} canManageSettings={false} bidderInbox />} />
+        <Route path="/inbox" element={admin ? <Navigate to="/" replace /> : locationLocked ? <LocationLockout area="Inbox" /> : <TriagePage bootstrap={bootstrap} canManageSettings={false} bidderInbox />} />
         <Route path="/dashboard" element={<DashboardPage bootstrap={bootstrap} readOnly={!admin} />} />
         <Route path="/interviews" element={admin ? <InterviewsPage bootstrap={bootstrap} /> : <Navigate to="/dashboard" replace />} />
         <Route path="/interview-processes" element={admin ? <InterviewPipelinePage /> : <Navigate to="/dashboard" replace />} />
         <Route path="/interview-processes/manual" element={admin ? <InterviewPipelineManualPage /> : <Navigate to="/dashboard" replace />} />
         <Route path="/interview-processes/legacy" element={admin ? <InterviewProcessesPage /> : <Navigate to="/dashboard" replace />} />
-        <Route path="/sourcing" element={<SourcingPage />} />
+        <Route path="/sourcing" element={!admin && locationLocked ? <LocationLockout area="Job sourcing" /> : <SourcingPage />} />
         <Route path="/job-links" element={canViewJobLinks ? <JobLinks/> : admin ? <div className="page-wrap"><PageHeading title="Job links access required" description="Ask the owner to enable Job links access for your admin account."/></div> : <Navigate to="/dashboard" replace/>} />
         <Route path="/payments" element={<PaymentsPage readOnly={!admin} />} />
         <Route path="/accounts" element={admin ? <AccountsPage canManageSettings={canManageSettings} /> : <Navigate to="/dashboard" replace />} />
+        <Route path="/team-channel" element={admin ? <TeamChannelPage /> : <Navigate to="/dashboard" replace />} />
         <Route path="/admin-management" element={session?.is_owner ? <AdminManagement /> : <Navigate to="/" replace />} />
         <Route path="/settings" element={canManageSettings ? <SettingsPage bootstrap={bootstrap} /> : <PersonalSettingsPage />} />
         <Route path="/login" element={<Navigate to={admin ? "/" : "/dashboard"} replace />} />

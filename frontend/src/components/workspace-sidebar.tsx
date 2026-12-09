@@ -2,8 +2,8 @@ import { useEffect, useId, useRef, useState, type MouseEvent, type Ref } from "r
 import { createPortal } from "react-dom"
 import { NavLink } from "react-router-dom"
 import {
-  BarChart3, BriefcaseBusiness, CalendarDays, Inbox, Link2, Mails, PanelLeftClose,
-  PanelLeftOpen, Settings, ShieldCheck, UsersRound, Workflow, X, type LucideIcon,
+  BarChart3, BriefcaseBusiness, CalendarDays, Inbox, Link2, Lock, Mails, PanelLeftClose,
+  PanelLeftOpen, Settings, ShieldCheck, Users, UsersRound, Workflow, X, type LucideIcon,
 } from "lucide-react"
 import { OfferPathMark } from "./offerpath-mark"
 import ReleaseHistory from "./release-history"
@@ -26,6 +26,7 @@ const groups: { id: string; label: string; destinations: Destination[] }[] = [
   { id: "management", label: "Management", destinations: [
     { to: "/payments", label: "Bidder management", icon: UsersRound },
     { to: "/accounts", label: "Accounts", icon: Mails, access: "admin" },
+    { to: "/team-channel", label: "Team Channel", icon: Users, access: "admin" },
   ] },
   { id: "administration", label: "Administration", destinations: [
     { to: "/settings", label: "Settings", icon: Settings },
@@ -49,6 +50,12 @@ type SidebarProps = {
   pendingPath: string | null
   actionable: number
   fresh: number
+  /** Destinations locked by the bidder's own location (outside the United States); still
+   * reachable, so following one shows the full explanation rather than a dead end. */
+  locked?: Set<string>
+  /** A simple attention count per destination, distinct from Triage's queue badge —
+   * currently just the admin's own pending Team Channel invitations. */
+  badges?: Record<string, number>
   onNavigate: (event: MouseEvent<HTMLAnchorElement>, path: string) => void
   onPreload: (path: string) => void
   onToggle: () => void
@@ -58,7 +65,7 @@ type SidebarProps = {
 const compactCount = (count: number) => count > 9999 ? "9999+" : String(count)
 
 export default function WorkspaceSidebar({
-  panelRef, admin, owner, canViewJobLinks, drawer, open, collapsed, pendingPath, actionable, fresh,
+  panelRef, admin, owner, canViewJobLinks, drawer, open, collapsed, pendingPath, actionable, fresh, locked, badges,
   onNavigate, onPreload, onToggle, onClose,
 }: SidebarProps) {
   const rail = collapsed && !drawer
@@ -115,21 +122,27 @@ export default function WorkspaceSidebar({
           <ul className="sidebar-group-links">
             {destinations.map(({ to, label, icon: Icon }) => {
               const counts = to === "/" && queueDescription
+              const badge = !counts ? badges?.[to] || 0 : 0
+              const isLocked = locked?.has(to)
+              const lockNote = isLocked ? "Locked outside the United States" : badge > 0 ? `${badge.toLocaleString()} pending invitation${badge === 1 ? "" : "s"}` : ""
+              const note = counts || lockNote
               return <li key={to}><NavLink to={to} end={to === "/"}
-                className={({ isActive }) => `side-link${isActive ? " active" : ""}${pendingPath === to ? " is-pending" : ""}`}
+                className={({ isActive }) => `side-link${isActive ? " active" : ""}${pendingPath === to ? " is-pending" : ""}${isLocked ? " is-locked" : ""}`}
                 aria-describedby={counts ? queueId : undefined}
-                title={!rail && counts ? queueDescription : undefined}
+                title={!rail && note ? note : undefined}
                 onClick={event => { hideTip(); onNavigate(event, to) }}
-                onPointerEnter={event => { onPreload(to); showTip(event.currentTarget, label, counts || undefined) }}
+                onPointerEnter={event => { onPreload(to); showTip(event.currentTarget, label, note || undefined) }}
                 onPointerLeave={event => { if (rail && !event.currentTarget.matches(":focus-visible")) scheduleTipDismissal() }}
-                onFocus={event => { onPreload(to); if (event.currentTarget.matches(":focus-visible")) showTip(event.currentTarget, label, counts || undefined) }}
+                onFocus={event => { onPreload(to); if (event.currentTarget.matches(":focus-visible")) showTip(event.currentTarget, label, note || undefined) }}
                 onBlur={hideTip} onPointerDown={() => onPreload(to)}>
                 <Icon size={17} strokeWidth={1.75} aria-hidden="true" />
-                <span className="sidebar-link-label">{label}</span>
+                <span className="sidebar-link-label">{label}{isLocked && <span className="sr-only"> · Locked outside the United States</span>}</span>
+                {isLocked && <Lock size={12} strokeWidth={2} className="nav-lock" aria-hidden="true" />}
                 {counts && <span className="nav-badges" data-fresh={fresh > 0} aria-hidden="true">
                   {fresh > 0 && <span className="nav-new">{compactCount(fresh)} new</span>}
                   <span className="nav-count">{compactCount(actionable)}</span>
                 </span>}
+                {!counts && badge > 0 && <span className="nav-badges nav-badges-single" data-fresh="true" aria-hidden="true"><span className="nav-new">{compactCount(badge)}</span></span>}
               </NavLink></li>
             })}
           </ul>

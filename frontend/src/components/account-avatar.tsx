@@ -6,6 +6,37 @@ import "./account-avatar.css"
 type AvatarRole = "admin" | "bidder"
 type Directory = Record<AvatarRole, Record<string, string>>
 
+export const AVATAR_PIXEL_SIZE = 96
+export const ACCEPTED_AVATAR_TYPES = "image/jpeg,image/png,image/webp"
+
+/** Crop to a centered square, downscale to a fixed size, and return raw RGB
+ * pixels base64-encoded — the format every avatar upload endpoint (personal
+ * or team) accepts. Shared so every avatar upload crops and validates alike. */
+export async function avatarPixels(file: File) {
+  if (!ACCEPTED_AVATAR_TYPES.split(",").includes(file.type) || file.size > 5 * 1024 * 1024)
+    throw new Error("Choose a JPG, PNG, or WebP image up to 5 MB.")
+  const url = URL.createObjectURL(file)
+  try {
+    const image = new Image()
+    image.src = url
+    try { await image.decode() } catch { throw new Error("This image could not be opened. Choose another file.") }
+    const square = Math.min(image.naturalWidth, image.naturalHeight)
+    if (!square || image.naturalWidth * image.naturalHeight > 25_000_000)
+      throw new Error("Choose an image with no more than 25 megapixels.")
+    const canvas = document.createElement("canvas")
+    canvas.width = canvas.height = AVATAR_PIXEL_SIZE
+    const ctx = canvas.getContext("2d", { alpha: false })
+    if (!ctx) throw new Error("Image processing is unavailable in this browser.")
+    ctx.fillStyle = "#ffffff"
+    ctx.fillRect(0, 0, AVATAR_PIXEL_SIZE, AVATAR_PIXEL_SIZE)
+    ctx.drawImage(image, (image.naturalWidth-square)/2, (image.naturalHeight-square)/2, square, square, 0, 0, AVATAR_PIXEL_SIZE, AVATAR_PIXEL_SIZE)
+    const rgba = ctx.getImageData(0, 0, AVATAR_PIXEL_SIZE, AVATAR_PIXEL_SIZE).data
+    const pixels = new Uint8Array(AVATAR_PIXEL_SIZE * AVATAR_PIXEL_SIZE * 3)
+    for (let i = 0, j = 0; i < rgba.length; i += 4, j += 3) pixels.set(rgba.subarray(i, i+3), j)
+    return btoa(String.fromCharCode(...pixels))
+  } finally { URL.revokeObjectURL(url) }
+}
+
 export function useAccountAvatars() {
   const client = useQueryClient()
   const session = client.getQueryData<Session>(["auth"])

@@ -2,38 +2,12 @@
 import { ImagePlus, UserRound } from "lucide-react"
 import { api, getWorkspaceIdentityRevision } from "@/lib/api"
 import { useAuth } from "./auth"
-import { AccountAvatar, useAccountAvatars } from "./account-avatar"
+import { AccountAvatar, ACCEPTED_AVATAR_TYPES, avatarPixels, useAccountAvatars } from "./account-avatar"
 import { Button } from "./ui/button"
 import { Card } from "./ui/card"
 import { useToast } from "./common"
 
-const size = 96
-const accepted = "image/jpeg,image/png,image/webp"
-
-async function avatarPixels(file: File) {
-  if (!accepted.split(",").includes(file.type) || file.size > 5 * 1024 * 1024)
-    throw new Error("Choose a JPG, PNG, or WebP image up to 5 MB.")
-  const url = URL.createObjectURL(file)
-  try {
-    const image = new Image()
-    image.src = url
-    try { await image.decode() } catch { throw new Error("This image could not be opened. Choose another file.") }
-    const square = Math.min(image.naturalWidth, image.naturalHeight)
-    if (!square || image.naturalWidth * image.naturalHeight > 25_000_000)
-      throw new Error("Choose an image with no more than 25 megapixels.")
-    const canvas = document.createElement("canvas")
-    canvas.width = canvas.height = size
-    const ctx = canvas.getContext("2d", { alpha: false })
-    if (!ctx) throw new Error("Image processing is unavailable in this browser.")
-    ctx.fillStyle = "#ffffff"
-    ctx.fillRect(0, 0, size, size)
-    ctx.drawImage(image, (image.naturalWidth-square)/2, (image.naturalHeight-square)/2, square, square, 0, 0, size, size)
-    const rgba = ctx.getImageData(0, 0, size, size).data
-    const pixels = new Uint8Array(size * size * 3)
-    for (let i = 0, j = 0; i < rgba.length; i += 4, j += 3) pixels.set(rgba.subarray(i, i+3), j)
-    return btoa(String.fromCharCode(...pixels))
-  } finally { URL.revokeObjectURL(url) }
-}
+const accepted = ACCEPTED_AVATAR_TYPES
 
 export function AvatarSettings() {
   const {session, role} = useAuth()

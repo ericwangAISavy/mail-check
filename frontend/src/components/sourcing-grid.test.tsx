@@ -443,3 +443,21 @@ it('leaves the sheet unchanged when quoted clipboard text is incomplete',()=>{
  expect(alert).toHaveBeenCalledWith('This clipboard text has an unclosed quoted cell.')
  expect(change).not.toHaveBeenCalled();expect(append).not.toHaveBeenCalled()
 })
+it("shows the admin which jobs the bidder has opened in row mode", () => {
+ const base = snapshot()
+ const sheet: Snapshot = {...base, row_ids:["","row1","row2"], row_created:[null,1,2],
+  rows:[...base.rows,[cell("Beta"),cell("Engineer"),cell("https://jobs.test/2"),cell("false")]],
+  properties:{gridProperties:{rowCount:3,columnCount:4}}, opened_row_ids:["row2"]}
+ const {container, rerender} = render(<SheetGrid snapshot={sheet} changes={[]} onChange={vi.fn()} rowMode/>)
+ const row = (name: string) => screen.getByRole("gridcell",{name}).closest(".rdg-row")!
+ expect(row("Acme").querySelector("[data-testid=unread-dot]")).toBeTruthy()
+ expect(row("Acme").classList.contains("sheet-opened-row")).toBe(false)
+ expect(row("Beta").querySelector("[data-testid=unread-dot]")).toBeNull()
+ expect(row("Beta").classList.contains("sheet-opened-row")).toBe(true)
+ expect(row("Beta").querySelector("a.sheet-link-site")?.getAttribute("title")).toMatch(/^Opened by the bidder · /)
+ expect(row("Acme").querySelector("a.sheet-link-site")?.getAttribute("title")).not.toMatch(/^Opened/)
+ // A tab that cannot track opens (no opened_row_ids) shows no marks at all.
+ rerender(<SheetGrid snapshot={{...sheet, opened_row_ids: undefined}} changes={[]} onChange={vi.fn()} rowMode/>)
+ expect(container.querySelector("[data-testid=unread-dot]")).toBeNull()
+ expect(container.querySelector(".sheet-opened-row")).toBeNull()
+})

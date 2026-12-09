@@ -54,8 +54,8 @@ export function useToast() {
 /** The platform's shortcut modifier, so hints match the keys that work. */
 export const modKey = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || "") ? "⌘" : "Ctrl"
 
-export function PageHeading({ title, description, action }: { title: string; description?: string; action?: ReactNode }) {
-  return <div className="page-heading"><div><h1>{title}</h1>{description && <p className="page-description">{description}</p>}</div>{action && <div className="heading-action">{action}</div>}</div>
+export function PageHeading({ title, description, action, icon }: { title: string; description?: string; action?: ReactNode; icon?: ReactNode }) {
+  return <div className="page-heading"><div><h1>{icon && <span className="page-heading-icon">{icon}</span>}{title}</h1>{description && <p className="page-description">{description}</p>}</div>{action && <div className="heading-action">{action}</div>}</div>
 }
 
 export function Loading({ label = "Loading your workspace…" }: { label?: string }) {

@@ -6,6 +6,7 @@ import { BrowserRouter, MemoryRouter, useLocation } from "react-router-dom"
 import App from "./App"
 import { AppErrorBoundary } from "@/components/app-error-boundary"
 import { api, ApiError } from "@/lib/api"
+import * as apiLib from "@/lib/api"
 
 type Status = Awaited<ReturnType<typeof api.status>>
 const idle: Status = { running: false, auto: false, next_in: null, completion_id: 1, message: "", detail: "", ok: true, stage_elapsed: null }
@@ -71,8 +72,8 @@ it('contains keyboard focus in mobile navigation and restores it on Escape',asyn
 })
 
 it.each([
-  ["owner", {role:"admin",is_owner:true}, ["Workspace","Interviews","Jobs","Management","Administration"], ["/","/dashboard","/interviews","/interview-processes","/sourcing","/job-links","/payments","/accounts","/settings","/admin-management"]],
-  ["admin", {role:"admin",is_owner:false}, ["Workspace","Interviews","Jobs","Management","Administration"], ["/","/dashboard","/interviews","/interview-processes","/sourcing","/payments","/accounts","/settings"]],
+  ["owner", {role:"admin",is_owner:true}, ["Workspace","Interviews","Jobs","Management","Administration"], ["/","/dashboard","/interviews","/interview-processes","/sourcing","/job-links","/payments","/accounts","/team-channel","/settings","/admin-management"]],
+  ["admin", {role:"admin",is_owner:false}, ["Workspace","Interviews","Jobs","Management","Administration"], ["/","/dashboard","/interviews","/interview-processes","/sourcing","/payments","/accounts","/team-channel","/settings"]],
   ["bidder", {role:"bidder",bidder_id:1}, ["Workspace","Jobs","Management","Administration"], ["/inbox","/dashboard","/sourcing","/payments","/settings"]],
 ] as const)("groups only the destinations visible to the %s", async(_,identity,groups,links)=>{
   vi.mocked(api.session).mockResolvedValue({...identity,managed:true,workspace_id:"legacy"})
@@ -303,6 +304,44 @@ it('gives bidders the restricted inbox navigation without admin triage or accoun
  expect(screen.queryByRole('link',{name:'Triage'})).toBeNull()
  expect(screen.queryByRole('link',{name:'Accounts'})).toBeNull()
  expect(await screen.findByText('All mail for your assigned accounts.')).toBeTruthy()
+})
+
+const mockLocation=(place:object)=>vi.spyOn(apiLib,"request").mockImplementation(async url=>
+ url==="/api/auth/location" ? {country:"",region:"",city:"",local:false,...place} : Promise.reject(new Error(`not mocked in this test: ${url}`)))
+
+it.each([["/inbox","Inbox"],["/sourcing","Job sourcing"]])("locks %s for a bidder outside the United States, with nothing of the real page left to reach",async(path,area)=>{
+ vi.mocked(api.session).mockResolvedValue({role:"bidder",managed:true,workspace_id:"legacy",bidder_id:1})
+ mockLocation({country:"NG",region:"Lagos State",city:"Lagos"})
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client)
+ render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}><App/></MemoryRouter></QueryClientProvider>)
+ expect(await screen.findByText(`${area} is locked outside the United States`)).toBeTruthy()
+ expect(screen.queryByText("All mail for your assigned accounts.")).toBeNull()
+ expect(screen.queryByRole("region",{name:"Job table"})).toBeNull()
+ const link=screen.getByRole("link",{name:new RegExp(`^${area}`)})
+ expect(link.className).toContain("is-locked")
+ expect(link.title).toBe("Locked outside the United States")
+})
+
+it("leaves a bidder's locked pages reachable through navigation, not a dead end",async()=>{
+ vi.mocked(api.session).mockResolvedValue({role:"bidder",managed:true,workspace_id:"legacy",bidder_id:1})
+ mockLocation({country:"NG"})
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client)
+ render(<QueryClientProvider client={client}><MemoryRouter initialEntries={["/dashboard"]}><App/></MemoryRouter></QueryClientProvider>)
+ await screen.findByRole("alert")
+ fireEvent.click(await screen.findByRole("link",{name:/^Inbox/}))
+ expect(await screen.findByText("Inbox is locked outside the United States")).toBeTruthy()
+})
+
+it("unlocks a bidder's page again once the connection shows United States",async()=>{
+ vi.mocked(api.session).mockResolvedValue({role:"bidder",managed:true,workspace_id:"legacy",bidder_id:1})
+ const request=mockLocation({country:"NG"})
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client)
+ render(<QueryClientProvider client={client}><MemoryRouter initialEntries={["/inbox"]}><App/></MemoryRouter></QueryClientProvider>)
+ await screen.findByText("Inbox is locked outside the United States")
+ request.mockImplementation(async url=>url==="/api/auth/location" ? {country:"US",region:"",city:"",local:false} : Promise.reject(new Error("not mocked")))
+ fireEvent.click(screen.getByRole("button",{name:"Check again"}))
+ expect(await screen.findByText("All mail for your assigned accounts.")).toBeTruthy()
+ expect(screen.queryByRole("alert")).toBeNull()
 })
 
 it("gives bidders a Settings page for appearance and personal mail alerts", async () => {

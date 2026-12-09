@@ -73,6 +73,14 @@ budget. Admin management shows unavailable/restarting worker health. Local worke
 logs are under `offerpath-control/logs`; do not share logs without checking them
 for private operational information.
 
+Two features read across workspace boundaries by design, both read-only and
+both bounded: System Monitoring's owner-only health snapshot, and Team Channel
+(see `mailcheck/teams.py`), where a team's membership lives in the control
+database and a manager's view of daily application counts and weekly interview
+volume is read live from each teammate's own workspace database through a
+short-lived read-only connection — never a write, and never mailbox content,
+company, role, recruiter or link data.
+
 This is a bounded single-host design, not a claim of unlimited capacity or a
 multi-host deployment. Tests exercise two real workers on Linux. Native Windows
 multi-process and production load verification are required before expanding the
