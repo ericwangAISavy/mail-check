@@ -1,5 +1,956 @@
 [
   {
+    "version": "4.21.0",
+    "date": "2026-12-20",
+    "title": "OfferPath Mini desktop companion",
+    "changes": [
+      "New OfferPath Mini: an optional floating status bar in the desktop app showing today's applications, new priority mail and the next interview, with bidder, inbox and interview panels",
+      "New read-only admin endpoint /api/mini/summary built on the existing application, triage and interview calculations"
+    ]
+  },
+  {
+    "version": "4.20.2",
+    "date": "2026-12-18",
+    "title": "Faster bidder extension",
+    "changes": [
+      "The Chrome confirmation extension makes far fewer requests: it reuses a recent session and location check, refreshes from local state every few seconds and asks OfferPath only every 8 seconds while a screenshot awaits review and every 30 seconds otherwise, checks the location every 45 seconds, and no longer contacts OfferPath before capturing a screenshot.",
+      "Switching browser tabs updates the side panel immediately instead of waiting on the network."
+    ]
+  },
+  {
+    "version": "4.20.1",
+    "date": "2026-12-18",
+    "title": "Bidder extension keeps its job through redirects",
+    "changes": [
+      "The Chrome confirmation extension no longer loses a job when its tab is redirected, goes back or forward, shows an error page, is swapped by Chrome, or opens the application in a new tab; only a different job posting ends the link, and it recovers when the bidder returns.",
+      "Added a Navigation diagnostics list and a Use this tab for this job button to the side panel, and a note when a page differs from the job link."
+    ]
+  },
+  {
+    "version": "4.20.0",
+    "date": "2026-12-18",
+    "title": "Attach files to Triage replies and search as you type",
+    "changes": [
+      "Triage replies can now carry attachments the way Outlook does: an Attach file button, drag and drop, paste, Attached tiles with file-type icons and sizes, a 20 MB limit, blocked file types, and a missing-attachment reminder before sending. Works for Outlook and SMTP accounts.",
+      "The Triage search box now filters while you type, like Outlook, with recent searches, from:/subject:/body: suggestions, highlighted matches, Esc to clear and Ctrl+E to jump to it."
+    ]
+  },
+  {
+    "version": "4.19.4",
+    "date": "2026-12-15",
+    "title": "Use verified links for payroll and deduplicate allocated email",
+    "changes": [
+      "Bidder Management counts repeat confirmation emails once across weeks. Calculated pay and daily minimums use email-matched links and approved screenshots."
+    ]
+  },
+  {
+    "version": "4.19.3",
+    "date": "2026-12-15",
+    "title": "Deduplicate application totals across weeks",
+    "changes": [
+      "Dashboard and Team Channel merge repeated confirmations and screenshot approvals across reporting dates and count each application on its earliest proof date."
+    ]
+  },
+  {
+    "version": "4.19.2",
+    "date": "2026-12-15",
+    "title": "Align Confirmation Analytics with verified links",
+    "changes": [
+      "Confirmation Analytics, Weekly Work Progress, and Daily breakdown use the same email-matched and screenshot-approved link counts."
+    ]
+  },
+  {
+    "version": "4.19.1",
+    "date": "2026-12-15",
+    "title": "Align verified links and application totals",
+    "changes": [
+      "Bidder Management shows verified links before allocated email applications. Dashboard and Team Channel use the same deduplicated application totals."
+    ]
+  },
+  {
+    "version": "4.19.0",
+    "date": "2026-12-15",
+    "title": "Automatically remove old Job sourcing links",
+    "changes": [
+      "Remove Job sourcing links after 30 days whether or not they are completed. Keep historical completion totals and allow fresh links without interference from expired rows."
+    ]
+  },
+  {
+    "version": "4.18.2",
+    "date": "2026-12-15",
+    "title": "Keep completed jobs out of screenshot review during updates",
+    "changes": [
+      "Job sourcing uses the saved Check cell to exclude completed links even when an older server response still marks the screenshot pending."
+    ]
+  },
+  {
+    "version": "4.18.1",
+    "date": "2026-12-15",
+    "title": "Skip screenshot review for already checked jobs",
+    "changes": [
+      "Platform-checked links leave Screenshots to review and its badge counts. Their screenshots stay available on the completed rows."
+    ]
+  },
+  {
+    "version": "4.18.0",
+    "date": "2026-12-15",
+    "title": "Create meetings from the Interview calendar",
+    "changes": [
+      "Schedule events on connected Outlook calendars and send invitations from the Interview page."
+    ]
+  },
+  {
+    "version": "4.17.2",
+    "date": "2026-12-15",
+    "title": "Open email conversations automatically",
+    "changes": [
+      "Open a threaded email and read its replies directly below it. Older replies load as you scroll."
+    ]
+  },
+  {
+    "version": "4.17.1",
+    "date": "2026-12-15",
+    "title": "Mark email conversations in the mail list",
+    "changes": [
+      "A conversation icon marks emails with related messages in Triage and bidder Inbox."
+    ]
+  },
+  {
+    "version": "4.17.0",
+    "date": "2026-12-15",
+    "title": "Read email conversations in Triage and Inbox",
+    "changes": [
+      "Open a conversation from a message to read earlier emails and replies. The All mail tab is now Inbox."
+    ]
+  },
+  {
+    "version": "4.16.3",
+    "date": "2026-12-14",
+    "title": "Include unassigned accounts in Team Channel application totals",
+    "changes": [
+      "Count deduplicated confirmations from every member email account, plus screenshot-approved jobs that have no matching email confirmation."
+    ]
+  },
+  {
+    "version": "4.16.2",
+    "date": "2026-12-14",
+    "title": "Align checked application totals on Dashboard and Team Channel",
+    "changes": [
+      "Use one checked-job count across Dashboard, Team Channel and Weekly Work Progress, including manual checks, approved screenshots and platform checks."
+    ]
+  },
+  {
+    "version": "4.16.1",
+    "date": "2026-12-14",
+    "title": "Clean up the Triage search field",
+    "changes": [
+      "Show one border around Triage search and use a single focus treatment for the input and its embedded controls."
+    ]
+  },
+  {
+    "version": "4.16.0",
+    "date": "2026-12-14",
+    "title": "Search all mail from Triage",
+    "changes": [
+      "Search across saved mail from the Triage toolbar using keywords, exact phrases and sender, subject or body filters."
+    ]
+  },
+  {
+    "version": "4.15.3",
+    "date": "2026-12-14",
+    "title": "Approve application screenshots in one step",
+    "changes": [
+      "Check the job row or approve from the screenshot preview to verify the screenshot and complete the job in one action."
+    ]
+  },
+  {
+    "version": "4.15.2",
+    "date": "2026-12-14",
+    "title": "Align Team Channel checked application totals",
+    "changes": [
+      "Use the same checked jobs in Team Channel as in Weekly Work Progress, including email checks and approved screenshots once per job."
+    ]
+  },
+  {
+    "version": "4.15.1",
+    "date": "2026-12-14",
+    "title": "Keep screening out of Interview Pipeline progress",
+    "changes": [
+      "Show only active technical and final rounds in the Interview Pipeline In progress view."
+    ]
+  },
+  {
+    "version": "4.15.0",
+    "date": "2026-12-14",
+    "title": "LinkedIn filter for Job sourcing",
+    "changes": [
+      "Filter the Job sourcing To do list to pending LinkedIn links for the selected bidder and account."
+    ]
+  },
+  {
+    "version": "4.14.2",
+    "date": "2026-12-14",
+    "title": "Align checked application totals",
+    "changes": [
+      "Use the same checked applications for Bidder Management totals, weekly progress, and activity analytics, including approved screenshots.",
+      "Keep confirmation email counts for the existing payment calculation."
+    ]
+  },
+  {
+    "version": "4.14.1",
+    "date": "2026-12-14",
+    "title": "Use one checked application count",
+    "changes": [
+      "Count approved screenshots the same way as other checked applications in Bidder Management, using the existing payment rules."
+    ]
+  },
+  {
+    "version": "4.14.0",
+    "date": "2026-12-14",
+    "title": "Count screenshot proof in Bidder Management",
+    "changes": [
+      "Count verified screenshots on the Chicago approval date and show whether applications have email proof, screenshot proof, or both.",
+      "Merge matching email and screenshot proof in verified totals while preserving the existing payment rules."
+    ]
+  },
+  {
+    "version": "4.13.4",
+    "date": "2026-12-13",
+    "title": "Show the OfferPath toolbar icon in bidder guidance",
+    "changes": [
+      "Show the actual Chrome toolbar icon when connecting or granting screenshot access, with an Extensions menu fallback."
+    ]
+  },
+  {
+    "version": "4.13.3",
+    "date": "2026-12-13",
+    "title": "Tighten the Team Channel chart scale",
+    "changes": [
+      "End the shared scale at the next tick above the highest weekly application total so the bars make better use of the chart."
+    ]
+  },
+  {
+    "version": "4.13.2",
+    "date": "2026-12-13",
+    "title": "Compact the Team Channel chart",
+    "changes": [
+      "Shorten daily bars and place applications and interviews side by side for easier scanning."
+    ]
+  },
+  {
+    "version": "4.13.1",
+    "date": "2026-12-13",
+    "title": "Polish Team Channel navigation and drill-downs",
+    "changes": [
+      "Keep week navigation visible on phones and show which week is loading.",
+      "Make daily counts easy to open, clarify interview actions, and remove duplicate totals in single-member views.",
+      "Confirm member removal and manager changes before applying them."
+    ]
+  },
+  {
+    "version": "4.13.0",
+    "date": "2026-12-13",
+    "title": "Unify weekly Team Channel performance",
+    "changes": [
+      "Show today’s applications, weekly applications, and calendar interviews for each member alongside a shared daily workload chart.",
+      "Compare each member and the team with last week and the four-week average in one compact view."
+    ]
+  },
+  {
+    "version": "4.12.7",
+    "date": "2026-12-13",
+    "title": "Keep Today visible in capped workloads",
+    "changes": [
+      "Reserve space for today’s completed links within the 500-link chart. Show account sub-bars only for bidders with three or more accounts."
+    ]
+  },
+  {
+    "version": "4.12.6",
+    "date": "2026-12-13",
+    "title": "Clarify clipped bars in weekly workload",
+    "changes": [
+      "Label checked and total workloads separately, show where bars reach 500, and provide the full breakdown on hover or keyboard focus."
+    ]
+  },
+  {
+    "version": "4.12.5",
+    "date": "2026-12-13",
+    "title": "Simplify weekly workload labels",
+    "changes": [
+      "Show the full workload total beside capped bars and keep only the daily count beside each weekly total."
+    ]
+  },
+  {
+    "version": "4.12.4",
+    "date": "2026-12-13",
+    "title": "Cap weekly workload bars at 500 links",
+    "changes": [
+      "Keep a shared 500-link scale and show any excess as a compact count at the right of the bar."
+    ]
+  },
+  {
+    "version": "4.12.3",
+    "date": "2026-12-13",
+    "title": "Restore bidder locations in weekly progress",
+    "changes": [
+      "Show each bidder’s country badge beside their name in the admin workload chart."
+    ]
+  },
+  {
+    "version": "4.12.2",
+    "date": "2026-12-13",
+    "title": "Refine weekly workload chart styling",
+    "changes": [
+      "Use softer bar edges and dividers, quieter colors, and a lighter shared scale in Bidder management."
+    ]
+  },
+  {
+    "version": "4.12.1",
+    "date": "2026-12-13",
+    "title": "Give weekly workload bars more room",
+    "changes": [
+      "Use a compact weekly totals column and tighter row spacing so the workload bars have more room."
+    ]
+  },
+  {
+    "version": "4.12.0",
+    "date": "2026-12-13",
+    "title": "Weekly work progress in Bidder management",
+    "changes": [
+      "Compare checked jobs by day and view today’s remaining To do on one shared scale, with expandable account details.",
+      "Keep payment and daily reporting available from the same workspace."
+    ]
+  },
+  {
+    "version": "4.11.6",
+    "date": "2026-12-13",
+    "title": "Simplify Added labels in Job sourcing",
+    "changes": [
+      "Show elapsed job age in a single unit, such as 1m, 1h, or 1d."
+    ]
+  },
+  {
+    "version": "4.11.5",
+    "date": "2026-12-13",
+    "title": "Fix Job sourcing pastes and Added ages",
+    "changes": [
+      "Preserve job URLs in pasted rows, accept URL lists, and retry pastes after concurrent sheet updates when the columns still match.",
+      "Refresh Added ages when returning to the sheet and show minutes for recent jobs."
+    ]
+  },
+  {
+    "version": "4.11.4",
+    "date": "2026-12-13",
+    "title": "Capture screenshots only on OfferPath job tabs",
+    "changes": [
+      "Limit screenshot capture to tabs opened from To do for jobs that can send evidence for admin review."
+    ]
+  },
+  {
+    "version": "4.11.3",
+    "date": "2026-12-13",
+    "title": "Fix false screenshot interruptions",
+    "changes": [
+      "Keep screenshot capture running when the job page updates tracking parameters or browser focus changes without switching the application tab.",
+      "Show screenshot errors once and distinguish a missing frame from a changed page."
+    ]
+  },
+  {
+    "version": "4.11.2",
+    "date": "2026-12-13",
+    "title": "Clarify bidder extension controls",
+    "changes": [
+      "Show a pointer, hover feedback, and keyboard focus on clickable To do links and other side panel controls.",
+      "Distinguish unavailable actions and make the Download screenshot button respond consistently to hover."
+    ]
+  },
+  {
+    "version": "4.11.1",
+    "date": "2026-12-13",
+    "title": "Ease scanning the bidder extension To do list",
+    "changes": [
+      "Use regular-weight text for job links while keeping application status labels prominent."
+    ]
+  },
+  {
+    "version": "4.11.0",
+    "date": "2026-12-13",
+    "title": "Switch between jobs in the bidder extension",
+    "changes": [
+      "Open several jobs, switch between their tabs, and keep each screenshot with its own job.",
+      "Click the OfferPath toolbar icon on another web page to capture and download a local screenshot."
+    ]
+  },
+  {
+    "version": "4.10.3",
+    "date": "2026-12-13",
+    "title": "Keep screenshot capture available after job launch",
+    "changes": [
+      "Recognize opening redirects and same-document page updates when a job starts from the extension.",
+      "Explain whether the job page is loading, the application session expired, or the tab became unavailable."
+    ]
+  },
+  {
+    "version": "4.10.2",
+    "date": "2026-12-12",
+    "title": "Recover browser confirmation work reliably",
+    "changes": [
+      "Resolve pending screenshots for completed jobs without changing the job check.",
+      "Keep unsent screenshot previews through Chrome worker restarts and refresh loaded To do pages in place.",
+      "Enforce the extension queue location rule at the gateway."
+    ]
+  },
+  {
+    "version": "4.10.1",
+    "date": "2026-12-12",
+    "title": "Make bidder connection changes visible",
+    "changes": [
+      "Show connection checks, failures, and US recovery in the extension side panel.",
+      "Keep a paused To do list locked until the US connection is confirmed."
+    ]
+  },
+  {
+    "version": "4.10.0",
+    "date": "2026-12-12",
+    "title": "Show pending screenshot review counts",
+    "changes": [
+      "Show compact red review badges on Job sourcing and beside bidders and the selected account.",
+      "Refresh review counts automatically and update them when an admin accepts or rejects evidence."
+    ]
+  },
+  {
+    "version": "4.9.2",
+    "date": "2026-12-12",
+    "title": "Simplify the bidder side panel",
+    "changes": [
+      "Use one compact connection header and remove duplicate branding and headings.",
+      "Give To do rows more space with an edge-to-edge list, inline candidate selection, and compact screenshot controls."
+    ]
+  },
+  {
+    "version": "4.9.1",
+    "date": "2026-12-12",
+    "title": "Keep screenshot review controls inside the table",
+    "changes": [
+      "Use a compact View action beside screenshot status so the button stays fully visible."
+    ]
+  },
+  {
+    "version": "4.9.0",
+    "date": "2026-12-12",
+    "title": "Show connection location in the bidder extension",
+    "changes": [
+      "Show the detected country and VPN status in the bidder side panel.",
+      "Pause To do and new job launches outside the United States, with automatic rechecks and a Check again action."
+    ]
+  },
+  {
+    "version": "4.8.14",
+    "date": "2026-12-12",
+    "title": "Keep bidder sourcing table columns aligned",
+    "changes": [
+      "Show screenshot status and confirmation controls in a dedicated bidder table column.",
+      "Keep job link and copy buttons aligned when a screenshot is awaiting review."
+    ]
+  },
+  {
+    "version": "4.8.13",
+    "date": "2026-12-12",
+    "title": "Accept Chrome WebP screenshots",
+    "changes": [
+      "Fix rejected uploads when Chrome includes a color profile in a screenshot."
+    ]
+  },
+  {
+    "version": "4.8.12",
+    "date": "2026-12-12",
+    "title": "Transfer screenshots faster",
+    "changes": [
+      "Use compact, high-quality WebP for new screenshots so uploads and admin previews transfer fewer bytes.",
+      "Continue displaying previously saved PNG screenshots."
+    ]
+  },
+  {
+    "version": "4.8.11",
+    "date": "2026-12-12",
+    "title": "Improve screenshot review and capture controls",
+    "changes": [
+      "Review screenshots in a larger image-first viewer with zoom and fit controls.",
+      "Align the extension's capture and send actions and clarify their enabled and disabled states."
+    ]
+  },
+  {
+    "version": "4.8.10",
+    "date": "2026-12-12",
+    "title": "Enable screenshot submission for assigned manual jobs",
+    "changes": [
+      "Let bidders send screenshots for assigned HTTPS jobs, including complex Workday links, without pilot enrollment.",
+      "Show screenshot review for candidate accounts while keeping submissions tied to the bidder's assigned sheet."
+    ]
+  },
+  {
+    "version": "4.8.9",
+    "date": "2026-12-12",
+    "title": "Keep screenshot sending available through the application",
+    "changes": [
+      "Keep Send screenshot at the top of the bidder side panel and enable it as soon as a screenshot is captured for review.",
+      "Send screenshots from any tracked application step and retain the preview as the bidder continues on the same job."
+    ]
+  },
+  {
+    "version": "4.8.8",
+    "date": "2026-12-12",
+    "title": "Make submitted screenshots visible in Job sourcing",
+    "changes": [
+      "Give submitted screenshots a dedicated review column beside the Check checkbox.",
+      "Find pending evidence with the Screenshots to review filter for the selected account."
+    ]
+  },
+  {
+    "version": "4.8.7",
+    "date": "2026-12-12",
+    "title": "Show screenshot capture for active jobs",
+    "changes": [
+      "Keep the Capture screenshot button visible at the top of the bidder side panel.",
+      "Let active jobs capture a local preview when screenshot submission is unavailable."
+    ]
+  },
+  {
+    "version": "4.8.6",
+    "date": "2026-12-12",
+    "title": "Keep capture available through application steps",
+    "changes": [
+      "Keep the bidder screenshot control available on same-tab account creation, sign-in, and redirect pages.",
+      "Preview intermediate screenshots for exact-match jobs and send evidence from the matched job page."
+    ]
+  },
+  {
+    "version": "4.8.5",
+    "date": "2026-12-12",
+    "title": "Bidder extension reliability",
+    "changes": [
+      "Reuse the current application tab and preserve unsent screenshots when the same bidder reconnects.",
+      "Capture static application pages and keep late responses from reverting confirmation status.",
+      "Allow replacement evidence after expiration and show a clear message when the same screenshot is retried."
+    ]
+  },
+  {
+    "version": "4.8.4",
+    "date": "2026-12-12",
+    "title": "Make bidder job rows easier to scan",
+    "changes": [
+      "Chrome To do rows show the job link and status prominently, with the job title in smaller text."
+    ]
+  },
+  {
+    "version": "4.8.3",
+    "date": "2026-12-12",
+    "title": "Keep Chrome To do controls fixed while scrolling",
+    "changes": [
+      "Only the To do job list scrolls in the Chrome side panel. The header, screenshot button and candidate picker stay visible."
+    ]
+  },
+  {
+    "version": "4.8.2",
+    "date": "2026-12-12",
+    "title": "Resume the active bidder application tab",
+    "changes": [
+      "Clicking another job while the current application is unfinished focuses its existing browser tab instead of opening another job."
+    ]
+  },
+  {
+    "version": "4.8.1",
+    "date": "2026-12-12",
+    "title": "Keep screenshot capture visible while applying",
+    "changes": [
+      "Capture screenshot stays at the top of the Chrome side panel for the current application, including in To do and during status refreshes."
+    ]
+  },
+  {
+    "version": "4.8.0",
+    "date": "2026-12-12",
+    "title": "Extension version and live OfferPath appearance",
+    "changes": [
+      "The bidder extension shows its installed version, uses the OfferPath logo in Chrome, and follows the signed-in platform palette and light or dark mode."
+    ]
+  },
+  {
+    "version": "4.7.0",
+    "date": "2026-12-12",
+    "title": "Current application screenshot controls",
+    "changes": [
+      "The Chrome side panel highlights the current application in To do and provides Capture screenshot and Send screenshot actions."
+    ]
+  },
+  {
+    "version": "4.6.0",
+    "date": "2026-12-12",
+    "title": "Bidder To do in the Chrome side panel",
+    "changes": [
+      "Open assigned jobs from the Chrome side panel and see the same opened and review states in OfferPath Sourcing.",
+      "Complex links can submit screenshot evidence for manual job matching on enrolled candidate accounts."
+    ]
+  },
+  {
+    "version": "4.5.0",
+    "date": "2026-12-12",
+    "title": "Chrome extension download in Sourcing",
+    "changes": [
+      "Signed-in admins and bidders can download the OfferPath Chrome extension directly from Sourcing."
+    ]
+  },
+  {
+    "version": "4.4.0",
+    "date": "2026-12-12",
+    "title": "Browser application confirmation pilot",
+    "changes": [
+      "Capture and preview a source-bound application screenshot in the OfferPath Chrome side panel for enrolled Greenhouse jobs.",
+      "Sourcing highlights screenshot evidence for admins to review before manually checking Apply."
+    ]
+  },
+  {
+    "version": "4.3.6",
+    "date": "2026-12-11",
+    "title": "Clear queue also dismisses from shared pool",
+    "changes": [
+      "Clicking Clear queue now claims the dismissed jobs in the shared queue so they are excluded from future pull results and don't reappear on the next 5-second sync cycle."
+    ]
+  },
+  {
+    "version": "4.3.5",
+    "date": "2026-12-11",
+    "title": "Drop stale waiting copies of all claimed jobs",
+    "changes": [
+      "Waiting copies of jobs claimed by another browser are now dropped when that browser has the job in any non-waiting state — including attention and uncertain — not just submitted/skipped/deferred. This closes the gap where 72+ jobs stuck in uncertain on one browser kept inflating another browser's queue count."
+    ]
+  },
+  {
+    "version": "4.3.4",
+    "date": "2026-12-11",
+    "title": "Clear queue button",
+    "changes": [
+      "Added a Clear queue button on the Queue tab that removes all waiting jobs for the current applicant from the active window."
+    ]
+  },
+  {
+    "version": "4.3.3",
+    "date": "2026-12-11",
+    "title": "Drop stale waiting copies of resolved shared-queue jobs",
+    "changes": [
+      "When another browser finishes a shared job (submitted, skipped, or deferred), the syncing browser now detects the resolved claim and drops its own stale waiting copy, fixing inflated queue counts from old completed applications lingering across browser profiles."
+    ]
+  },
+  {
+    "version": "4.3.2",
+    "date": "2026-12-11",
+    "title": "Fixed mismatched shared queue counts across browsers",
+    "changes": [
+      "Fixed the shared queue sync between browsers running the same applicant returning only the oldest 100 still-open postings per check, which left a newly opened or less-active browser permanently behind a longer-running one with a much larger backlog; every browser now sees the applicant's complete remaining backlog."
+    ]
+  },
+  {
+    "version": "4.3.1",
+    "date": "2026-12-11",
+    "title": "Fixed required checkbox-group progress tracking",
+    "changes": [
+      "Fixed a required \"select all that apply\" checkbox group being marked \"needs review\" and counted as a required field still open even when correctly filled, when the checked box was not the one carrying the required attribute."
+    ]
+  },
+  {
+    "version": "4.3.0",
+    "date": "2026-12-11",
+    "title": "Open the apply panel as a detached window, free of the side panel's minimum width",
+    "changes": [
+      "Added \"Open as a separate window\" in Settings: it pops the panel out as its own small window, positioned beside the current browser window, that controls that same browser window exactly as the docked side panel does. Chrome enforces a minimum resize width on a docked side panel that cannot be changed from an extension; a detached window has no such floor, so this is the way to run several applicants' panels narrow, side by side on one screen."
+    ]
+  },
+  {
+    "version": "4.2.0",
+    "date": "2026-12-11",
+    "title": "Simplified the apply panel to two tabs and tightened it for a narrower side panel",
+    "changes": [
+      "Removed the separate Attention and History tabs from the apply panel. Needs-attention jobs now surface as their own section at the top of Queue (hidden entirely when there is nothing to review), and History folds into a collapsed, expandable row at the bottom so it no longer takes up space by default.",
+      "Reduced the panel's base margins so it reads cleanly at roughly half its previous width; this only affects the apply panel (preview), not the Scrape panel, which is unchanged."
+    ]
+  },
+  {
+    "version": "4.1.3",
+    "date": "2026-12-11",
+    "title": "Fix Triage toolbar overlap at narrow widths",
+    "changes": [
+      "The Triage toolbar's message count and Undo button no longer overlap at the right edge on narrower screens; the row now wraps instead of clipping."
+    ]
+  },
+  {
+    "version": "4.1.2",
+    "date": "2026-12-11",
+    "title": "Fix calendar analysis status bar spacing",
+    "changes": [
+      "The Calendar analysis progress bar on the Interviews page now sits in its own padded, bordered panel with consistent gaps between badges, instead of a cramped bare row of text."
+    ]
+  },
+  {
+    "version": "4.1.1",
+    "date": "2026-12-11",
+    "title": "Shorter, clearer check-progress status text",
+    "changes": [
+      "Status messages during a check now read as \"<email> · calendar\", \"<email> · email\" or \"<count> email(s) · classifying\" instead of long sentences that got clipped in the toolbar."
+    ]
+  },
+  {
+    "version": "4.1.0",
+    "date": "2026-12-11",
+    "title": "Pick the model from a list instead of typing it",
+    "changes": [
+      "Settings now offers a Load models button that lists what the configured OpenAI-compatible server actually serves, via GET /v1/models, so the Model field can be a picklist instead of free text."
+    ]
+  },
+  {
+    "version": "4.0.0",
+    "date": "2026-12-11",
+    "title": "Switch model backend from Ollama to vLLM/OpenAI-compatible",
+    "changes": [
+      "Classification and calendar analysis now call an OpenAI-compatible chat completions API (vLLM) instead of Ollama's native endpoint; the model name must be configured explicitly in Settings since the server no longer auto-detects a loaded model."
+    ]
+  },
+  {
+    "version": "3.87.1",
+    "date": "2026-12-10",
+    "title": "A remembered School/Degree/Discipline answer no longer gets stranded as unreachable",
+    "changes": [
+      "When the browser could not uniquely tag a School, Degree, or Discipline combobox with its education picker identity (for example, a second matching control elsewhere on the page), a previously remembered answer for that applicant was found in memory but reported as unusable, forcing it to be retyped and re-saved on every application. It is now recognized and applied from the exact question text alone in that case, so Remember only has to be used once per applicant."
+    ]
+  },
+  {
+    "version": "3.87.0",
+    "date": "2026-12-10",
+    "title": "Go next no longer waits on the pilot's own detection in Single mode",
+    "changes": [
+      "Go next is active as soon as there is a next application queued, even while the current one is still being filled, submitted, or awaiting a confirmation the human can already see for themselves; that job's background task, if still running, keeps going and settles on its own.",
+      "An application skipped instantly as a duplicate or as already taken by another window/browser no longer needs its own extra Go next click - the queue moves straight to the next waiting application.",
+      "Raised the in-page wait for a manual submit confirmation from 8s to 15s and the fallback timeout from 20s to 30s, so a slower-rendering confirmation banner is recognized without waiting for the next background pass."
+    ]
+  },
+  {
+    "version": "3.86.1",
+    "date": "2026-12-10",
+    "title": "Stop a session-storage quota overflow from stalling a running job",
+    "changes": [
+      "A heavy queue (many required fields, each carrying retrieved-evidence citations, across several jobs) could exceed chrome.storage.session's fixed 10MB quota; that rejection was unhandled and surfaced as a job error (\"Session storage quota bytes exceeded. Values were not stored.\"), forcing the job to Needs review instead of continuing. This write is now best-effort, matching the same resume cache's other write: losing it only costs exact resumption after a Chrome restart."
+    ]
+  },
+  {
+    "version": "3.86.0",
+    "date": "2026-12-10",
+    "title": "Draft School/Degree pickers even without a static choice list",
+    "changes": [
+      "Tier 2 drafting no longer requires a picker to expose a static choices list before drafting from retrieved evidence; a live typeahead (Ashby/Greenhouse school, degree, discipline pickers) that only shows options after the browser types into it is now eligible too, which is the common case and was being skipped entirely.",
+      "A drafted School/Degree/Discipline answer now carries the same lookup a direct match uses, so the browser can search the live widget and click the matching option instead of the draft going unfilled."
+    ]
+  },
+  {
+    "version": "3.85.0",
+    "date": "2026-12-10",
+    "title": "Auto mode no longer stalls on verifiable fills and manual recoveries",
+    "changes": [
+      "Auto mode now trusts a field it just wrote (or found already correct) instead of requiring a second same-pass DOM re-check, which was forcing many fully-filled applications to wait for a human for no real reason.",
+      "A job stuck at Attention after a stalled submit attempt is polled again, so a human completing and submitting it in the same tab is recognized and the tab is closed; previously that tab was left open forever.",
+      "Auto mode now also pauses for an optional held draft that needs review, matching Single mode, instead of silently auto-submitting past it."
+    ]
+  },
+  {
+    "version": "3.84.4",
+    "date": "2026-12-09",
+    "title": "Remove unused attention-banner computation",
+    "changes": [
+      "Removed dashboard attention-banner data and its backend computation, which the dashboard UI no longer rendered; and removed an orphaned helper function left over from the activity-graph fix."
+    ]
+  },
+  {
+    "version": "3.84.3",
+    "date": "2026-12-09",
+    "title": "Extend country-deferral safety to sponsorship/authorization wording itself",
+    "changes": [
+      "A sponsorship or work-authorization question that names another country, or mentions sponsorship without parsing as a recognized ask, now defers to normal resolution instead of risking a wrong cross-border guess — matching the existing deferral for a context note naming another country."
+    ]
+  },
+  {
+    "version": "3.84.2",
+    "date": "2026-12-09",
+    "title": "Recognize full U.S. state names in a posting's location",
+    "changes": [
+      "A Greenhouse posting listing its office as 'San Francisco, California' (a full state name) is now correctly detected as U.S.-based, so standing work-authorization and sponsorship answers apply instead of staying unresolved."
+    ]
+  },
+  {
+    "version": "3.84.1",
+    "date": "2026-12-09",
+    "title": "Activity graph now matches confirmed-application pay basis",
+    "changes": [
+      "The Confirmation time graph, its KPI, and the per-bidder lines now reflect confirmed applications (what bidders are actually paid on) instead of checked-link counts; checked counts remain visible alongside for comparison.",
+      "Added a combined Total line to the activity graph whenever more than one bidder or account is shown."
+    ]
+  },
+  {
+    "version": "3.84.0",
+    "date": "2026-12-09",
+    "title": "Draft School/Degree picker answers from retrieved evidence",
+    "changes": [
+      "When no exact prior answer or profile value exists for a School/Degree dropdown, Tier 2 drafting can now pick the matching option from retrieved résumé or remembered-answer evidence, constrained to the options actually offered on the page."
+    ]
+  },
+  {
+    "version": "3.83.2",
+    "date": "2026-12-09",
+    "title": "Widen the medium-confidence reuse band",
+    "changes": [
+      "Semantic answer reuse now treats similarity scores from 0.6 (was 0.75) up to 0.92 as medium confidence, applying a saved answer when the extra verification check also agrees."
+    ]
+  },
+  {
+    "version": "3.83.1",
+    "date": "2026-12-09",
+    "title": "Answer trace labels the configured drafting provider",
+    "changes": [
+      "The Answer Trace dashboard no longer mislabels Claude or Ollama drafting attempts as Codex."
+    ]
+  },
+  {
+    "version": "3.83.0",
+    "date": "2026-12-09",
+    "title": "Bidder pay now based on confirmed applications",
+    "changes": [
+      "Bidder payments are now calculated from confirmed application receipts instead of checked-application counts.",
+      "Bidders now see both their checked count and their real confirmed application total in the Daily breakdown."
+    ]
+  },
+  {
+    "version": "3.82.0",
+    "date": "2026-12-09",
+    "title": "Standing answers for work authorization, sponsorship, and demographic questions",
+    "changes": [
+      "Added permanent fixed answers for legal-work-authorization, sponsorship, Hispanic/Latino, and transgender questions, applied to all applicants.",
+      "Work-authorization and sponsorship fixed answers defer to normal resolution when question context names a different country."
+    ]
+  },
+  {
+    "version": "3.81.0",
+    "date": "2026-12-09",
+    "title": "Auto-fill checkboxes and remove pre-submit agreement gate",
+    "changes": [
+      "Single checkboxes (e.g. required-agreement boxes, yes/no toggles backed by a hidden checkbox) now write regardless of policy tag, matching the fix already made for dropdown/select consent fields",
+      "Removed the pre-submit safety check that refused to click Submit/Apply whenever any field's wording resembled a consent, certification, or agreement statement without a specific policy tag; a filled agreement field or disclaimer near Submit no longer blocks the actual submission click"
+    ]
+  },
+  {
+    "version": "3.80.0",
+    "date": "2026-12-09",
+    "title": "Bidders see their confirmed application total",
+    "changes": [
+      "Bidder management: bidders can now see each day's confirmation-email total next to their checked count, not just the checked number.",
+      "Admins: in the daily breakdown, the confirmed total is now the bold figure and the checked count is muted; bidders keep the checked count bold, since that's what they're paid on."
+    ]
+  },
+  {
+    "version": "3.79.0",
+    "date": "2026-12-09",
+    "title": "Auto-fill consent, certification, and demographic fields",
+    "changes": [
+      "Removed the keyword blocklist that held confirmed answers for manual review on consent, certification, attestation, acknowledgment, disclosure, and gender/race/veteran/disability fields; a confirmed answer now writes to the page like any other field"
+    ]
+  },
+  {
+    "version": "3.78.1",
+    "date": "2026-12-09",
+    "title": "Fix fallback answers not writing to the page",
+    "changes": [
+      "The automatic fallback layer now clears the stale draft_value and review_required flags left over from a rejected model draft, so its fallback answer (e.g. N/A) actually gets written to the form instead of being silently held for review"
+    ]
+  },
+  {
+    "version": "3.78.0",
+    "date": "2026-12-09",
+    "title": "Fixed self-identification fallback answers",
+    "changes": [
+      "The automatic fallback layer now applies fixed answers for gender (Male), race/ethnicity (Asian), veteran status (not a veteran), and disability status (no disability) across any applicant, matching common wording variants in each field's own choice list instead of falling back to a generic negative/first-option pick"
+    ]
+  },
+  {
+    "version": "3.77.3",
+    "date": "2026-12-09",
+    "title": "Fix fallback value type for multi-select fields",
+    "changes": [
+      "Automatic fallback now returns an array for checkbox/select fields that allow multiple selections, matching the extension's fill format; previously it sent a bare string that the fill engine silently rejected, leaving the field's prior page state in place"
+    ]
+  },
+  {
+    "version": "3.77.2",
+    "date": "2026-12-09",
+    "title": "Reject placeholder/meta drafts",
+    "changes": [
+      "Drafted answers that only restate the question or comment on missing data (e.g. '[Enter full home address...]', 'Not in supplied packet') are now rejected and routed to the automatic fallback instead of being filled in verbatim"
+    ]
+  },
+  {
+    "version": "3.77.1",
+    "date": "2026-12-09",
+    "title": "Fallback fill for unresolved fields",
+    "changes": [
+      "Added automatic fallback layer: unresolved fields with choices pick the negative option (No/Never/Decline), text fields get N/A, ensuring all form fields are always filled"
+    ]
+  },
+  {
+    "version": "3.77.0",
+    "date": "2026-12-09",
+    "title": "Compact analytics panel",
+    "changes": [
+      "Replaced the three weekly summary cards with a single compact metric strip (Applications, Interviews, Net payable), with detail available on hover.",
+      "Replaced the Individual/Total chart toggle with a unified analytics panel that always charts every profile or bidder, with a dropdown to isolate one.",
+      "Profile and bidder charts now use bars instead of lines: stacked for additive counts (interviews, applications, checked, etc.), grouped for rate metrics (interview conversion, completion rate, etc.), with a compact legend.",
+      "Fixed the in-progress week's hatch pattern so each profile or bidder keeps its own color instead of all bars sharing one shared highlight color.",
+      "Fixed Profile-tab chart bars rendering solid black: the account color variable they depend on wasn't being applied to the new bar and hatch-pattern elements.",
+      "Softer, more polished chart look: a subtle top sheen on bars, a gentler dashed grid, pill-shaped legend chips, a glassier tooltip, and a faint gradient glow under the Workload lines — no new colors added."
+    ]
+  },
+  {
+    "version": "3.76.2",
+    "date": "2026-12-09",
+    "title": "Rebalance dashboard summary cards",
+    "changes": [
+      "Applications, Interviews, and Payments summary cards now share one consistent anatomy: a single-line title, top-aligned icon, and a right-side visual (Payments gets a net-vs-gross fill bar instead of empty space).",
+      "Card content is top-aligned instead of vertically centered, so the icon and heading no longer drift out of line when one card's content is shorter than its neighbors'."
+    ]
+  },
+  {
+    "version": "3.76.1",
+    "date": "2026-12-09",
+    "title": "Simplify dashboard summary cards",
+    "changes": [
+      "Weekly summary cards (Applications, Interviews, Payments) show just the headline number and change, not a breakdown line underneath — the detail moves to a hover tooltip on the figure.",
+      "Fixed the Payments summary card's icon/layout mismatch with the other two cards."
+    ]
+  },
+  {
+    "version": "3.76.0",
+    "date": "2026-12-09",
+    "title": "Count-up motion on Dashboard, Payments, and Triage",
+    "changes": [
+      "Dashboard, Payments, and Triage figures now animate in with the same count-up motion as Team Channel",
+      "Fixed the Inbox live-status pill snapping color abruptly instead of transitioning",
+      "Fixed count-up numbers briefly flashing their final value before animating from zero on first load",
+      "Fixed a crash when the browser's reduced-motion media query lacks addEventListener"
+    ]
+  },
+  {
+    "version": "3.75.1",
+    "date": "2026-12-09",
+    "title": "Simplify Team Channel and Dashboard",
+    "changes": [
+      "Team Channel no longer shows a per-member application detail drawer; the count stays visible but is no longer clickable.",
+      "Dashboard folds Payments into the top weekly-summary row next to Applications and Interviews, and removes the separate Needs attention panel."
+    ]
+  },
+  {
     "version": "3.75.0",
     "date": "2026-12-09",
     "title": "Shared motion system",
