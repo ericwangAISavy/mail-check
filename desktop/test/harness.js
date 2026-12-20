@@ -1,0 +1,85 @@
+// Visual QA harness (development only): renders the real Mini page with sample data
+// and saves screenshots. Run: node_modules/.bin/electron test/harness.js <outDir>
+const { app, BrowserWindow, ipcMain, nativeTheme } = require("electron")
+const fs = require("node:fs")
+const path = require("node:path")
+const place = require("../mini/placement")
+const out = process.argv[2] || path.join(__dirname, "shots")
+fs.mkdirSync(out, { recursive: true })
+const SIZES = { standard: { width: 392, height: 48 }, compact: { width: 248, height: 36 } }
+const iso = (min) => new Date(Date.now() + min * 60000).toISOString()
+const people = (names, counts) => names.map((name, i) => ({ id: i + 1, name, count: counts[i] ?? 0, color: i % 7 }))
+const base = (over = {}) => ({
+  generated_at: iso(0),
+  applications: { today: 184, unassigned: 0, day: "2026-12-20", timezone: "America/Chicago",
+    bidders: people(["Daniel", "Darah2", "EW", "Jay", "Nani", "Nifemi", "Sam", "Solos"], [42, 35, 31, 26, 21, 15, 9, 5]) },
+  priority: { total: 212, recent: 5, urgent: 0, waiting: 0, items: [
+    { pk: 1, category: "interview_invite", label: "Interview invite", tier: "act", account: "daniel@work", received: iso(-25), fresh: true },
+    { pk: 2, category: "assessment", label: "Assessment", tier: "act", account: "jay@work", received: iso(-130), fresh: true },
+    { pk: 3, category: "info_request", label: "Needs a reply", tier: "reply", account: "nani@work", received: iso(-60 * 30), fresh: false },
+    { pk: 4, category: "offer", label: "Offer", tier: "act", account: "sam@work", received: iso(-60 * 50), fresh: false } ] },
+  interviews: [
+    { id: 11, start: iso(23), end: iso(83), status: "Scheduled", stage: "Phone Screen", platform: "Zoom", can_join: true, needs_review: false, company: "Northwind Labs", role: "Senior Engineer" },
+    { id: 12, start: iso(60 * 26), end: iso(60 * 27), status: "Rescheduled", stage: "Technical Interview", platform: "Teams", can_join: true, needs_review: false, company: "Contoso", role: "Backend Developer" },
+    { id: 13, start: iso(60 * 75), end: iso(60 * 76), status: "Scheduled", stage: "Onsite", platform: "", can_join: false, needs_review: true, company: "Fabrikam", role: "Staff Engineer" } ],
+  sync: { running: false, ok: true, message: "", updated_at: iso(-1), auto: true, interval_minutes: 5, next_in: 120 }, ...over })
+const state = (data, extra = {}, settings = {}) => ({ data, session: "ok", fetchedAt: Date.now(), error: false, settings: { compact: false, privacy: false, showSubjects: false, pinPanel: false, ...settings }, ...extra })
+
+const scenarios = {
+  "01-standard": { s: state(base()) },
+  "02-compact": { s: state(base(), {}, { compact: true }) },
+  "03-apps": { s: state(base()), click: "m-apps" },
+  "04-priority": { s: state(base({ priority: { ...base().priority, urgent: 2 } })), click: "m-priority" },
+  "05-interviews": { s: state(base()), click: "m-interviews" },
+  "06-overview": { s: state(base({ priority: { ...base().priority, urgent: 1 } })), click: "expand" },
+  "07-attention-bar": { s: state(base({ priority: { ...base().priority, urgent: 2, recent: 7 } })) },
+  "08-imminent-bar": { s: state(base({ interviews: [{ ...base().interviews[0], start: iso(3), end: iso(63) }] })) },
+  "09-live-bar": { s: state(base({ interviews: [{ ...base().interviews[0], start: iso(-10), end: iso(50) }] })) },
+  "10-empty": { s: state(base({ applications: { ...base().applications, today: 0, bidders: people(["Ann", "Ben"], [0, 0]) }, priority: { total: 0, recent: 0, urgent: 0, waiting: 0, items: [] }, interviews: [] })), click: "expand" },
+  "11-signed-out": { s: state(null, { session: "signed-out", fetchedAt: 0 }), click: "m-apps" },
+  "12-offline-stale": { s: state(base(), { error: true }), click: "m-apps" },
+  "13-sync-error": { s: state(base({ sync: { running: false, ok: false, message: "Mail check failed", updated_at: iso(-200), auto: true, interval_minutes: 5 } })), click: "expand" },
+  "14-large-numbers": { s: state(base({ applications: { ...base().applications, today: 12480 }, priority: { ...base().priority, recent: 1204, total: 5100 }, interviews: [{ ...base().interviews[0], start: iso(60 * 3 + 5), end: iso(60 * 4) }] })) },
+  "15-many-long-names": { s: state(base({ applications: { ...base().applications, today: 233, unassigned: 4, bidders: people(["Bartholomew Featherstonehaugh-Smythe", "Christopher", "Dmitri Alexandrovich Volkov", "Eve", "Fatima", "Gwendolyn", "Hiro", "Ines", "Jorge", "Kwame", "Lena", "Mateo"], [48, 40, 33, 27, 22, 18, 15, 12, 9, 6, 3, 0]) } })), click: "m-apps" },
+  "16-privacy": { s: state(base(), {}, { privacy: true }), click: "m-apps" },
+  "17-subjects": { s: state(base({ priority: { ...base().priority, items: base().priority.items.map((i) => ({ ...i, subject: "Next steps for your application", sender: "Recruiting" })) } }), {}, { showSubjects: true }), click: "m-priority" },
+  "18-light-standard": { s: state(base()), theme: "light" },
+  "19-light-apps": { s: state(base()), click: "m-apps", theme: "light" },
+  "20-up-direction": { s: state(base()), click: "m-apps", bottom: true },
+}
+
+app.on("window-all-closed", () => {})
+app.whenReady().then(async () => {
+  for (const [name, sc] of Object.entries(scenarios)) {
+    nativeTheme.themeSource = sc.theme || "dark"
+    const compact = !!sc.s.settings.compact
+    const size = SIZES[compact ? "compact" : "standard"]
+    const area = { x: 0, y: 0, width: 1280, height: 800 }
+    const anchor = { x: 40, y: sc.bottom ? 740 : 20, ...size }
+    const win = new BrowserWindow({ ...anchor, show: true, frame: false, resizable: false, useContentSize: true, backgroundColor: "#101216",
+      webPreferences: { preload: path.join(__dirname, "../mini/preload.js"), sandbox: true, contextIsolation: true } })
+    const ready = new Promise((r) => ipcMain.once("mini:ready", r))
+    for (let attempt = 0; attempt < 3; attempt++) { try { await win.loadFile(path.join(__dirname, "../mini/ui/index.html")); break } catch (e) { console.log("retry", e.message); await new Promise((r) => setTimeout(r, 500)) } }
+    await ready
+    const layoutFor = (h) => {
+      if (!h) { win.setBounds(anchor); return { direction: "down", panelHeight: 0, barOffset: 0 } }
+      const e = place.expandedBounds(anchor, area, h, compact ? 360 : 392)
+      win.setBounds(e.bounds)
+      return { direction: e.direction, panelHeight: e.panelHeight, barOffset: e.barOffset }
+    }
+    const onPanel = (_e, v) => win.webContents.send("mini:layout", layoutFor(v.height))
+    ipcMain.on("mini:panel", onPanel)
+    win.webContents.send("mini:layout", layoutFor(0))
+    win.webContents.send("mini:state", sc.s)
+    await new Promise((r) => setTimeout(r, 250))
+    if (sc.click) { await win.webContents.executeJavaScript(`document.getElementById(${JSON.stringify(sc.click)}).click()`); await new Promise((r) => setTimeout(r, 500)) }
+    const image = await win.webContents.capturePage()
+    fs.writeFileSync(path.join(out, name + ".png"), image.toPNG())
+    const b = win.getBounds()
+    console.log(name, b.width + "x" + b.height)
+    ipcMain.removeListener("mini:panel", onPanel)
+    win.destroy()
+    await new Promise((r) => setTimeout(r, 400))
+  }
+  app.quit()
+})

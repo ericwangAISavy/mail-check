@@ -1,0 +1,160 @@
+// Run with: npm test (node --test). Covers the pure Mini logic; no Electron needed.
+const test = require("node:test")
+const assert = require("node:assert/strict")
+const fs = require("node:fs")
+const os = require("node:os")
+const path = require("node:path")
+const M = require("../mini/model")
+const P = require("../mini/placement")
+const S = require("../mini/settings")
+
+const Z = "America/Chicago"
+const at = (iso) => new Date(iso)
+const iv = (start, minutes = 60) => ({ id: 1, start, end: new Date(Date.parse(start) + minutes * 60000).toISOString() })
+
+test("counts stay narrow and never go negative", () => {
+  assert.equal(M.formatCount(0), "0")
+  assert.equal(M.formatCount(184), "184")
+  assert.equal(M.formatCount(1234), "1,234")
+  assert.equal(M.formatCount(12345), "12.3k")
+  assert.equal(M.formatCount(120000), "120k")
+  assert.equal(M.formatCount(-4), "0")
+  assert.equal(M.formatCount(undefined), "0")
+})
+
+test("countdown escalates by minutes and changes its wording, not just its colour", () => {
+  const now = at("2026-12-20T15:00:00Z")
+  const level = (offsetMin) => M.countdown(iv(new Date(now.getTime() + offsetMin * 60000).toISOString()), now, Z)
+  assert.deepEqual([level(90).level, level(45).level, level(14).level, level(4).level], ["later", "hour", "soon", "imminent"])
+  assert.equal(level(23).value, "23m")
+  assert.equal(level(0.5).value, "Now")
+  assert.equal(level(90).value, "1h 30m")
+  const live = M.countdown(iv("2026-12-20T14:30:00Z"), now, Z)
+  assert.equal(live.level, "live")
+  assert.equal(live.value, "Live")
+  assert.equal(M.countdown(null, now, Z).level, "none")
+})
+
+test("a later day reads as Tomorrow or a weekday using the local calendar, across DST", () => {
+  // 2026-03-08 is the US spring-forward Sunday: 23-hour day.
+  const sat = at("2026-03-07T23:30:00-06:00")
+  assert.equal(M.countdown(iv("2026-03-08T09:00:00-05:00"), sat, Z).caption, "Tomorrow")
+  assert.equal(M.countdown(iv("2026-03-10T09:00:00-05:00"), sat, Z).value, "Tue")
+  // Across local midnight: 11:50 pm now, 12:10 am meeting is tomorrow, not today.
+  assert.equal(M.countdown(iv("2026-12-21T00:10:00-06:00"), at("2026-12-20T23:50:00-06:00"), Z).level, "hour")
+  assert.equal(M.dayDistance(at("2026-12-20T23:50:00-06:00"), at("2026-12-21T00:10:00-06:00"), Z), 1)
+})
+
+test("tick wakes at the next minute edge and rests when far away", () => {
+  const e = iv("2026-12-20T16:00:00Z")
+  assert.equal(M.nextTick(null), null)
+  assert.equal(M.nextTick(e, at("2026-12-20T15:30:20Z")), 40000)
+  assert.equal(M.nextTick(e, at("2026-12-20T10:00:00Z")), 300000)
+})
+
+test("a live interview outranks an earlier-listed future one, and overlaps are counted", () => {
+  const now = at("2026-12-20T15:00:00Z")
+  const later = { ...iv("2026-12-20T16:00:00Z"), id: 2 }
+  const running = { ...iv("2026-12-20T14:30:00Z", 90), id: 3 }
+  const overlap = { ...iv("2026-12-20T15:30:00Z"), id: 4 }
+  const picked = M.pickInterview([later, running, overlap], now)
+  assert.equal(picked.primary.id, 3)
+  assert.equal(picked.extra, 1)
+  assert.deepEqual(M.pickInterview([], now), { primary: null, extra: 0 })
+})
+
+test("bars show share of the leader, handle zero, and hold their order while open", () => {
+  const people = [{ id: 1, name: "A", count: 5 }, { id: 2, name: "B", count: 10 }, { id: 3, name: "C", count: 0 }]
+  const rows = M.bidderRows(people)
+  assert.deepEqual(rows.map((r) => r.id), [2, 1, 3])
+  assert.deepEqual(rows.map((r) => r.share), [1, 0.5, 0])
+  assert.ok(M.bidderRows(people.map((p) => ({ ...p, count: 0 }))).every((r) => r.share === 0))
+  const overtaken = M.bidderRows([{ id: 1, name: "A", count: 50 }, { id: 2, name: "B", count: 10 }, { id: 3, name: "C", count: 0 }], [2, 1, 3])
+  assert.deepEqual(overtaken.map((r) => r.id), [2, 1, 3])
+  assert.equal(overtaken[1].share, 1)
+})
+
+test("health never turns missing data into a zero", () => {
+  const now = Date.now()
+  assert.equal(M.health({ session: "signed-out" }, now).kind, "signed-out")
+  assert.equal(M.health({}, now).kind, "loading")
+  assert.equal(M.health({ error: true }, now).kind, "offline")
+  assert.equal(M.health({ fetchedAt: now - 120000 }, now).kind, "offline")
+  assert.equal(M.health({ fetchedAt: now, sync: { ok: false, message: "Login failed" } }, now).kind, "error")
+  assert.equal(M.health({ fetchedAt: now, sync: { ok: true, running: true } }, now).kind, "syncing")
+  const old = new Date(now - 3 * 3600000).toISOString()
+  assert.equal(M.health({ fetchedAt: now, sync: { ok: true, auto: true, interval_minutes: 5, updated_at: old } }, now).kind, "stale")
+  assert.equal(M.health({ fetchedAt: now, sync: { ok: true, auto: false, updated_at: old } }, now).kind, "ok")
+})
+
+test("old data being replaced after Mini reappears reads as updating, not as an outage", () => {
+  const now = Date.now()
+  assert.equal(M.health({ fetchedAt: now - 600000, refreshing: true }, now).kind, "syncing")
+  assert.equal(M.health({ fetchedAt: now - 600000, refreshing: true, error: true }, now).kind, "offline")
+  assert.equal(M.health({ fetchedAt: now - 600000 }, now).kind, "offline")
+})
+
+test("priority shows new mail; the backlog is context and attention needs unacknowledged urgency", () => {
+  const cell = M.priorityCell({ total: 400, recent: 3, urgent: 1 }, 0)
+  assert.equal(cell.value, 3)
+  assert.equal(cell.backlog, 397)
+  assert.equal(cell.attention, true)
+  assert.equal(M.priorityCell({ total: 400, recent: 3, urgent: 1 }, 1).attention, false)
+})
+
+test("overview leaves out empty sections but keeps problems", () => {
+  const data = { applications: { today: 0 }, priority: { total: 0, recent: 0, urgent: 0 }, interviews: [] }
+  const quiet = M.overviewItems({ data, health: { kind: "ok" }, now: new Date(), zone: Z })
+  assert.deepEqual(quiet.map((i) => i.kind), ["applications"])
+  const broken = M.overviewItems({ data, health: { kind: "error", label: "Mail check failed" }, now: new Date(), zone: Z })
+  assert.equal(broken[0].kind, "health")
+})
+
+const area = { x: 0, y: 0, width: 1920, height: 1040 }
+
+test("dragging near an edge snaps with a margin and never leaves the screen", () => {
+  const snapped = P.snap({ x: 1500, y: 4, width: 392, height: 48 }, area)
+  assert.equal(snapped.y, P.MARGIN)
+  assert.deepEqual(P.snap({ x: 1500, y: 300, width: 392, height: 48 }, area, false).x, 1500)
+  assert.equal(P.snap({ x: -300, y: 2000, width: 392, height: 48 }, area, false).x, 0)
+  assert.equal(P.snap({ x: 1920 - 392 - 5, y: 300, width: 392, height: 48 }, area).x, 1920 - 392 - P.MARGIN)
+})
+
+test("the panel opens down near the top, up near the bottom, and the bar does not move", () => {
+  const top = P.expandedBounds({ x: 100, y: 8, width: 392, height: 48 }, area, 400)
+  assert.equal(top.direction, "down")
+  assert.deepEqual(top.bounds, { x: 100, y: 8, width: 392, height: 448 })
+  const low = P.expandedBounds({ x: 100, y: 980, width: 392, height: 48 }, area, 400)
+  assert.equal(low.direction, "up")
+  assert.equal(low.bounds.y + low.bounds.height - 48, 980)
+  const tight = P.expandedBounds({ x: 100, y: 500, width: 392, height: 48 }, { ...area, height: 700 }, 800)
+  assert.ok(tight.panelHeight < 800 && tight.bounds.y >= 0)
+})
+
+test("a wider panel near the right edge shifts left but reports where the bar sits", () => {
+  const e = P.expandedBounds({ x: 1700, y: 8, width: 248, height: 36 }, area, 300, 392)
+  assert.equal(e.bounds.x + e.bounds.width, 1920)
+  assert.equal(e.barOffset, 1700 - e.bounds.x)
+})
+
+test("a removed monitor brings the saved window back onto a visible screen", () => {
+  const second = { x: 1920, y: 0, width: 1920, height: 1040 }
+  const home = P.restore({ x: 2500, y: 100 }, { width: 392, height: 48 }, [area])
+  assert.ok(home.x + 392 <= 1920)
+  assert.deepEqual(P.restore({ x: 2500, y: 100 }, { width: 392, height: 48 }, [area, second]).x, 2500)
+  assert.equal(P.restore(null, { width: 392, height: 48 }, [area]).y, P.MARGIN)
+})
+
+test("settings ignore unknown or mistyped values and write atomically", () => {
+  const clean = S.sanitize({ enabled: "yes", compact: true, showWhen: "never", position: { x: 1.4, y: "2" }, hack: 1 })
+  assert.equal(clean.enabled, false)
+  assert.equal(clean.compact, true)
+  assert.equal(clean.showWhen, "main-hidden")
+  assert.equal(clean.position, null)
+  assert.equal("hack" in clean, false)
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "mini-")), "s.json")
+  S.save(file, { ...S.DEFAULTS, enabled: true, position: { x: 10.6, y: 20 } })
+  assert.deepEqual(S.load(file).position, { x: 11, y: 20 })
+  assert.equal(S.load(file).enabled, true)
+  assert.equal(S.load(path.join(os.tmpdir(), "does-not-exist.json")).enabled, false)
+})

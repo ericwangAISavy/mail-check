@@ -9,6 +9,10 @@ automatically.
 - A second launch focuses the existing window.
 - Shows a "Try again" page when the server cannot be reached.
 - Shows the web app's attention count as a taskbar badge.
+- **OfferPath Mini** (off until turned on: OfferPath menu → Turn on OfferPath Mini): a small always-on-top
+  status bar with today's applications, new priority mail and the next interview, plus attached panels for
+  bidders, the priority inbox, interviews and an overview. With Mini on, closing the main window hides it to
+  the tray; use the tray icon or Mini's menu to quit. See [docs/OFFERPATH_MINI.md](../docs/OFFERPATH_MINI.md).
 - Updates itself from the GitHub release marked "Latest": it checks at start
   and every 4 hours, downloads in the background, then offers "Restart now"
   or installs the next time OfferPath closes. Menu: OfferPath → Check for updates…
@@ -31,6 +35,8 @@ npm run dist        # -> dist\OfferPath-Setup-<version>.exe, .blockmap, latest.y
 uploads the installer, blockmap and `latest.yml`, and marks it "Latest".
 Installed apps only see an update once all three files are on the Latest
 release, so don't create desktop releases by hand or push only the tag.
+
+Tests: `npm test` (logic) and `npm run test:e2e` (real window against a stub server).
 
 Run without installing: `npm start`. Point at another server with the
 `OFFERPATH_URL` environment variable.

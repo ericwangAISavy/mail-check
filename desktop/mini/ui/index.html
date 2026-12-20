@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; script-src 'self'">
+<title>OfferPath Mini</title>
+<link rel="stylesheet" href="mini.css">
+</head>
+<body>
+<div class="shell" id="shell" data-panel="" data-direction="down" data-mode="standard">
+  <div class="bar" id="bar" role="toolbar" aria-label="OfferPath Mini">
+    <button class="brand" id="brand" type="button" data-health="loading" aria-label="Open OfferPath">
+      <img src="offerpath.png" alt="" width="24" height="24" draggable="false">
+      <span class="pulse" id="pulse" aria-hidden="true"></span>
+    </button>
+    <span class="sep" aria-hidden="true"></span>
+    <button class="metric" id="m-apps" type="button" data-panel="apps" aria-expanded="false" aria-controls="panel">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 20V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/><rect width="20" height="14" x="2" y="6" rx="2"/></svg>
+      <span class="text"><b class="value" id="v-apps">–</b><i class="label">Today</i></span>
+    </button>
+    <span class="sep" aria-hidden="true"></span>
+    <button class="metric" id="m-priority" type="button" data-panel="priority" aria-expanded="false" aria-controls="panel">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
+      <span class="text"><b class="value" id="v-priority">–</b><i class="label">Priority</i></span>
+    </button>
+    <span class="sep" aria-hidden="true"></span>
+    <button class="metric" id="m-interviews" type="button" data-panel="interviews" aria-expanded="false" aria-controls="panel">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/></svg>
+      <span class="text"><b class="value" id="v-interviews">–</b><i class="label" id="l-interviews">Next call</i></span>
+    </button>
+    <span class="sep" aria-hidden="true"></span>
+    <span class="actions">
+      <button class="icon" id="expand" type="button" data-panel="overview" aria-expanded="false" aria-controls="panel" aria-label="Show overview" title="Overview">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path class="chev" d="m6 9 6 6 6-6"/></svg>
+      </button>
+      <button class="icon" id="more" type="button" aria-label="More options" title="More">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg>
+      </button>
+    </span>
+  </div>
+  <section class="panel" id="panel" aria-live="off" hidden>
+    <div class="panel-inner" id="panel-inner"></div>
+  </section>
+</div>
+<script src="../model.js"></script>
+<script src="mini.js"></script>
+</body>
+</html>

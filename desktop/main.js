@@ -5,10 +5,16 @@ const fs = require("node:fs")
 const path = require("node:path")
 const { countFromTitle, updateBadge } = require("./badge")
 const { setupUpdates, checkForUpdates } = require("./updater")
+const { createMini } = require("./mini/controller")
 
 const APP_URL = process.env.OFFERPATH_URL || "https://app.offerpath.bid"
 const APP_ORIGIN = new URL(APP_URL).origin
 const stateFile = () => path.join(app.getPath("userData"), "window-state.json")
+
+// OfferPath Mini (floating status window). Off until the person turns it on, so existing
+// close/minimize/quit behaviour is unchanged for everyone else.
+let mini = null
+const startHidden = process.argv.includes("--hidden")
 
 /** Remembered size/position, kept on a visible display. */
 function loadBounds() {
@@ -52,7 +58,10 @@ function createWindow() {
     },
   })
   if (bounds.maximized) win.maximize()
-  win.once("ready-to-show", () => win.show())
+  win.once("ready-to-show", () => { if (!(startHidden && mini && mini.enabled())) win.show() })
+  // Mini shows itself whenever this window is hidden, minimized or in the background.
+  win.on("session-end", () => mini && mini.markQuitting()) // Windows logoff/shutdown must not be held up by hide-to-tray
+  for (const name of ["show", "hide", "minimize", "restore", "focus", "blur"]) win.on(name, () => mini && mini.mainChanged())
 
   // Only OfferPath runs inside the window; other links open in the default browser.
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -79,7 +88,12 @@ function createWindow() {
   // The web app titles itself "(5) OfferPath" when items need attention.
   win.on("page-title-updated", (_event, title) => { updateBadge(app, win, countFromTitle(title)).catch(() => {}) })
 
-  win.on("close", () => saveBounds(win))
+  win.on("close", (event) => {
+    saveBounds(win)
+    // With Mini on, closing hides OfferPath to the tray; it keeps working until Quit.
+    if (mini && mini.hidesOnClose()) { event.preventDefault(); win.hide() }
+  })
+  win.on("closed", () => app.quit())
   void win.loadURL(APP_URL)
   return win
 }
@@ -89,22 +103,39 @@ if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
   let mainWindow = null
-  app.on("second-instance", () => {
-    if (!mainWindow) return
+  /** Bring the one main window forward from wherever it is (hidden, minimized, behind). */
+  const showMain = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) mainWindow = createWindow()
     if (mainWindow.isMinimized()) mainWindow.restore()
+    if (!mainWindow.isVisible()) mainWindow.show()
     mainWindow.focus()
-  })
+    return mainWindow
+  }
+  app.on("second-instance", () => { if (mainWindow) showMain() })
+  app.on("before-quit", () => { if (mini) mini.markQuitting() })
   app.whenReady().then(() => {
-    Menu.setApplicationMenu(Menu.buildFromTemplate([
+    const buildMenu = () => Menu.setApplicationMenu(Menu.buildFromTemplate([
       { label: "OfferPath", submenu: [{ role: "reload" }, { role: "forceReload" }, { type: "separator" },
+        mini.enabled()
+          ? { label: "OfferPath Mini", submenu: mini.menuTemplate() }
+          : { label: "Turn on OfferPath Mini", click: () => mini.update({ enabled: true, hidden: false }) },
+        { type: "separator" },
         { label: "Check for updates…", click: () => checkForUpdates() }, { label: `Version ${app.getVersion()}`, enabled: false },
         { type: "separator" }, { role: "quit" }] },
       { role: "editMenu" },
       { label: "View", submenu: [{ role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, { type: "separator" }, { role: "togglefullscreen" }, { role: "toggleDevTools" }] },
     ]))
+    mini = createMini({
+      appUrl: APP_URL, settingsFile: path.join(app.getPath("userData"), "mini-settings.json"),
+      iconPath: path.join(__dirname, "build", "icon.png"), getMainWindow: () => mainWindow,
+      showMain: () => showMain(), quit: () => app.quit(), onChange: buildMenu, mainStartsVisible: !startHidden,
+    })
+    buildMenu()
     mainWindow = createWindow()
-    setupUpdates(() => mainWindow)
-    app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) mainWindow = createWindow() })
+    mini.start()
+    setupUpdates(() => mainWindow, () => mini.markQuitting())
+    app.on("activate", () => { showMain() })
   })
   app.on("window-all-closed", () => app.quit())
+  app.on("will-quit", () => { if (mini) mini.destroy() })
 }

@@ -1,12 +1,14 @@
 {
   "name": "offerpath-desktop",
   "productName": "OfferPath",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "description": "OfferPath desktop app: opens the OfferPath web workspace in its own window.",
   "main": "main.js",
   "private": true,
   "scripts": {
     "start": "electron .",
+    "test": "node --test test/mini.test.js",
+    "test:e2e": "electron test/e2e.js",
     "dist": "electron-builder --win nsis",
     "release": "python publish.py"
   },
@@ -21,7 +23,7 @@
     "appId": "bid.offerpath.desktop",
     "productName": "OfferPath",
     "directories": { "output": "dist", "buildResources": "build" },
-    "files": ["main.js", "badge.js", "updater.js", "preload.js", "package.json"],
+    "files": ["main.js", "badge.js", "updater.js", "preload.js", "mini/**/*", "package.json"],
     "artifactName": "OfferPath-Setup-${version}.${ext}",
     "publish": [{
       "provider": "generic",

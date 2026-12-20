@@ -1,0 +1,22 @@
+// The only bridge between the Mini page and the desktop app: a handful of small,
+// validated requests. The page gets no Node.js, no network and no cookies.
+const { contextBridge, ipcRenderer } = require("electron")
+
+const on = (channel) => (callback) => ipcRenderer.on(channel, (_event, payload) => callback(payload))
+
+contextBridge.exposeInMainWorld("offerpathMini", {
+  ready: () => ipcRenderer.send("mini:ready"),
+  onState: on("mini:state"),
+  onLayout: on("mini:layout"),
+  onCollapse: on("mini:collapse"),
+  onCommand: on("mini:command"),
+  panel: (value) => ipcRenderer.send("mini:panel", value),
+  dragStart: () => ipcRenderer.send("mini:drag-start"),
+  dragMove: (delta) => ipcRenderer.send("mini:drag-move", delta),
+  dragEnd: () => ipcRenderer.send("mini:drag-end"),
+  menu: (point) => ipcRenderer.send("mini:menu", point),
+  open: (target) => ipcRenderer.send("mini:open", target),
+  join: (id) => ipcRenderer.send("mini:join", id),
+  refresh: () => ipcRenderer.send("mini:refresh"),
+  refreshIfStale: () => ipcRenderer.send("mini:refresh-if-stale"),
+})

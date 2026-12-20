@@ -23,8 +23,10 @@ function check(manual = false) {
   autoUpdater.checkForUpdates().catch(() => { /* reported by the "error" event */ })
 }
 
-function setupUpdates(windowGetter) {
+function setupUpdates(windowGetter, onQuitForUpdate = () => {}) {
   getWindow = windowGetter
+  // Installing an update closes every window; hide-to-tray must step aside for it.
+  autoUpdater.on("before-quit-for-update", onQuitForUpdate)
   autoUpdater.autoDownload = true
   autoUpdater.autoInstallOnAppQuit = true
   autoUpdater.logger = null
@@ -48,7 +50,7 @@ function setupUpdates(windowGetter) {
       detail: "Restart now to update, or it will install the next time you close OfferPath.",
       buttons: ["Restart now", "Later"], defaultId: 0, cancelId: 1,
     })
-    if (response === 0) setImmediate(() => autoUpdater.quitAndInstall(true, true))
+    if (response === 0) setImmediate(() => { onQuitForUpdate(); autoUpdater.quitAndInstall(true, true) })
   })
 
   check()

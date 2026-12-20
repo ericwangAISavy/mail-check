@@ -23,7 +23,7 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field, ValidationError
 
 from .. import config as cfgmod
-from .. import followups, db, replies, outgoing, outlook_auth, secrets, interviews, interview_processes, payments, sourcing_verification, account_profiles
+from .. import followups, db, mini as mini_status, replies, outgoing, outlook_auth, secrets, interviews, interview_processes, payments, sourcing_verification, account_profiles
 from ..analytics import DashboardFilters, dashboard_data
 from .. import bidder_visits
 from ..pipeline import build_source, check_once, reclassify
@@ -1515,6 +1515,32 @@ def create_app(*, allowed_hosts: list[str] | None = None, secure_cookies: bool =
             if request.state.role=='bidder':
                 return {'applications_today':payments.checked_today(conn,bidder_id=request.state.bidder_id)}
             return {"applications_today": payments.checked_today(conn)}
+
+    @app.get("/api/mini/summary")
+    def api_mini_summary(request: Request, details: bool = True, subjects: bool = False):
+        """Read-only status for OfferPath Mini. Admin only; it never marks anything read or handled."""
+        if request.state.role != "admin":
+            return _err("Admin access required.", 403)
+        with db.session(read_deadline=page_read_deadline(request)) as conn:
+            conn.execute("PRAGMA query_only=ON")
+            conn.execute("BEGIN")
+            data = mini_status.summary(conn, details=details, subjects=subjects)
+        cfg = cfgmod.load()
+        due = _sched["next_due"]
+        # Same fields the header sync indicator reads from /api/status.
+        data["sync"] = {"running": bool(_job["running"]), "ok": bool(_job.get("ok", True)), "message": _job.get("message") or "",
+                        "updated_at": _mail_updated_at(), "auto": bool(cfg.watch.auto_check),
+                        "interval_minutes": cfg.watch.interval_minutes,
+                        "next_in": max(0, int(due - time.time())) if due else None}
+        return data
+
+    @app.get("/api/mini/interviews/{event_id}/meeting")
+    def api_mini_meeting(event_id: int, request: Request):
+        if request.state.role != "admin":
+            return _err("Admin access required.", 403)
+        with db.session() as conn:
+            url = mini_status.meeting_url(conn, event_id)
+        return {"url": url} if url else _err("No meeting link.", 404)
 
     @app.get("/api/bootstrap", response_model=BootstrapResponse)
     def api_bootstrap(request: Request, include_counts: bool = True):
