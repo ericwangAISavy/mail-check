@@ -55,6 +55,13 @@ class MiniTests(TestCase):
         self.assertEqual(data["recent"], 1)
         self.assertEqual(data["urgent"], 1)
 
+    def test_mail_without_a_date_does_not_break_the_summary(self):
+        # Real mailboxes contain messages with no Date header; they fall back to when they were classified.
+        self.message("undated", "offer", None)
+        data = mini.summary(self.conn, now=datetime.now(timezone.utc), subjects=True)["priority"]
+        self.assertEqual(data["total"], 1)
+        self.assertEqual(data["recent"], 1)
+
     def test_reading_status_does_not_touch_mail(self):
         pk = self.message("m1", "offer", self.now - timedelta(hours=1))
         before = dict(db.get_message(self.conn, pk))

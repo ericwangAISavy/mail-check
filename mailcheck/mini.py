@@ -63,7 +63,7 @@ def priority(conn, *, now: datetime, subjects: bool) -> dict:
     recent_from = now - timedelta(hours=RECENT_HOURS)
     items, recent, urgent = [], 0, 0
     for row in rows:
-        received = _utc(row["date_utc"] or row["fetched_at"])
+        received = _utc(row["date_utc"] or row["created_at"])
         fresh = bool(received and received >= recent_from)
         recent += fresh
         urgent += fresh and row["category"] in URGENT_CATEGORIES

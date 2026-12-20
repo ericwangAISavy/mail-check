@@ -1,5 +1,13 @@
 [
   {
+    "version": "4.21.1",
+    "date": "2026-12-20",
+    "title": "OfferPath Mini: fix empty status for undated mail",
+    "changes": [
+      "OfferPath Mini no longer fails to load when a mailbox contains messages without a date."
+    ]
+  },
+  {
     "version": "4.21.0",
     "date": "2026-12-20",
     "title": "OfferPath Mini desktop companion",

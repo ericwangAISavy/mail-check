@@ -2,6 +2,12 @@
 
 Generated from releases.json. Use tools/release.py to add a release.
 
+## 4.21.1 — 2026-12-20
+
+OfferPath Mini: fix empty status for undated mail
+
+- OfferPath Mini no longer fails to load when a mailbox contains messages without a date.
+
 ## 4.21.0 — 2026-12-20
 
 OfferPath Mini desktop companion
