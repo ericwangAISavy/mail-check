@@ -1,5 +1,13 @@
 [
   {
+    "version": "4.23.0",
+    "date": "2026-12-20",
+    "title": "Download the desktop app from Settings",
+    "changes": [
+      "Admins can download the OfferPath desktop app for Windows from Settings → Desktop app. It always offers the newest published installer, the same one installed apps update to, with install steps and the release notes."
+    ]
+  },
+  {
     "version": "4.22.0",
     "date": "2026-12-20",
     "title": "OfferPath Mini in Pebble's design",

@@ -13,12 +13,12 @@ function renderSettings() {
   return render(<QueryClientProvider client={client}><ToastProvider><PersonalSettingsPage /></ToastProvider></QueryClientProvider>)
 }
 
-it("shows an admin only their own sign-in, appearance and alerts", () => {
+it("shows an admin only their own sign-in, appearance, alerts and the desktop app download", () => {
   const get = vi.spyOn(api, "settings")
   renderSettings()
   const nav = screen.getByRole("navigation", { name: "Settings sections" })
-  expect(within(nav).getAllByRole("link").map(link => link.textContent)).toEqual(["Sign-in", "Appearance", "Notifications"])
-  for (const heading of ["Sign-in passwords", "Appearance", "Notifications"]) expect(screen.getByRole("heading", { name: heading })).toBeTruthy()
+  expect(within(nav).getAllByRole("link").map(link => link.textContent)).toEqual(["Sign-in", "Appearance", "Notifications", "Desktop app"])
+  for (const heading of ["Sign-in passwords", "Appearance", "Notifications", "Desktop app"]) expect(screen.getByRole("heading", { name: heading })).toBeTruthy()
   for (const hidden of ["Model", "Checking", "Outlook", "Local rules", "Privacy & local data"]) expect(screen.queryByRole("heading", { name: hidden })).toBeNull()
   expect(screen.queryByRole("button", { name: /Save changes|All saved/ })).toBeNull()
   expect(get).not.toHaveBeenCalled()

@@ -2,6 +2,12 @@
 
 Generated from releases.json. Use tools/release.py to add a release.
 
+## 4.23.0 — 2026-12-20
+
+Download the desktop app from Settings
+
+- Admins can download the OfferPath desktop app for Windows from Settings → Desktop app. It always offers the newest published installer, the same one installed apps update to, with install steps and the release notes.
+
 ## 4.22.0 — 2026-12-20
 
 OfferPath Mini in Pebble's design

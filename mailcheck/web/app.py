@@ -26,6 +26,7 @@ from .. import config as cfgmod
 from .. import followups, db, mini as mini_status, replies, outgoing, outlook_auth, secrets, interviews, interview_processes, payments, sourcing_verification, account_profiles
 from ..analytics import DashboardFilters, dashboard_data
 from .. import bidder_visits
+from .. import desktop_release
 from ..pipeline import build_source, check_once, reclassify
 from .. import pipeline
 from .. import read_marking, realtime_coverage
@@ -1541,6 +1542,16 @@ def create_app(*, allowed_hosts: list[str] | None = None, secure_cookies: bool =
         with db.session() as conn:
             url = mini_status.meeting_url(conn, event_id)
         return {"url": url} if url else _err("No meeting link.", 404)
+
+    @app.get("/api/desktop/latest")
+    def api_desktop_latest(request: Request):
+        """The newest OfferPath desktop installer, the same one installed apps update to. Admin only."""
+        if request.state.role != "admin":
+            return _err("Admin access required.", 403)
+        try:
+            return desktop_release.latest()
+        except desktop_release.FeedError as exc:
+            return _err(f"{exc} Try again shortly, or open {desktop_release.RELEASES_URL}.", 502)
 
     @app.get("/api/bootstrap", response_model=BootstrapResponse)
     def api_bootstrap(request: Request, include_counts: bool = True):

@@ -1,0 +1,21 @@
+/* Desktop app download, in the settings card language (index.css .settings-card, .switch-row). */
+.desktop-app-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.desktop-app-what { display: grid; gap: 3px; min-width: 0; }
+.desktop-app-what strong { font-weight: 600; }
+.desktop-app-what small { color: var(--muted-foreground); }
+.desktop-app-head a.btn { text-decoration: none; }
+.desktop-app-error { margin: 0; }
+.desktop-app-error a, .desktop-app-foot a { display: inline-flex; align-items: center; gap: 4px; color: var(--primary); text-decoration: none; }
+.desktop-app-error a:hover, .desktop-app-foot a:hover { text-decoration: underline; }
+.desktop-app-steps { display: grid; gap: 10px; margin: 0; padding: 14px 0 0; list-style: none; border-top: 1px solid var(--border); }
+.desktop-app-steps li { display: flex; align-items: flex-start; gap: 11px; }
+.desktop-app-steps li > span { display: grid; place-items: center; flex: none; width: 20px; height: 20px; margin-top: 1px; border: 1px solid var(--border); border-radius: 50%; color: var(--muted-foreground); background: var(--surface, var(--card)); font-size: 11px; font-weight: 600; }
+.desktop-app-steps li > div { display: grid; gap: 2px; min-width: 0; }
+.desktop-app-steps strong { font-weight: 600; }
+.desktop-app-steps small { color: var(--muted-foreground); line-height: 1.5; }
+.desktop-app-steps b { font-weight: 600; color: var(--foreground); }
+.desktop-app-steps kbd { padding: 0 5px; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 5px; font: inherit; font-size: 11px; color: var(--foreground); background: var(--card); }
+.desktop-app-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 12.5px; }
+.desktop-app-foot details { color: var(--muted-foreground); max-width: 100%; }
+.desktop-app-foot summary { cursor: pointer; }
+.desktop-app-foot code { display: block; margin-top: 6px; overflow-wrap: anywhere; font-family: ui-monospace, monospace; font-size: 11px; }
