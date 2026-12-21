@@ -1518,14 +1518,14 @@ def create_app(*, allowed_hosts: list[str] | None = None, secure_cookies: bool =
             return {"applications_today": payments.checked_today(conn)}
 
     @app.get("/api/mini/summary")
-    def api_mini_summary(request: Request, details: bool = True, subjects: bool = False):
+    def api_mini_summary(request: Request, details: bool = True, subjects: bool = False, seen: int | None = None):
         """Read-only status for OfferPath Mini. Admin only; it never marks anything read or handled."""
         if request.state.role != "admin":
             return _err("Admin access required.", 403)
         with db.session(read_deadline=page_read_deadline(request)) as conn:
             conn.execute("PRAGMA query_only=ON")
             conn.execute("BEGIN")
-            data = mini_status.summary(conn, details=details, subjects=subjects)
+            data = mini_status.summary(conn, details=details, subjects=subjects, seen=seen)
         cfg = cfgmod.load()
         due = _sched["next_due"]
         # Same fields the header sync indicator reads from /api/status.

@@ -199,9 +199,18 @@
   }
 
   /** What the priority cell shows: new actionable mail, with the backlog kept as context only. */
+  /** The mail badge: Triage's red "new" count (queue mail since Triage was last on screen), never the backlog.
+   *  A server without that count (`new` absent) falls back to the last 24 hours; no mark yet (`null`) means none new. */
   function priorityCell(priority, acknowledgedUrgent = 0) {
-    if (!priority) return { value: 0, attention: false, backlog: 0 }
-    return { value: priority.recent, attention: priority.urgent > acknowledgedUrgent, backlog: Math.max(0, priority.total - priority.recent), urgent: priority.urgent }
+    if (!priority) return { value: 0, attention: false, backlog: 0, total: 0 }
+    const value = priority.new === undefined ? priority.recent : Math.max(0, priority.new || 0)
+    return { value, attention: value > 0 && priority.urgent > acknowledgedUrgent, backlog: Math.max(0, priority.total - value), total: priority.total, urgent: priority.urgent }
+  }
+
+  /** Application screenshots waiting for an admin's review; 0 when there are none or the server has no such review. */
+  function reviewCount(data) {
+    const n = data && data.reviews && data.reviews.screenshots
+    return Number.isSafeInteger(n) && n > 0 ? n : 0
   }
 
   /** Overview rows in order of relevance; empty sections are left out, problems never are. */
@@ -214,11 +223,14 @@
     if (primary && ["live", "imminent", "soon", "hour"].includes(cd.level)) items.push({ kind: "interview", tone: cd.level, id: primary.id, title: cd.level === "live" ? "Interview in progress" : `Interview in ${cd.value}`, extra })
     if (data.priority.urgent) items.push({ kind: "urgent", tone: "attention", title: `${data.priority.urgent} new offer, interview or assessment email${data.priority.urgent === 1 ? "" : "s"}` })
     if (primary && cd.level === "later") items.push({ kind: "interview", tone: "later", id: primary.id, title: `Next interview ${cd.caption === "Today" ? "today" : cd.caption.toLowerCase()} · ${cd.value}`, extra })
-    if (data.priority.recent) items.push({ kind: "priority", tone: "info", title: `${data.priority.recent} new in the priority inbox` })
-    if (data.priority.total > data.priority.recent) items.push({ kind: "backlog", tone: "quiet", title: `${data.priority.total - data.priority.recent} older in the queue` })
+    const reviews = reviewCount(data)
+    if (reviews) items.push({ kind: "reviews", tone: "attention", title: `${formatCount(reviews)} screenshot${reviews === 1 ? "" : "s"} to review` })
+    const cell = priorityCell(data.priority)
+    if (cell.value) items.push({ kind: "priority", tone: "info", title: `${formatCount(cell.value)} new in Triage` })
+    if (cell.backlog) items.push({ kind: "backlog", tone: "quiet", title: `${formatCount(cell.backlog)} ${cell.value ? "more " : ""}in the Triage queue` })
     items.push({ kind: "applications", tone: "quiet", title: `${formatCount(data.applications.today)} application${data.applications.today === 1 ? "" : "s"} today` })
     return items
   }
 
-  return { STALE_AFTER_MS, inTime, interviewLines, interviewGroups, priorityGroups, formatCount, countdown, nextTick, pickInterview, bidderRows, health, failure, barStatus, syncCycle, ago, priorityCell, overviewItems, dayDistance }
+  return { STALE_AFTER_MS, inTime, interviewLines, interviewGroups, priorityGroups, formatCount, countdown, nextTick, pickInterview, bidderRows, health, failure, barStatus, syncCycle, ago, priorityCell, reviewCount, overviewItems, dayDistance }
 })

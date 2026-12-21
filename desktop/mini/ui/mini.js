@@ -133,6 +133,7 @@ function renderBar() {
       $("status-icon").setAttribute("d", STATUS_ICON[status.action])
     }
     $("v-priority").hidden = true
+    showReviews(0)
     delete shell.dataset.due
   } else {
     delete lines.dataset.act
@@ -149,14 +150,26 @@ function renderBar() {
     swapText(badge, M.formatCount(cell.value))
     const pri = $("m-priority")
     pri.dataset.tone = cell.attention ? "attention" : ""
-    const priText = `${cell.value} new priority email${cell.value === 1 ? "" : "s"}` + (cell.backlog ? `, ${cell.backlog} older` : "") + (cell.attention ? ". Includes an offer, interview or assessment" : "")
+    const priText = (cell.value ? `${cell.value} new in Triage` : "Nothing new in Triage") + (cell.total ? `, ${cell.total} in the queue` : "") + (cell.attention ? ". Includes an offer, interview or assessment" : "")
     pri.setAttribute("aria-label", priText); pri.title = priText
+    showReviews(M.reviewCount(data))
     if (line.tone === "urgent") shell.dataset.due = "urgent"
     else if (line.tone === "soon" || cell.attention) shell.dataset.due = "soon"
     else delete shell.dataset.due
   }
   fitTitle()
   scheduleTick()
+}
+
+// Screenshots waiting for review sit beside the mail button; the two lines give up just the room the number takes.
+function showReviews(count) {
+  const chip = $("m-reviews"), strip = $("bar")
+  chip.hidden = !count
+  if (!count) { strip.style.removeProperty("--buttons-in"); return }
+  setText($("v-reviews"), M.formatCount(count))
+  const label = `${M.formatCount(count)} screenshot${count === 1 ? "" : "s"} to review in Job Sourcing`
+  chip.setAttribute("aria-label", label); chip.title = label
+  strip.style.setProperty("--buttons-in", `${76 + Math.ceil(chip.offsetWidth) + 6}px`)
 }
 
 // A title wider than its slot fades at the end and glides into view while pointed at.
@@ -236,14 +249,14 @@ function overviewView(data) {
   const h = health()
   const items = M.overviewItems({ data, health: h, now: now(), zone: ZONE })
   const sections = [
-    ["health", "Status", "peach"], ["interview", "Interviews", "cyan"], ["urgent", "Priority inbox", "lavender"],
-    ["priority", "Priority inbox", "lavender"], ["backlog", "Priority inbox", "lavender"], ["applications", "Applications", "mint"],
+    ["health", "Status", "peach"], ["interview", "Interviews", "cyan"], ["reviews", "Job Sourcing", "lavender"],
+    ["urgent", "Priority inbox", "lavender"], ["priority", "Priority inbox", "lavender"], ["backlog", "Priority inbox", "lavender"], ["applications", "Applications", "mint"],
   ]
   let html = "", last = "", nowMarked = false
   for (const [kind, title, tone] of sections) {
     for (const i of items.filter((x) => x.kind === kind)) {
       if (title !== last) { html += group(title, tone); last = title }
-      const act = { interview: "event", urgent: "priority", priority: "priority", backlog: "priority", applications: "apps", health: "refresh" }[i.kind]
+      const act = { interview: "event", urgent: "priority", reviews: "sourcing", priority: "priority", backlog: "priority", applications: "apps", health: "refresh" }[i.kind]
       const isNow = !nowMarked && ["live", "imminent", "soon", "hour", "attention"].includes(i.tone)
       if (isNow) nowMarked = true
       const extra = i.extra ? ` <span class="tag">+${i.extra} overlapping</span>` : ""
@@ -280,7 +293,8 @@ function priorityView(data) {
     }).join("")
   }
   if (p.waiting) html += `<div class="empty"><span>${plural(p.waiting, "message")} waiting to be classified</span></div>`
-  const left = p.recent ? `${M.formatCount(p.recent)} new` + (p.total > p.recent ? ` · ${M.formatCount(p.total - p.recent)} older` : "") : "Nothing new"
+  const cell = M.priorityCell(p)
+  const left = (cell.value ? `${M.formatCount(cell.value)} new` : "Nothing new") + (p.total ? ` · ${M.formatCount(p.total)} in queue` : "")
   return header("priority", left) + banner(health()) + `<div class="list">${html || empty("You're all caught up", "Nothing new in 24 hours")}</div>` + foot("Open Triage", "triage")
 }
 
@@ -427,6 +441,7 @@ function act(target, event) {
     case "bidders": return api.open({ kind: "bidders" })
     case "triage": return api.open({ kind: "triage" })
     case "calendar": return api.open({ kind: "calendar" })
+    case "sourcing": return api.open({ kind: "sourcing" })
     case "message": return id && api.open({ kind: "message", id })
     case "event": { if (event.target.closest("[data-act=join]")) return; return api.open(id ? { kind: "event", id } : { kind: "calendar" }) }
     case "join": return id && api.join(id)

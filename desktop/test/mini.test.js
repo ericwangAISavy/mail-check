@@ -102,6 +102,26 @@ test("priority shows new mail; the backlog is context and attention needs unackn
   assert.equal(M.priorityCell({ total: 400, recent: 3, urgent: 1 }, 1).attention, false)
 })
 
+test("the mail badge is Triage's red new count, not the 24-hour count or the backlog", () => {
+  const cell = M.priorityCell({ total: 460, recent: 9, new: 2, urgent: 1 }, 0)
+  assert.equal(cell.value, 2)
+  assert.equal(cell.total, 460)
+  assert.equal(cell.attention, true)
+  // No "last seen" mark yet (Triage never opened in this app): nothing is new, as in the sidebar.
+  assert.deepEqual([M.priorityCell({ total: 460, recent: 9, new: null, urgent: 1 }).value, M.priorityCell({ total: 460, recent: 9, new: null, urgent: 1 }).attention], [0, false])
+  assert.equal(M.priorityCell({ total: 460, recent: 9, new: 0, urgent: 0 }).value, 0)
+})
+
+test("screenshots to review show as a number, and only when some are waiting", () => {
+  assert.equal(M.reviewCount({ reviews: { screenshots: 6 } }), 6)
+  for (const none of [{ reviews: { screenshots: 0 } }, { reviews: { screenshots: null } }, {}, null]) assert.equal(M.reviewCount(none), 0)
+  const data = { applications: { today: 3 }, priority: { total: 4, recent: 1, new: 1, urgent: 0 }, interviews: [], reviews: { screenshots: 6 } }
+  const items = M.overviewItems({ data, health: { kind: "ok" }, now: new Date(), zone: Z })
+  assert.deepEqual(items.map((i) => i.kind), ["reviews", "priority", "backlog", "applications"])
+  assert.equal(items[0].title, "6 screenshots to review")
+  assert.equal(items[2].title, "3 more in the Triage queue")
+})
+
 test("overview leaves out empty sections but keeps problems", () => {
   const data = { applications: { today: 0 }, priority: { total: 0, recent: 0, urgent: 0 }, interviews: [] }
   const quiet = M.overviewItems({ data, health: { kind: "ok" }, now: new Date(), zone: Z })

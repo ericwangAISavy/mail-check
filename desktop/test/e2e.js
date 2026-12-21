@@ -13,7 +13,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 async function until(fn, ms = 6000) { const end = Date.now() + ms; while (Date.now() < end) { try { const v = await fn(); if (v) return v } catch { /* keep waiting */ } await wait(60) } return false }
 
 // ---- stub server: two workspaces, selected by the session cookie ----
-const hits = { summary: 0, meeting: [] }
+const hits = { summary: 0, meeting: [], seen: [] }
 let slowFirst = false
 let conflictOnce = false // the next summary answers 409, as when the workspace switches mid-request
 const server = http.createServer(async (req, res) => {
@@ -24,13 +24,14 @@ const server = http.createServer(async (req, res) => {
   const workspaceOf = (c) => (c === "alpha" || c === "slow" ? "ws-alpha" : "ws-" + c)
   if (url.pathname === "/api/auth/session") {
     res.setHeader("content-type", "application/json")
-    return res.end(JSON.stringify(!cookie ? { role: null } : cookie === "viewer" ? { role: "bidder", workspace_id: "ws-viewer" } : { role: "admin", workspace_id: workspaceOf(cookie) }))
+    return res.end(JSON.stringify(!cookie ? { role: null } : cookie === "viewer" ? { role: "bidder", workspace_id: "ws-viewer" } : { role: "admin", username: "ann", workspace_id: workspaceOf(cookie) }))
   }
   if (url.pathname.startsWith("/api/") && cookie && req.headers["x-offerpath-workspace"] !== workspaceOf(cookie)) {
     res.statusCode = 409; return res.end(JSON.stringify({ error: "Workspace changed. Reload before continuing." }))
   }
   if (url.pathname === "/api/mini/summary") {
     hits.summary++
+    hits.seen.push(url.searchParams.get("seen"))
     if (conflictOnce) { conflictOnce = false; res.statusCode = 409; return res.end("{}") }
     if (!cookie) { res.statusCode = 401; return res.end("{}") }
     if (cookie === "viewer") { res.statusCode = 403; return res.end("{}") }
@@ -39,7 +40,8 @@ const server = http.createServer(async (req, res) => {
     const soon = new Date(Date.now() + 10 * 60000).toISOString(), end = new Date(Date.now() + 70 * 60000).toISOString()
     res.setHeader("content-type", "application/json")
     return res.end(JSON.stringify({ generated_at: new Date().toISOString(), applications: { today, unassigned: 0, day: "x", timezone: "America/Chicago", bidders: [{ id: 1, name: "Ann", count: today, color: 0 }] },
-      priority: { total: 3, recent: 1, urgent: 0, waiting: 0, items: [] }, interviews: [{ id: 11, start: soon, end, status: "Scheduled", stage: "Phone Screen", platform: "Zoom", can_join: true, needs_review: false, company: "Acme", role: "Dev" }],
+      priority: { total: 3, recent: 1, new: url.searchParams.get("seen") === "41" ? 2 : null, urgent: 0, waiting: 0, items: [] },
+      reviews: { screenshots: cookie === "alpha" || cookie === "slow" ? 6 : 0 }, interviews: [{ id: 11, start: soon, end, status: "Scheduled", stage: "Phone Screen", platform: "Zoom", can_join: true, needs_review: false, company: "Acme", role: "Dev" }],
       sync: { running: false, ok: true, message: "", updated_at: new Date().toISOString(), auto: true, interval_minutes: 5, next_in: 100 } }))
   }
   const m = /^\/api\/mini\/interviews\/(\d+)\/meeting$/.exec(url.pathname)
@@ -74,6 +76,17 @@ app.whenReady().then(async () => {
   check("shows real data from the signed-in session", !!(await until(async () => (await text("v-apps")) === "184")), await text("v-apps"))
   check("the two lines show the next interview, its time in minutes, marked soon", !!(await until(async () => (await text("v-title")) === "Acme" && / · in \d+ min$/.test(await text("v-interviews")) && (await call(`document.getElementById("m-interviews").dataset.tone`)) === "soon")), await text("v-interviews"))
   const b = miniWin().getContentBounds()
+  check("screenshots to review show as a number beside the mail button, not as another button", !!(await until(async () => (await text("v-reviews")) === "6" && !(await call(`document.getElementById("m-reviews").hidden`)))) &&
+    (await call(`document.getElementById("m-reviews").tagName`)) === "SPAN" && /6 screenshots to review/.test(await call(`document.getElementById("m-reviews").getAttribute("aria-label")`)), await text("v-reviews"))
+  const gap = await call(`(() => { const l = document.getElementById("m-interviews").getBoundingClientRect(), c = document.getElementById("m-reviews").getBoundingClientRect(), m = document.getElementById("m-priority").getBoundingClientRect()
+    const between = c.left >= l.right ? c.left - l.right : l.left - c.right, toMail = c.left >= m.right ? c.left - m.right : m.left - c.right
+    return [Math.round(between), Math.round(toMail)] })()`)
+  check("the two lines give up only the room the review number takes", gap[0] >= 0 && gap[0] <= 10 && gap[1] >= 4 && gap[1] <= 12, JSON.stringify(gap))
+  check("with no Triage visit remembered, the mail badge shows nothing new", (await call(`document.getElementById("v-priority").hidden`)) && hits.seen.every((v) => v === null), JSON.stringify(hits.seen.slice(-3)))
+  await main.webContents.executeJavaScript(`localStorage.setItem("offerpath:triage-seen:ws-alpha:ann","41")`)
+  mini.refresh?.()
+  check("Mini sends the main window's own Triage 'last seen' mark", !!(await until(() => hits.seen.includes("41"))), JSON.stringify(hits.seen.slice(-3)))
+  check("the mail badge is Triage's red new count", !!(await until(async () => (await text("v-priority")) === "2" && !(await call(`document.getElementById("v-priority").hidden`)))), await text("v-priority"))
   check("capsule has its designed size", b.width === 332 && b.height === 80, JSON.stringify(b))
   check("it docks flush against the nearer side of the screen", flush(b), JSON.stringify({ b, area }))
   check("the page knows which edge it is docked to", ["left", "right"].includes(await call(`document.getElementById("shell").dataset.dock`)))

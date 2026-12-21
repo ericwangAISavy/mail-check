@@ -2,6 +2,13 @@
 
 Generated from releases.json. Use tools/release.py to add a release.
 
+## 4.24.0 — 2026-12-21
+
+Mini shows screenshots to review and Triage's new count
+
+- OfferPath Mini shows how many application screenshots are waiting for review in Job Sourcing, as a number beside the mail button and as a row in Overview.
+- Mini's mail badge now shows Triage's red new count (queue mail that arrived since you last looked at Triage), instead of the last 24 hours. The desktop app is 1.5.0.
+
 ## 4.23.0 — 2026-12-20
 
 Download the desktop app from Settings

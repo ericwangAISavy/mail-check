@@ -13,7 +13,7 @@ const base = (over = {}) => ({
   generated_at: iso(0),
   applications: { today: 184, unassigned: 0, day: "2026-12-20", timezone: "America/Chicago",
     bidders: people(["Daniel", "Darah2", "EW", "Jay", "Nani", "Nifemi", "Sam", "Solos"], [42, 35, 31, 26, 21, 15, 9, 5]) },
-  priority: { total: 212, recent: 5, urgent: 0, waiting: 0, items: [
+  priority: { total: 212, recent: 5, new: 3, urgent: 0, waiting: 0, items: [
     { pk: 1, category: "interview_invite", label: "Interview invite", tier: "act", account: "daniel@work", received: iso(-25), fresh: true },
     { pk: 2, category: "assessment", label: "Assessment", tier: "act", account: "jay@work", received: iso(-130), fresh: true },
     { pk: 3, category: "info_request", label: "Needs a reply", tier: "reply", account: "nani@work", received: iso(-60 * 30), fresh: false },
@@ -22,12 +22,15 @@ const base = (over = {}) => ({
     { id: 11, start: iso(23), end: iso(83), status: "Scheduled", stage: "Phone Screen", platform: "Zoom", can_join: true, needs_review: false, company: "Northwind Labs", role: "Senior Engineer" },
     { id: 12, start: iso(60 * 26), end: iso(60 * 27), status: "Rescheduled", stage: "Technical Interview", platform: "Teams", can_join: true, needs_review: false, company: "Contoso", role: "Backend Developer" },
     { id: 13, start: iso(60 * 75), end: iso(60 * 76), status: "Scheduled", stage: "Onsite", platform: "", can_join: false, needs_review: true, company: "Fabrikam", role: "Staff Engineer" } ],
+  reviews: { screenshots: 6 },
   sync: { running: false, ok: true, message: "", updated_at: iso(-1), auto: true, interval_minutes: 5, next_in: 120 }, ...over })
 const state = (data, extra = {}, settings = {}) => ({ data, session: "ok", fetchedAt: Date.now(), error: false, settings: { compact: false, privacy: false, showSubjects: false, pinPanel: false, ...settings }, ...extra })
 
 const scenarios = {
   "01-standard": { s: state(base()) },
   "02-compact": { s: state(base(), {}, { compact: true }) },
+  "34-no-reviews": { s: state(base({ reviews: { screenshots: 0 } })) },
+  "35-many-reviews-left": { s: state(base({ reviews: { screenshots: 128 } })), dock: "left" },
   "03-apps": { s: state(base()), view: "apps" },
   "04-priority": { s: state(base({ priority: { ...base().priority, urgent: 2 } })), click: "m-priority" },
   "05-interviews": { s: state(base()), click: "m-interviews" },

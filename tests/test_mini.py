@@ -1,4 +1,5 @@
 """OfferPath Mini reads the same numbers the main app shows, and changes nothing."""
+import sqlite3
 from datetime import datetime, timedelta, timezone
 from unittest import TestCase
 from tests import test_frontend_api as fixtures
@@ -54,6 +55,25 @@ class MiniTests(TestCase):
         self.assertEqual(data["total"], 6)
         self.assertEqual(data["recent"], 1)
         self.assertEqual(data["urgent"], 1)
+
+    def test_new_counts_queue_mail_after_what_triage_last_showed_like_the_sidebar_badge(self):
+        seen = self.message("before", "interview_invite", self.now - timedelta(hours=3))
+        self.message("after1", "offer", self.now - timedelta(hours=1))
+        self.message("after2", "recruiter_outreach", self.now - timedelta(minutes=5))
+        self.message("ordinary", "job_alert", self.now - timedelta(minutes=4))
+        self.assertIsNone(mini.summary(self.conn, now=self.now)["priority"]["new"])
+        self.assertEqual(mini.summary(self.conn, now=self.now, seen=seen)["priority"]["new"], 2)
+        reply = self.client.get(f"/api/mini/summary?seen={seen}").json()["priority"]["new"]
+        self.assertEqual(reply, self.client.get(f"/api/queue-counts?seen={seen}").json()["new"])
+
+    def test_screenshot_reviews_match_job_sourcing(self):
+        reviews = mini.summary(self.conn, now=self.now)["reviews"]["screenshots"]
+        try:
+            from mailcheck import application_confirmation
+            expected = application_confirmation.pending_review_counts(self.conn)["total"]
+        except (ImportError, sqlite3.OperationalError):
+            expected = None  # this build or database has no screenshot review
+        self.assertEqual(reviews, expected)
 
     def test_mail_without_a_date_does_not_break_the_summary(self):
         # Real mailboxes contain messages with no Date header; they fall back to when they were classified.

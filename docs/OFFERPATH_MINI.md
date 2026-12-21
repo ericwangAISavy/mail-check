@@ -14,7 +14,8 @@ Segoe UI Variable, and every metric at Pebble's 0.8 UI scale. It is dark only, l
 | --- | --- |
 | Ring disc with today's progress | Applications today in the centre; the arc fills toward the next automatic mail check (cyan → blue → lavender sweep, bright tip), and spins while a check runs |
 | Title and cyan "3:00 PM · in 15 min" | The next interview and when it is ("9:12 AM · in 12 min", "Tomorrow · 4:00 AM", "Live now · ends in 40 min") |
-| Outlined round button | Priority inbox, with the count of new mail as a badge (lavender while an offer, interview or assessment is unacknowledged) |
+| Lavender number beside it | Application screenshots waiting for review in Job Sourcing; a status, not a button, hidden at zero |
+| Outlined round button | Priority inbox, with Triage's red "new" count as a badge (lavender while an offer, interview or assessment is unacknowledged) |
 | Filled cyan round button | Overview |
 | "Today ⌄" view menu on the list card | Switches the card between Overview, Applications, Priority inbox and Interviews; *Options…* opens the full menu |
 | Grouped rows with coloured dots, the current row lifted with a cyan bar | Interviews grouped by day, priority mail by what it asks, overview by area; the row that matters now is lifted |
@@ -26,7 +27,8 @@ Segoe UI Variable, and every metric at Pebble's 0.8 UI scale. It is dark only, l
 | Element | Value | Source of truth |
 | --- | --- | --- |
 | Ring | Checked applications today (Chicago day), total and per bidder in the Applications view | `payments.checked_today` / `completed_account_counts`, the same count as the header and Weekly Work Progress |
-| Priority badge | Actionable mail that arrived in the last 24 h and is not yet handled | `db.triage_counts` / `db.query_triaged`, Triage's own queue. The older backlog is shown as context ("N older"), never as the number |
+| Priority badge | The sidebar's red Triage badge: actionable queue mail stored after the newest message last on screen in Triage. Mini reads that mark from the main window (`offerpath:triage-seen:<workspace>:<user>` in localStorage) and sends it as `seen`; with no mark there is nothing new | `db.triage_counts(after_pk=seen)`, the same count as `/api/queue-counts`. The queue total is context ("N in queue"), never the number |
+| Screenshots to review | Latest screenshot per job link still pending an admin decision | `application_confirmation.pending_review_counts`, the count behind Job Sourcing's "Screenshots to review" |
 | Two lines | Live interview, else the soonest upcoming (next 7 days) | `interviews.list_events`, cancelled and finished events excluded |
 | Ring arc | Progress toward the next automatic mail check | the server's own schedule (`sync.next_in`, `interval_minutes`). No arc when auto-check is off |
 | Badge on the ring | Mail sync health (hidden while healthy) | the `/api/status` job state and last collection time |

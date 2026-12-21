@@ -141,6 +141,7 @@ function createMini({ appUrl, settingsFile, getMainWindow, showMain, quit, iconP
   /* ----- data ----- */
   // The gateway only answers /api calls that name the signed-in workspace, exactly as the web
   // app does. Ask who is signed in first (public endpoint, same cookie), then send that id.
+  // `pathname` may be a function of the signed-in identity (it can be async).
   async function authed(pathname, init = {}) {
     const base = { credentials: "include", cache: "no-store", signal: AbortSignal.timeout(10000) }
     const who = await session.defaultSession.fetch(`${origin}/api/auth/session`, { ...base, headers: { Accept: "application/json" } })
@@ -150,19 +151,41 @@ function createMini({ appUrl, settingsFile, getMainWindow, showMain, quit, iconP
     if (!identity || !identity.role) return { status: 401 }
     if (identity.role !== "admin") return { status: 403 }
     const headers = { Accept: "application/json", ...(identity.workspace_id ? { "X-OfferPath-Workspace": identity.workspace_id } : {}) }
-    return { res: await session.defaultSession.fetch(`${origin}${pathname}`, { ...base, ...init, headers }) }
+    const path = typeof pathname === "function" ? await pathname(identity) : pathname
+    return { res: await session.defaultSession.fetch(`${origin}${path}`, { ...base, ...init, headers }) }
+  }
+
+  // Triage's red "new" badge counts queue mail that arrived after the newest message this person
+  // last had on screen in Triage. The web app keeps that mark in this origin's localStorage, under
+  // the same key it uses itself (App.tsx `seenKey`), so Mini asks the main window for it rather
+  // than keeping a second, disagreeing mark. No main window, or no mark yet: no "new" count.
+  async function triageSeen(identity) {
+    const main = getMainWindow && getMainWindow()
+    if (!main || main.isDestroyed() || !main.webContents.getURL().startsWith(origin)) return null
+    const key = `offerpath:triage-seen:${identity.workspace_id || "default"}:${identity.username || ""}`
+    try {
+      const value = await Promise.race([
+        main.webContents.executeJavaScript(`(function(k){try{return localStorage.getItem(k)}catch(e){return null}})(${JSON.stringify(key)})`),
+        new Promise((resolve) => setTimeout(resolve, 1500, null)),
+      ])
+      return typeof value === "string" && /^\d{1,15}$/.test(value) ? Number(value) : null
+    } catch { return null }
   }
 
   async function pollNow() {
     if (!settings.enabled || !wantVisible() || polling) { if (polling) pendingAgain = true; return }
     polling = true
     const mine = epoch, ticket = ++seq
-    const query = `details=${!settings.privacy}&subjects=${settings.showSubjects && !settings.privacy}`
+    const base = `details=${!settings.privacy}&subjects=${settings.showSubjects && !settings.privacy}`
+    const summary = async (identity) => {
+      const seen = await triageSeen(identity)
+      return `/api/mini/summary?${base}${seen == null ? "" : `&seen=${seen}`}`
+    }
     let next
     try {
-      let { res, status } = await authed(`/api/mini/summary?${query}`)
+      let { res, status } = await authed(summary)
       // The workspace changed between "who is signed in" and the summary: ask again once.
-      if (res && res.status === 409) ({ res, status } = await authed(`/api/mini/summary?${query}`))
+      if (res && res.status === 409) ({ res, status } = await authed(summary))
       if (status === 401 || (res && res.status === 401)) next = { data: null, session: "signed-out", error: false, fetchedAt: Date.now() }
       else if (status === 403 || res.status === 403) next = { data: null, session: "forbidden", error: false, fetchedAt: Date.now() }
       else if (res.ok) next = { data: await res.json(), session: "ok", error: false, fetchedAt: Date.now() }

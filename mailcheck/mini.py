@@ -3,10 +3,12 @@
 Every number here comes from the function the full application already uses for
 it, so Mini and the main window cannot disagree: today's applications from
 ``payments`` (the Chicago-day count behind Weekly Work Progress), the queue from
-``db.triage_counts`` (the Triage count), interviews from ``interviews.list_events``
-(the Interviews calendar). Nothing here marks mail read, completed or seen.
+``db.triage_counts`` (the Triage count, and its "new" badge when the caller says which message it last saw),
+screenshots waiting for review from the same count as Job Sourcing's "Screenshots to review",
+interviews from ``interviews.list_events`` (the Interviews calendar). Nothing here marks mail read, completed or seen.
 """
 from __future__ import annotations
+import sqlite3
 from datetime import datetime, timedelta, timezone
 from . import db, interviews, payments
 from .taxonomy import CATEGORIES, is_queue_category, label_of, tier_of
@@ -54,11 +56,22 @@ def applications(conn) -> dict:
             "day": day, "timezone": payments.ZONE.key, "bidders": people}
 
 
-def priority(conn, *, now: datetime, subjects: bool) -> dict:
-    """The Triage queue, the way Triage counts it, plus what is new and urgent."""
+def _actionable(conn, since: str, **scope) -> int:
+    """Triage's queue count: unclassified mail may turn out to be ordinary, so it never counts."""
+    counts, summary = db.triage_counts(conn, since_iso=since, handled=False, **scope)
+    return max(0, summary["actionable"] - counts.get("unclassified", 0))
+
+
+def priority(conn, *, now: datetime, subjects: bool, seen: int | None = None) -> dict:
+    """The Triage queue, the way Triage counts it, plus what is new and urgent.
+
+    ``new`` is the sidebar's red Triage badge: queue items stored after message ``seen``, the
+    newest one this person had on screen in Triage. Without ``seen`` it is None (nothing to compare).
+    """
     since = (now - timedelta(days=QUEUE_DAYS)).isoformat()
     counts, summary = db.triage_counts(conn, since_iso=since, handled=False)
     waiting = counts.get("unclassified", 0)
+    new = _actionable(conn, since, after_pk=max(seen, 0)) if seen is not None else None
     rows = db.query_triaged(conn, categories=QUEUE_CATEGORIES, since_iso=since, handled=False, limit=500)
     recent_from = now - timedelta(hours=RECENT_HOURS)
     items, recent, urgent = [], 0, 0
@@ -74,8 +87,19 @@ def priority(conn, *, now: datetime, subjects: bool) -> dict:
             if subjects:
                 item.update(subject=row["subject"] or "(no subject)", sender=row["from_name"] or row["from_addr"] or "")
             items.append(item)
-    return {"total": max(0, summary["actionable"] - waiting), "recent": recent, "urgent": urgent,
+    return {"total": max(0, summary["actionable"] - waiting), "new": new, "recent": recent, "urgent": urgent,
             "waiting": waiting, "items": items}
+
+
+def screenshot_reviews(conn) -> int | None:
+    """Application screenshots waiting for an admin's review, as Job Sourcing counts them.
+
+    None when this build or database has no screenshot review."""
+    try:
+        from . import application_confirmation
+        return int(application_confirmation.pending_review_counts(conn)["total"])
+    except (ImportError, sqlite3.OperationalError):
+        return None
 
 
 def upcoming_interviews(conn, *, now: datetime, details: bool) -> list[dict]:
@@ -108,9 +132,12 @@ def meeting_url(conn, event_id: int) -> str | None:
     return interviews.safe_url(row["meeting_url"]) if row else None
 
 
-def summary(conn, *, now: datetime | None = None, details: bool = False, subjects: bool = False) -> dict:
-    """``details`` adds company and role to interviews; ``subjects`` adds message subjects and senders."""
+def summary(conn, *, now: datetime | None = None, details: bool = False, subjects: bool = False,
+            seen: int | None = None) -> dict:
+    """``details`` adds company and role to interviews; ``subjects`` adds message subjects and senders;
+    ``seen`` is the newest message the person last saw in Triage, for the "new" count."""
     now = now or datetime.now(timezone.utc)
     return {"generated_at": now.isoformat(), "applications": applications(conn),
-            "priority": priority(conn, now=now, subjects=subjects),
+            "priority": priority(conn, now=now, subjects=subjects, seen=seen),
+            "reviews": {"screenshots": screenshot_reviews(conn)},
             "interviews": upcoming_interviews(conn, now=now, details=details)}
