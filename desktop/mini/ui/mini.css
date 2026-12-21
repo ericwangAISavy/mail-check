@@ -25,24 +25,42 @@
   }
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
-html, body { height: 100%; overflow: hidden; background: var(--card); color: var(--foreground); font: 400 12px/1.25 var(--font); -webkit-font-smoothing: antialiased; user-select: none; cursor: default; }
+html, body { height: 100%; overflow: hidden; background: transparent; color: var(--foreground); font: 400 12px/1.25 var(--font); -webkit-font-smoothing: antialiased; user-select: none; cursor: default; }
 button { all: unset; box-sizing: border-box; cursor: pointer; }
 button:focus-visible, [tabindex]:focus-visible { outline: none; box-shadow: var(--ring); border-radius: 6px; }
 svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 .num, .value, .time { font-variant-numeric: tabular-nums; font-feature-settings: "tnum"; }
 
-.shell { position: relative; height: 100vh; display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--border); overflow: hidden; }
+/* A floating card: rounded, a faint top highlight, and a hairline edge that reads on any wallpaper. */
+.shell { position: relative; height: 100vh; display: flex; flex-direction: column; overflow: hidden; border-radius: 12px;
+  background: linear-gradient(180deg, color-mix(in srgb,var(--foreground) 4%,var(--card)) 0, var(--card) 48px);
+  border: 1px solid color-mix(in srgb,var(--foreground) 12%,var(--border));
+  box-shadow: inset 0 1px 0 color-mix(in srgb,var(--foreground) 7%,transparent); }
+[data-mode="compact"].shell, [data-mode="compact"] .shell { border-radius: 10px; }
 .shell[data-direction="up"] { flex-direction: column-reverse; }
 .bar { flex: none; height: var(--bar); width: 390px; margin-left: var(--bar-offset, 0px); display: flex; align-items: center; padding: 0 6px 0 8px; gap: 0; }
 .sep { flex: none; width: 1px; height: 22px; background: var(--border); margin: 0 2px; }
 
-.brand { position: relative; width: 44px; height: 32px; display: flex; align-items: center; justify-content: center; gap: 5px; border-radius: 6px; flex: none; }
+.brand { position: relative; width: 44px; height: 40px; display: flex; align-items: center; justify-content: center; gap: 5px; border-radius: 6px; flex: none; }
 .brand:hover { background: var(--hover); }
-.brand img { width: 24px; height: 24px; object-fit: contain; pointer-events: none; }
+.brand img { width: 22px; height: 22px; object-fit: contain; pointer-events: none; position: relative; }
+/* Ring around the logo: fills toward the next automatic mail check; spins while a check runs. */
+.brand .ring { position: absolute; left: 50%; top: 50%; width: 34px; height: 34px; margin: -17px 0 0 -17px; transform: rotate(-90deg); pointer-events: none; }
+.ring circle { fill: none; stroke-width: 2.25; }
+.ring .track { stroke: color-mix(in srgb,var(--foreground) 9%,transparent); }
+.ring .arc { stroke: var(--primary); stroke-linecap: round; stroke-dasharray: 0 100; transition: stroke-dasharray .6s ease, stroke .3s ease; }
+[data-health="stale"] .arc, [data-health="offline"] .arc { stroke: var(--warning); }
+[data-health="error"] .arc, [data-health="signed-out"] .arc, [data-health="forbidden"] .arc { stroke: var(--destructive); }
+[data-health="syncing"] .ring { animation: mini-spin 1.1s linear infinite; }
+[data-health="syncing"] .arc { stroke-dasharray: 28 100 !important; }
+@keyframes mini-spin { from { transform: rotate(-90deg); } to { transform: rotate(270deg); } }
+@media (prefers-reduced-motion: reduce) { [data-health="syncing"] .ring { animation: none; } .ring .arc { transition: none; } }
+/* Status badge on the logo: shape as well as colour, edged so it reads over the ring. */
+.brand .pulse { position: absolute; right: 7px; bottom: 5px; box-shadow: 0 0 0 2px var(--card); }
 /* Sync health: shape as well as colour. Filled = healthy, ring = stale or offline, diamond = needs attention. */
 .pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--done); flex: none; }
 [data-health="syncing"] .pulse, [data-health="syncing"].pulse { background: var(--primary); }
-[data-health="stale"] .pulse, [data-health="stale"].pulse, [data-health="offline"] .pulse, [data-health="offline"].pulse { background: transparent; box-shadow: inset 0 0 0 1.5px var(--warning); }
+[data-health="stale"] .pulse, [data-health="stale"].pulse, [data-health="offline"] .pulse, [data-health="offline"].pulse { background: var(--card); box-shadow: inset 0 0 0 1.5px var(--warning), 0 0 0 2px var(--card); }
 [data-health="error"] .pulse, [data-health="error"].pulse, [data-health="signed-out"] .pulse, [data-health="signed-out"].pulse, [data-health="forbidden"] .pulse, [data-health="forbidden"].pulse { border-radius: 1.5px; transform: rotate(45deg); background: var(--destructive); }
 [data-health="loading"] .pulse, [data-health="loading"].pulse { background: var(--muted-foreground); opacity: .6; }
 
@@ -69,11 +87,13 @@ svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width:
 .icon[aria-expanded="true"] { color: var(--primary); }
 
 /* Compact: icon + number only, same order and positions. */
-[data-mode="compact"] { --bar: 36px; }
+[data-mode="compact"] { --bar: 40px; } /* a multiple of 4 so it stays exact at 125%, 150% and 175% scaling */
 [data-mode="compact"] .bar { width: 246px; }
 [data-mode="compact"] .bar { padding: 0 3px 0 4px; }
-[data-mode="compact"] .brand { width: 36px; height: 28px; }
-[data-mode="compact"] .brand img { width: 20px; height: 20px; }
+[data-mode="compact"] .brand { width: 36px; height: 30px; }
+[data-mode="compact"] .brand img { width: 17px; height: 17px; }
+[data-mode="compact"] .brand .ring { width: 27px; height: 27px; margin: -13.5px 0 0 -13.5px; }
+[data-mode="compact"] .brand .pulse { right: 5px; bottom: 3px; width: 6px; height: 6px; }
 [data-mode="compact"] .metric { height: 28px; padding: 0 5px; gap: 5px; }
 [data-mode="compact"] .metric svg { width: 14px; height: 14px; }
 [data-mode="compact"] .label, [data-mode="compact"] .sep { display: none; }
@@ -142,3 +162,14 @@ button.row:hover { background: var(--hover); }
   .metric[aria-expanded="true"] { outline: 1px solid Highlight; }
   .fill { background: Highlight; }
 }
+
+/* Bar without numbers: a plain sentence and one action, never a row of dashes. */
+.status { flex: 1 1 auto; min-width: 0; height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 4px 0 10px; }
+.status[hidden], .status-act[hidden] { display: none; }
+.status-text { flex: 1 1 auto; min-width: 0; font-size: 13px; font-weight: 500; color: var(--foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.status-act { flex: none; height: 26px; padding: 0 12px; border-radius: 6px; font-size: 12px; font-weight: 600; color: var(--primary); background: color-mix(in srgb,var(--primary) 12%,transparent); }
+.status-act:hover { background: color-mix(in srgb,var(--primary) 22%,transparent); }
+[data-unavailable="true"] .metric, [data-unavailable="true"] .metric + .sep { display: none; }
+[data-mode="compact"] .status { height: 28px; padding: 0 2px 0 6px; gap: 6px; }
+[data-mode="compact"] .status-text { font-size: 12px; }
+[data-mode="compact"] .status-act { height: 22px; padding: 0 8px; font-size: 11px; }

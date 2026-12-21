@@ -5,11 +5,11 @@
 // only asks the same signed-in session for a small read-only summary, from here
 // in the main process, so no second renderer repeats polling or holds a login.
 const path = require("node:path")
-const { BrowserWindow, Menu, Tray, nativeImage, screen, session, shell, ipcMain, powerMonitor, globalShortcut, dialog, app } = require("electron")
+const { BrowserWindow, Menu, Tray, nativeImage, screen, session, shell, ipcMain, powerMonitor, globalShortcut, dialog, app, clipboard } = require("electron")
 const settingsStore = require("./settings")
 const place = require("./placement")
 
-const SIZES = { standard: { width: 392, height: 48 }, compact: { width: 248, height: 36 } }
+const SIZES = { standard: { width: 392, height: 48 }, compact: { width: 248, height: 40 } }
 const PANEL_WIDTH = { standard: 392, compact: 360 }
 const POLL_MS = 20000, POLL_MAX_MS = 120000, STALE_MS = 15000
 const SHORTCUT = "CommandOrControl+Alt+M"
@@ -17,6 +17,16 @@ const MAX_REVIVES = 3
 
 function createMini({ appUrl, settingsFile, getMainWindow, showMain, quit, iconPath, onChange = () => {}, mainStartsVisible = false, pollMs = POLL_MS }) {
   const origin = new URL(appUrl).origin
+  const logFile = path.join(path.dirname(settingsFile), "mini.log")
+  // Tiny diagnostic trail (what failed, never message content); trimmed so it cannot grow.
+  function note(text) {
+    try {
+      const fs = require("node:fs")
+      let old = ""
+      try { old = fs.readFileSync(logFile, "utf8").split("\n").slice(-60).join("\n") } catch {}
+      fs.writeFileSync(logFile, `${old}${old && !old.endsWith("\n") ? "\n" : ""}${new Date().toISOString()} ${text}\n`)
+    } catch {}
+  }
   let settings = settingsStore.load(settingsFile)
   let win = null, tray = null
   let anchor = null // the bar's own rectangle on screen; the panel attaches to it
@@ -29,18 +39,28 @@ function createMini({ appUrl, settingsFile, getMainWindow, showMain, quit, iconP
   let mainBlocking = mainStartsVisible, blurTimer = null, revives = []
   let quitting = false
   const joined = new Map()
+  // Right after Mini is turned on it shows briefly even over a focused main window, so people see where it is.
+  let peekUntil = 0, peekTimer = null
+  const diag = { lastOk: 0, lastFailure: "", lastFailureAt: 0, lastStatus: "" }
+  function peek(ms = 8000) {
+    peekUntil = Date.now() + ms
+    clearTimeout(peekTimer)
+    peekTimer = setTimeout(() => { peekUntil = 0; applyVisibility() }, ms + 50)
+    peekTimer.unref?.()
+  }
 
   const mode = () => (settings.compact ? "compact" : "standard")
   const areas = () => screen.getAllDisplays().map((d) => d.workArea)
   const alive = () => win && !win.isDestroyed()
   const shown = () => alive() && win.isVisible()
-  const wantVisible = () => settings.enabled && !settings.hidden && !(settings.showWhen === "main-hidden" && mainBlocking)
+  const wantVisible = () => settings.enabled && !settings.hidden && (Date.now() < peekUntil || !(settings.showWhen === "main-hidden" && mainBlocking))
 
   /* ----- settings ----- */
   function update(changes) {
     const before = settings
     settings = settingsStore.sanitize({ ...settings, ...changes })
     settingsStore.save(settingsFile, settings)
+    if (settings.enabled && !settings.hidden && (!before.enabled || before.hidden)) peek()
     if (before.enabled !== settings.enabled) settings.enabled ? start() : stop()
     if (before.compact !== settings.compact) { panelHeight = 0; relayout() }
     if (before.alwaysOnTop !== settings.alwaysOnTop && alive()) win.setAlwaysOnTop(settings.alwaysOnTop, "floating")
@@ -59,7 +79,7 @@ function createMini({ appUrl, settingsFile, getMainWindow, showMain, quit, iconP
     anchor = { ...place.restore(settings.rememberPosition ? settings.position : null, size, areas()) }
     win = new BrowserWindow({
       ...anchor, show: false, frame: false, resizable: false, maximizable: false, minimizable: false, fullscreenable: false,
-      skipTaskbar: true, alwaysOnTop: settings.alwaysOnTop, focusable: true, title: "OfferPath Mini", backgroundColor: "#101216",
+      skipTaskbar: true, alwaysOnTop: settings.alwaysOnTop, focusable: true, title: "OfferPath Mini", transparent: true, backgroundColor: "#00000000",
       hasShadow: true, roundedCorners: true, useContentSize: true, thickFrame: false,
       ...(process.platform === "win32" ? { type: "toolbar" } : {}), // keeps it out of Alt+Tab
       webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: true, spellcheck: false },
@@ -109,6 +129,20 @@ function createMini({ appUrl, settingsFile, getMainWindow, showMain, quit, iconP
   }
 
   /* ----- data ----- */
+  // The gateway only answers /api calls that name the signed-in workspace, exactly as the web
+  // app does. Ask who is signed in first (public endpoint, same cookie), then send that id.
+  async function authed(pathname, init = {}) {
+    const base = { credentials: "include", cache: "no-store", signal: AbortSignal.timeout(10000) }
+    const who = await session.defaultSession.fetch(`${origin}/api/auth/session`, { ...base, headers: { Accept: "application/json" } })
+    if (who.status === 401) return { status: 401 }
+    if (!who.ok) throw new Error(`HTTP ${who.status} (session)`)
+    const identity = await who.json()
+    if (!identity || !identity.role) return { status: 401 }
+    if (identity.role !== "admin") return { status: 403 }
+    const headers = { Accept: "application/json", ...(identity.workspace_id ? { "X-OfferPath-Workspace": identity.workspace_id } : {}) }
+    return { res: await session.defaultSession.fetch(`${origin}${pathname}`, { ...base, ...init, headers }) }
+  }
+
   async function pollNow() {
     if (!settings.enabled || !wantVisible() || polling) { if (polling) pendingAgain = true; return }
     polling = true
@@ -116,19 +150,22 @@ function createMini({ appUrl, settingsFile, getMainWindow, showMain, quit, iconP
     const query = `details=${!settings.privacy}&subjects=${settings.showSubjects && !settings.privacy}`
     let next
     try {
-      const res = await session.defaultSession.fetch(`${origin}/api/mini/summary?${query}`, { headers: { Accept: "application/json" }, credentials: "include", cache: "no-store", signal: AbortSignal.timeout(10000) })
-      if (res.status === 401) next = { data: null, session: "signed-out", error: false, fetchedAt: Date.now() }
-      else if (res.status === 403) next = { data: null, session: "forbidden", error: false, fetchedAt: Date.now() }
+      let { res, status } = await authed(`/api/mini/summary?${query}`)
+      // The workspace changed between "who is signed in" and the summary: ask again once.
+      if (res && res.status === 409) ({ res, status } = await authed(`/api/mini/summary?${query}`))
+      if (status === 401 || (res && res.status === 401)) next = { data: null, session: "signed-out", error: false, fetchedAt: Date.now() }
+      else if (status === 403 || res.status === 403) next = { data: null, session: "forbidden", error: false, fetchedAt: Date.now() }
       else if (res.ok) next = { data: await res.json(), session: "ok", error: false, fetchedAt: Date.now() }
-      else throw new Error(String(res.status))
+      else throw new Error(`HTTP ${res.status}`)
       failures = 0
-    } catch { failures++; next = { error: true } }
+      diag.lastOk = Date.now(); diag.lastStatus = next.session
+    } catch (e) { failures++; next = { error: true, reason: String((e && e.message) || e).slice(0, 80) }; note(`poll failed: ${next.reason}`); diag.lastFailure = next.reason; diag.lastFailureAt = Date.now() }
     polling = false
     snapshot = { ...snapshot, refreshing: false }
     // Drop the answer if the person or workspace changed meanwhile, or a newer answer already landed.
     if (mine === epoch && ticket > applied) {
       applied = ticket
-      snapshot = next.error ? { ...snapshot, error: true } : { ...next, refreshing: false }
+      snapshot = next.error ? { ...snapshot, error: true, reason: next.reason } : { ...next, refreshing: false }
       push()
     }
     schedule()
@@ -191,12 +228,25 @@ function createMini({ appUrl, settingsFile, getMainWindow, showMain, quit, iconP
     if (last && Date.now() - last < 8000) return // one click, one meeting
     joined.set(id, Date.now())
     try {
-      const res = await session.defaultSession.fetch(`${origin}/api/mini/interviews/${id}/meeting`, { credentials: "include", cache: "no-store" })
-      if (!res.ok) return
+      const { res } = await authed(`/api/mini/interviews/${id}/meeting`)
+      if (!res || !res.ok) return
       const { url } = await res.json()
       const parsed = new URL(url)
       if (parsed.protocol === "https:" && !parsed.username && !parsed.password) await shell.openExternal(parsed.href)
     } catch { /* the meeting stays reachable from the calendar */ }
+  }
+
+  /** Plain facts for a support request: no names, mail or cookies. */
+  function diagnostics() {
+    const at = (t) => (t ? new Date(t).toISOString() : "never")
+    return [
+      `OfferPath desktop ${app.getVersion()} (Electron ${process.versions.electron}, ${process.platform} ${process.getSystemVersion?.() || ""})`,
+      `Server: ${origin}`,
+      `Mini: ${settings.enabled ? "on" : "off"}${settings.hidden ? ", hidden" : ""}, ${settings.compact ? "compact" : "standard"}, show ${settings.showWhen}`,
+      `Session: ${snapshot.session || "unknown"}; last success ${at(diag.lastOk)}`,
+      `Last failure: ${diag.lastFailure || "none"} at ${at(diag.lastFailureAt)}; consecutive failures ${failures}`,
+      `Displays: ${screen.getAllDisplays().map((d) => `${d.size.width}x${d.size.height}@${d.scaleFactor}`).join(", ")}`,
+    ].join("\n")
   }
 
   /* ----- menus & tray ----- */
@@ -218,6 +268,11 @@ function createMini({ appUrl, settingsFile, getMainWindow, showMain, quit, iconP
       flag("Remember position", "rememberPosition"),
       ...(app.isPackaged ? [flag("Start with Windows", "launchAtLogin")] : []),
       flag(`Shortcut ${SHORTCUT.replace("CommandOrControl", "Ctrl")}`, "shortcutEnabled"),
+      { type: "separator" },
+      { label: "Help", submenu: [
+        { label: "Copy diagnostics", click: () => clipboard.writeText(diagnostics()) },
+        { label: "Open diagnostic log", click: () => { note("log opened"); void shell.openPath(logFile) } },
+      ] },
       { type: "separator" },
       { label: "Turn off OfferPath Mini", click: () => update({ enabled: false }) },
       { label: "Quit OfferPath", click: quit },

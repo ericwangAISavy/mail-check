@@ -10,10 +10,15 @@
 <div class="shell" id="shell" data-panel="" data-direction="down" data-mode="standard">
   <div class="bar" id="bar" role="toolbar" aria-label="OfferPath Mini">
     <button class="brand" id="brand" type="button" data-health="loading" aria-label="Open OfferPath">
-      <img src="offerpath.png" alt="" width="24" height="24" draggable="false">
+      <svg class="ring" viewBox="0 0 36 36" aria-hidden="true"><circle class="track" cx="18" cy="18" r="16"/><circle class="arc" id="arc" cx="18" cy="18" r="16" pathLength="100"/></svg>
+      <img src="offerpath.png" alt="" width="22" height="22" draggable="false">
       <span class="pulse" id="pulse" aria-hidden="true"></span>
     </button>
     <span class="sep" aria-hidden="true"></span>
+    <div class="status" id="status" role="status" aria-live="polite" hidden>
+      <span class="status-text" id="status-text"></span>
+      <button class="status-act" id="status-act" type="button" data-act="" hidden></button>
+    </div>
     <button class="metric" id="m-apps" type="button" data-panel="apps" aria-expanded="false" aria-controls="panel">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 20V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/><rect width="20" height="14" x="2" y="6" rx="2"/></svg>
       <span class="text"><b class="value" id="v-apps">–</b><i class="label">Today</i></span>

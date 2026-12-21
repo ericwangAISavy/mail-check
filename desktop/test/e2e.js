@@ -15,12 +15,23 @@ async function until(fn, ms = 6000) { const end = Date.now() + ms; while (Date.n
 // ---- stub server: two workspaces, selected by the session cookie ----
 const hits = { summary: 0, meeting: [] }
 let slowFirst = false
+let conflictOnce = false // the next summary answers 409, as when the workspace switches mid-request
 const server = http.createServer(async (req, res) => {
   const cookie = /offerpath_session=(\w+)/.exec(req.headers.cookie || "")?.[1]
   const url = new URL(req.url, "http://x")
   if (url.pathname === "/") { res.setHeader("content-type", "text/html"); return res.end(`<!doctype html><title>OfferPath</title><script>window.__navs=[];addEventListener("popstate",()=>__navs.push(location.pathname+location.search))</script>`) }
+  // Like the real gateway: who is signed in is public, every other /api call must name the workspace.
+  const workspaceOf = (c) => (c === "alpha" || c === "slow" ? "ws-alpha" : "ws-" + c)
+  if (url.pathname === "/api/auth/session") {
+    res.setHeader("content-type", "application/json")
+    return res.end(JSON.stringify(!cookie ? { role: null } : cookie === "viewer" ? { role: "bidder", workspace_id: "ws-viewer" } : { role: "admin", workspace_id: workspaceOf(cookie) }))
+  }
+  if (url.pathname.startsWith("/api/") && cookie && req.headers["x-offerpath-workspace"] !== workspaceOf(cookie)) {
+    res.statusCode = 409; return res.end(JSON.stringify({ error: "Workspace changed. Reload before continuing." }))
+  }
   if (url.pathname === "/api/mini/summary") {
     hits.summary++
+    if (conflictOnce) { conflictOnce = false; res.statusCode = 409; return res.end("{}") }
     if (!cookie) { res.statusCode = 401; return res.end("{}") }
     if (cookie === "viewer") { res.statusCode = 403; return res.end("{}") }
     if (cookie === "slow" && slowFirst) { slowFirst = false; await wait(1500) }
@@ -62,6 +73,15 @@ app.whenReady().then(async () => {
   const b = miniWin().getContentBounds()
   check("bar has its designed size", b.width === 392 && b.height === 48, JSON.stringify(b))
   check("window is out of the taskbar and always on top", miniWin().isAlwaysOnTop())
+  mini.update({ compact: true })
+  check("compact bar has its designed size", !!(await until(() => { const c = miniWin().getContentBounds(); return c.width === 248 && c.height === 40 })), JSON.stringify(miniWin().getContentBounds()))
+  mini.update({ compact: false })
+  await until(() => miniWin().getContentBounds().height === 48)
+  conflictOnce = true
+  mini.update({ privacy: true }); mini.update({ privacy: false }) // forces fresh polls
+  await wait(1200)
+  check("a workspace switch mid-request is retried, not shown as an error", (await call(`document.getElementById("brand").dataset.health`)) !== "offline" && (await text("v-apps")) === "184" && !conflictOnce, await call(`document.getElementById("brand").dataset.health`))
+  check("the bar shows numbers, not a status sentence, when data is there", (await call(`document.getElementById("status").hidden`)) === true)
 
   // --- panel opens down, bar stays put ---
   await call(`document.getElementById("m-apps").click()`)
@@ -122,6 +142,7 @@ app.whenReady().then(async () => {
   check("switching workspace shows the new workspace's numbers", !!(await until(async () => (await text("v-apps")) === "7")), await text("v-apps"))
   await setCookie(null)
   check("sign-out clears data and never shows a zero", !!(await until(async () => (await text("v-apps")) === "–" && (await call(`document.getElementById("brand").dataset.health`)) === "signed-out")))
+  check("signed out, the bar says so in words and offers to open OfferPath", (await text("status-text")) === "Sign in to OfferPath" && (await call(`!document.getElementById("status").hidden && document.getElementById("status-act").dataset.act`)) === "home", await text("status-text"))
   await setCookie("viewer")
   check("a non-admin account is told Mini is unavailable", !!(await until(async () => (await call(`document.getElementById("brand").dataset.health`)) === "forbidden")))
   slowFirst = true

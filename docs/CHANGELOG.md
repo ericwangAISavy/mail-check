@@ -2,6 +2,15 @@
 
 Generated from releases.json. Use tools/release.py to add a release.
 
+## 4.21.2 — 2026-12-20
+
+OfferPath Mini: works with workspace sign-in, clearer status, refreshed design
+
+- OfferPath Mini now loads data through the shared workspace gateway instead of showing empty values.
+- When it has nothing to show, the bar says why in words and offers one action, such as Sign in or Retry.
+- A ring around the logo shows progress to the next automatic mail check, and the bar is now a rounded card.
+- Mini's menu has Copy diagnostics and Open diagnostic log for support.
+
 ## 4.21.1 — 2026-12-20
 
 OfferPath Mini: fix empty status for undated mail

@@ -6,7 +6,7 @@ const path = require("node:path")
 const place = require("../mini/placement")
 const out = process.argv[2] || path.join(__dirname, "shots")
 fs.mkdirSync(out, { recursive: true })
-const SIZES = { standard: { width: 392, height: 48 }, compact: { width: 248, height: 36 } }
+const SIZES = { standard: { width: 392, height: 48 }, compact: { width: 248, height: 40 } }
 const iso = (min) => new Date(Date.now() + min * 60000).toISOString()
 const people = (names, counts) => names.map((name, i) => ({ id: i + 1, name, count: counts[i] ?? 0, color: i % 7 }))
 const base = (over = {}) => ({
@@ -46,6 +46,12 @@ const scenarios = {
   "18-light-standard": { s: state(base()), theme: "light" },
   "19-light-apps": { s: state(base()), click: "m-apps", theme: "light" },
   "20-up-direction": { s: state(base()), click: "m-apps", bottom: true },
+  "21-bar-signed-out": { s: state(null, { session: "signed-out", fetchedAt: 0 }) },
+  "22-bar-server-error": { s: state(null, { error: true, reason: "HTTP 500", fetchedAt: 0 }) },
+  "23-bar-connecting": { s: state(null, { fetchedAt: 0 }) },
+  "24-bar-compact-offline": { s: state(null, { error: true, reason: "fetch failed", fetchedAt: 0 }, { compact: true }) },
+  "25-bar-syncing": { s: state(base({ sync: { ...base().sync, running: true } })) },
+  "26-light-signed-out": { s: state(null, { session: "signed-out", fetchedAt: 0 }), theme: "light" },
 }
 
 app.on("window-all-closed", () => {})
@@ -56,7 +62,7 @@ app.whenReady().then(async () => {
     const size = SIZES[compact ? "compact" : "standard"]
     const area = { x: 0, y: 0, width: 1280, height: 800 }
     const anchor = { x: 40, y: sc.bottom ? 740 : 20, ...size }
-    const win = new BrowserWindow({ ...anchor, show: true, frame: false, resizable: false, useContentSize: true, backgroundColor: "#101216",
+    const win = new BrowserWindow({ ...anchor, show: true, frame: false, resizable: false, useContentSize: true, transparent: true, backgroundColor: "#00000000",
       webPreferences: { preload: path.join(__dirname, "../mini/preload.js"), sandbox: true, contextIsolation: true } })
     const ready = new Promise((r) => ipcMain.once("mini:ready", r))
     for (let attempt = 0; attempt < 3; attempt++) { try { await win.loadFile(path.join(__dirname, "../mini/ui/index.html")); break } catch (e) { console.log("retry", e.message); await new Promise((r) => setTimeout(r, 500)) } }

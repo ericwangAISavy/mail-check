@@ -158,3 +158,29 @@ test("settings ignore unknown or mistyped values and write atomically", () => {
   assert.equal(S.load(file).enabled, true)
   assert.equal(S.load(path.join(os.tmpdir(), "does-not-exist.json")).enabled, false)
 })
+
+test("failures read as words a person can act on, never a bare status code", () => {
+  assert.equal(M.failure("HTTP 503").short, "OfferPath server error")
+  assert.equal(M.failure("HTTP 409").short, "Switching workspace…")
+  assert.equal(M.failure("The operation was aborted due to timeout").short, "OfferPath is not responding")
+  assert.equal(M.failure("fetch failed").short, "Can't reach OfferPath")
+  assert.equal(M.health({ error: true, reason: "HTTP 500" }).label, "OfferPath server error")
+  assert.doesNotMatch(M.health({ error: true, reason: "HTTP 500" }).label, /HTTP/)
+})
+
+test("with no numbers the bar states why and offers the one useful action", () => {
+  assert.deepEqual(M.barStatus(M.health({ session: "signed-out" }), false).action, "home")
+  assert.equal(M.barStatus(M.health({ error: true, reason: "fetch failed" }), false).action, "refresh")
+  assert.equal(M.barStatus(M.health({}), false).action, null)
+  const now = Date.now()
+  assert.equal(M.barStatus(M.health({ fetchedAt: now, error: true }, now), true), null, "old numbers stay visible, only dimmed")
+})
+
+test("the ring follows the server's own mail-check schedule and shows nothing without one", () => {
+  const t = 1_000_000
+  assert.equal(M.syncCycle({ auto: true, interval_minutes: 5, next_in: 300 }, t, t), 0)
+  assert.equal(M.syncCycle({ auto: true, interval_minutes: 5, next_in: 150 }, t, t), 0.5)
+  assert.equal(M.syncCycle({ auto: true, interval_minutes: 5, next_in: 60 }, t, t + 120000), 1)
+  assert.equal(M.syncCycle({ auto: false, interval_minutes: 5, next_in: 60 }, t, t), null)
+  assert.equal(M.syncCycle({ auto: true, interval_minutes: 5, next_in: null }, t, t), null)
+})

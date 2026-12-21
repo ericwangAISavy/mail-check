@@ -24,7 +24,7 @@ let lastSignature = ""
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c])
 const privacy = () => !!state.settings.privacy
 const now = () => new Date()
-const health = () => M.health({ session: state.session, fetchedAt: state.fetchedAt, error: state.error, refreshing: state.refreshing, sync: state.data && state.data.sync })
+const health = () => M.health({ session: state.session, fetchedAt: state.fetchedAt, error: state.error, reason: state.reason, refreshing: state.refreshing, sync: state.data && state.data.sync })
 const unavailable = () => !state.data || ["signed-out", "forbidden"].includes(state.session)
 
 function plural(n, word) { return `${M.formatCount(n)} ${word}${n === 1 ? "" : "s"}` }
@@ -37,10 +37,27 @@ function setTone(el, tone) { if ((el.dataset.tone || "") !== tone) el.dataset.to
 function renderBar() {
   const h = health(), data = unavailable() ? null : state.data
   $("brand").dataset.health = h.kind
-  $("brand").title = h.label + " · Open OfferPath"
+  $("brand").title = h.label + (h.hint ? `. ${h.hint}` : "") + " · Open OfferPath"
+  // Ring: how far along the wait for the next automatic mail check is, from the server's own schedule.
+  const cycle = M.syncCycle(state.data && state.data.sync, state.fetchedAt, Date.now())
+  $("arc").style.strokeDasharray = `${Math.round((cycle == null ? 0 : cycle) * 100)} 100`
+  $("brand").dataset.cycle = cycle == null ? "none" : "on"
   shell.dataset.mode = state.settings.compact ? "compact" : "standard"
   for (const el of document.querySelectorAll(".metric")) el.dataset.stale = String(["offline", "stale"].includes(h.kind))
   const apps = $("m-apps"), pri = $("m-priority"), itv = $("m-interviews")
+  // With nothing to show, say why in words and offer the one action that helps, instead of dashes.
+  const status = M.barStatus(h, !!data)
+  shell.dataset.unavailable = String(!!status)
+  $("status").hidden = !status
+  if (status) {
+    setText($("status-text"), state.settings.compact ? status.short : status.text)
+    $("status-text").title = h.hint || h.label
+    const act = $("status-act")
+    act.hidden = !status.action
+    act.dataset.act = status.action || ""
+    setText(act, status.actionLabel || "")
+    act.setAttribute("aria-label", status.action === "refresh" ? "Retry now" : "Open OfferPath")
+  }
   if (!data) {
     for (const id of ["v-apps", "v-priority", "v-interviews"]) setText($(id), "–")
     setText($("l-interviews"), "Next call")

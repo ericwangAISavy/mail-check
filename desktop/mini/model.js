@@ -91,13 +91,13 @@
   }
 
   /** Overall health: unavailable data is never shown as a zero. */
-  function health({ session, fetchedAt, error, sync, refreshing }, now = Date.now()) {
+  function health({ session, fetchedAt, error, sync, refreshing, reason }, now = Date.now()) {
     if (session === "signed-out") return { kind: "signed-out", label: "Sign in to OfferPath" }
     if (session === "forbidden") return { kind: "forbidden", label: "Not available for this account" }
-    if (!fetchedAt) return error ? { kind: "offline", label: "Can't reach OfferPath" } : { kind: "loading", label: "Connecting…" }
+    if (!fetchedAt) return error ? { kind: "offline", label: failure(reason).short, hint: failure(reason).hint } : { kind: "loading", label: "Connecting…" }
     // Just un-hidden after a while: the old data is being replaced, which is not an outage.
     if (refreshing && !error) return { kind: "syncing", label: "Updating…" }
-    if (error || now - fetchedAt > STALE_AFTER_MS) return { kind: "offline", label: "Can't reach OfferPath", stale: true }
+    if (error || now - fetchedAt > STALE_AFTER_MS) return { kind: "offline", label: error ? failure(reason).short : "Can't reach OfferPath", hint: error ? failure(reason).hint : "No answer for a while. Mini keeps retrying.", stale: true }
     if (sync && sync.ok === false) return { kind: "error", label: sync.message || "Mail check failed" }
     if (sync && sync.running) return { kind: "syncing", label: "Checking mail…" }
     if (sync && sync.auto && sync.updated_at) {
@@ -105,6 +105,37 @@
       if (age > limit) return { kind: "stale", label: `Mail last checked ${ago(sync.updated_at, now)}` }
     }
     return { kind: "ok", label: sync && sync.updated_at ? `Mail checked ${ago(sync.updated_at, now)}` : "Connected" }
+  }
+
+  /** 0..1 progress toward the next automatic mail check, or null when there is no schedule to show. */
+  function syncCycle(sync, fetchedAt, now = Date.now()) {
+    if (!sync || !sync.auto || !(sync.interval_minutes > 0) || typeof sync.next_in !== "number" || !fetchedAt) return null
+    const span = sync.interval_minutes * 60
+    const left = sync.next_in - (now - fetchedAt) / 1000
+    return Math.min(1, Math.max(0, 1 - left / span))
+  }
+
+  /** A raw failure in words a person can act on. The raw reason only goes to the diagnostic log. */
+  function failure(reason) {
+    const text = String(reason || "")
+    const code = Number((/HTTP (\d{3})/.exec(text) || [])[1])
+    if (code === 409) return { short: "Switching workspace…", hint: "OfferPath changed workspace. Mini is catching up." }
+    if (code >= 500) return { short: "OfferPath server error", hint: `The server answered ${code}. Mini keeps retrying.` }
+    if (code) return { short: "OfferPath refused the request", hint: `The server answered ${code}. Try signing in again.` }
+    if (/timeout|aborted/i.test(text)) return { short: "OfferPath is not responding", hint: "No answer within 10 seconds. Mini keeps retrying." }
+    if (/JSON|Unexpected token/i.test(text)) return { short: "Unexpected reply from OfferPath", hint: "The server sent something Mini could not read." }
+    return { short: "Can't reach OfferPath", hint: "Check your connection, or whether OfferPath is running." }
+  }
+
+  /** What the bar says in place of the numbers when it has none to show; null when numbers are shown. */
+  function barStatus(h, hasData) {
+    if (hasData && !["signed-out", "forbidden"].includes(h.kind)) return null
+    switch (h.kind) {
+      case "signed-out": return { text: "Sign in to OfferPath", short: "Sign in", action: "home", actionLabel: "Open" }
+      case "forbidden": return { text: "Mini needs an admin account", short: "Admin only", action: "home", actionLabel: "Open" }
+      case "offline": case "stale": case "error": return { text: h.label, short: "Offline", action: "refresh", actionLabel: "Retry" }
+      default: return { text: "Connecting to OfferPath…", short: "Connecting…", action: null }
+    }
   }
 
   function ago(iso, now = Date.now()) {
@@ -138,5 +169,5 @@
     return items
   }
 
-  return { STALE_AFTER_MS, formatCount, countdown, nextTick, pickInterview, bidderRows, health, ago, priorityCell, overviewItems, dayDistance }
+  return { STALE_AFTER_MS, formatCount, countdown, nextTick, pickInterview, bidderRows, health, failure, barStatus, syncCycle, ago, priorityCell, overviewItems, dayDistance }
 })
