@@ -10,6 +10,7 @@ import { Navigate, NavLink, Route, Routes, UNSAFE_DataRouterContext, useLocation
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Activity, ChevronRight, CircleHelp, LoaderCircle, Moon, PanelLeftOpen, Plus, Sun } from "lucide-react"
 import { api, request } from "@/lib/api"
+import { discovery } from "@/lib/job-discovery"
 import { parseStamp, timeAgo } from "@/lib/relative-time"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
@@ -26,6 +27,7 @@ const pageImports = {
   triage: () => import("@/pages/triage"),
   sourcing: () => import("@/pages/sourcing"),
   jobLinks: () => import("@/pages/job-links"),
+  jobDiscovery: () => import("@/pages/job-discovery"),
   dashboard: () => import("@/pages/dashboard"),
   payments: () => import("@/pages/payments"),
   interviews: () => import("@/pages/interviews"),
@@ -42,6 +44,7 @@ const LOCKED_PATHS = new Set(["/inbox", "/sourcing"])
 const routeImports: Record<string, () => Promise<unknown>> = {
   "/": pageImports.triage, "/inbox": pageImports.triage, "/sourcing": pageImports.sourcing,
   "/job-links": pageImports.jobLinks,
+  "/job-discovery": pageImports.jobDiscovery,
   "/dashboard": pageImports.dashboard, "/payments": pageImports.payments, "/interviews": pageImports.interviews,
   "/interview-processes": pageImports.interviewPipeline, "/interview-processes/legacy": pageImports.interviewProcesses, "/interview-processes/manual": pageImports.interviewPipelineManual,
   "/accounts": pageImports.accounts,
@@ -53,6 +56,7 @@ function preloadRoute(path: string) { void routeImports[path]?.().catch(() => un
 const TriagePage = lazy(pageImports.triage)
 const SourcingPage = lazy(pageImports.sourcing)
 const JobLinks = lazy(pageImports.jobLinks)
+const JobDiscoveryPage = lazy(pageImports.jobDiscovery)
 const DashboardPage = lazy(pageImports.dashboard)
 const PaymentsPage = lazy(pageImports.payments)
 const InterviewsPage = lazy(pageImports.interviews)
@@ -227,6 +231,11 @@ function Workspace({ bootstrap }: { bootstrap: Bootstrap }) {
   const admin = role === "admin"
   const canManageSettings = admin && (!session?.workspace_id || !!session.is_owner)
   const canViewJobLinks = admin && (canManageSettings || session?.job_links_access === true)
+  // Job Discovery is a separate, owner-only service behind the gateway; the gateway says whether it is enabled.
+  const discoveryOwner = admin && session?.is_owner === true
+  const discoveryFeature = useQuery({ queryKey: ["job-discovery", "feature", session?.workspace_id], queryFn: ({ signal }) => discovery.feature(signal),
+    enabled: discoveryOwner, staleTime: 5 * 60_000, retry: false })
+  const discoveryEnabled = discoveryOwner && discoveryFeature.data?.enabled === true
   // Inbox and Job sourcing hold mail content and application links; both lock for a bidder
   // whose connection is outside the United States, until it shows United States again.
   const { locked: locationLocked } = useLocationLock(!admin)
@@ -339,7 +348,7 @@ function Workspace({ bootstrap }: { bootstrap: Bootstrap }) {
       {pendingPath && <div className="route-progress" role="progressbar" aria-label="Opening page" />}
     </header>
     {mobileNav && <div className="mobile-scrim" aria-hidden="true" onClick={() => setMobileNav(false)} />}
-    <WorkspaceSidebar panelRef={mobileNavPanel} admin={admin} owner={!!session?.is_owner} canViewJobLinks={canViewJobLinks}
+    <WorkspaceSidebar panelRef={mobileNavPanel} admin={admin} owner={!!session?.is_owner} canViewJobLinks={canViewJobLinks} discoveryEnabled={discoveryEnabled}
       drawer={compactNav || mobileNav} open={mobileNav} collapsed={collapsed} pendingPath={pendingPath}
       actionable={actionable} fresh={fresh} locked={lockedPaths} badges={{ "/team-channel": pendingTeamInvites }} onNavigate={navigateSidebar} onPreload={preloadRoute}
       onToggle={toggleSidebar} onClose={() => setMobileNav(false)} />
@@ -359,6 +368,7 @@ function Workspace({ bootstrap }: { bootstrap: Bootstrap }) {
         <Route path="/interview-processes/legacy" element={admin ? <InterviewProcessesPage /> : <Navigate to="/dashboard" replace />} />
         <Route path="/sourcing" element={!admin && locationLocked ? <LocationLockout area="Job sourcing" /> : <SourcingPage />} />
         <Route path="/job-links" element={canViewJobLinks ? <JobLinks/> : admin ? <div className="page-wrap"><PageHeading title="Job links access required" description="Ask the owner to enable Job links access for your admin account."/></div> : <Navigate to="/dashboard" replace/>} />
+        <Route path="/job-discovery" element={!admin ? <Navigate to="/dashboard" replace /> : !discoveryOwner ? <div className="page-wrap"><PageHeading title="Owner access required" description="Job Discovery is available to the workspace owner only." /></div> : discoveryEnabled ? <JobDiscoveryPage /> : discoveryFeature.isPending ? <Loading /> : <div className="page-wrap"><PageHeading title="Job Discovery is not available" description="The Job Discovery service is turned off or not configured for this OfferPath installation." /></div>} />
         <Route path="/payments" element={<PaymentsPage readOnly={!admin} />} />
         <Route path="/accounts" element={admin ? <AccountsPage canManageSettings={canManageSettings} /> : <Navigate to="/dashboard" replace />} />
         <Route path="/team-channel" element={admin ? <TeamChannelPage /> : <Navigate to="/dashboard" replace />} />

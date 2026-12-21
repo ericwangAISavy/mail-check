@@ -871,6 +871,10 @@ def create_gateway(*,allowed_hosts=None,secure_cookies=False,max_workspaces=4,st
         from .realtime_routes import install as install_realtime
         install_realtime(app, store, identity_for, COOKIE)
 
+    # Job Discovery is a separate service; register its signed proxy before the worker catch-all.
+    from .discovery_proxy import install as install_discovery
+    install_discovery(app)
+
     @app.api_route('/{path:path}',methods=['GET','HEAD','POST','PUT','PATCH','DELETE','OPTIONS'])
     async def proxy(path:str,request:Request):
         import re

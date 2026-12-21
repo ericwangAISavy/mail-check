@@ -3,12 +3,12 @@ import { createPortal } from "react-dom"
 import { NavLink } from "react-router-dom"
 import {
   BarChart3, BriefcaseBusiness, CalendarDays, Inbox, Link2, Lock, Mails, PanelLeftClose,
-  PanelLeftOpen, Settings, ShieldCheck, Users, UsersRound, Workflow, X, type LucideIcon,
+  PanelLeftOpen, Radar, Settings, ShieldCheck, Users, UsersRound, Workflow, X, type LucideIcon,
 } from "lucide-react"
 import { OfferPathMark } from "./offerpath-mark"
 import ReleaseHistory from "./release-history"
 
-type Destination = { to: string; label: string; icon: LucideIcon; access?: "admin" | "bidder" | "owner" | "job-links" }
+type Destination = { to: string; label: string; icon: LucideIcon; access?: "admin" | "bidder" | "owner" | "job-links" | "discovery" }
 const groups: { id: string; label: string; destinations: Destination[] }[] = [
   { id: "workspace", label: "Workspace", destinations: [
     { to: "/", label: "Triage", icon: Inbox, access: "admin" },
@@ -22,6 +22,7 @@ const groups: { id: string; label: string; destinations: Destination[] }[] = [
   { id: "jobs", label: "Jobs", destinations: [
     { to: "/sourcing", label: "Job sourcing", icon: BriefcaseBusiness },
     { to: "/job-links", label: "Job links", icon: Link2, access: "job-links" },
+    { to: "/job-discovery", label: "Job Discovery", icon: Radar, access: "discovery" },
   ] },
   { id: "management", label: "Management", destinations: [
     { to: "/payments", label: "Bidder management", icon: UsersRound },
@@ -44,6 +45,8 @@ type SidebarProps = {
   admin: boolean
   owner: boolean
   canViewJobLinks: boolean
+  /** Job Discovery runs as a separate service; its entry appears only to the owner, while the gateway enables it. */
+  discoveryEnabled?: boolean
   drawer: boolean
   open: boolean
   collapsed: boolean
@@ -65,11 +68,11 @@ type SidebarProps = {
 const compactCount = (count: number) => count > 9999 ? "9999+" : String(count)
 
 export default function WorkspaceSidebar({
-  panelRef, admin, owner, canViewJobLinks, drawer, open, collapsed, pendingPath, actionable, fresh, locked, badges,
+  panelRef, admin, owner, canViewJobLinks, discoveryEnabled = false, drawer, open, collapsed, pendingPath, actionable, fresh, locked, badges,
   onNavigate, onPreload, onToggle, onClose,
 }: SidebarProps) {
   const rail = collapsed && !drawer
-  const access = { admin, bidder: !admin, owner: admin && owner, "job-links": canViewJobLinks }
+  const access = { admin, bidder: !admin, owner: admin && owner, "job-links": canViewJobLinks, discovery: admin && owner && discoveryEnabled }
   const labelId = useId()
   const queueId = useId()
   const queueDescription = actionable > 0

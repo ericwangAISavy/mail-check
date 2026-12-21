@@ -2,6 +2,20 @@
 
 Generated from releases.json. Use tools/release.py to add a release.
 
+## 4.25.1 — 2026-12-21
+
+Job Discovery is owner-only
+
+- Only the workspace owner can open Job Discovery. Other admins no longer see it in the sidebar, and the gateway and the Job Discovery service both refuse their requests.
+
+## 4.25.0 — 2026-12-21
+
+Job Discovery
+
+- New Job Discovery page for admins: a feed of open jobs from tracked Greenhouse and Ashby job boards, with keyword include/exclude chips, location, workplace, type, source, company and time filters (published or discovered), saved searches, and a split-view job details panel with Open application.
+- Manage sources: add boards by URL, bulk-import text or CSV, or find boards in the workspace's existing Job links, with an honest count of links that point to unsupported job sites.
+- Job Discovery runs as its own service (services/job-discovery) with its own database and sync worker. When it is stopped or not configured, only the Job Discovery page shows an unavailable state; it can be turned off with OFFERPATH_JOB_DISCOVERY=off.
+
 ## 4.24.0 — 2026-12-21
 
 Mini shows screenshots to review and Triage's new count
