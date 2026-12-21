@@ -83,6 +83,40 @@ app.whenReady().then(async () => {
   check("a workspace switch mid-request is retried, not shown as an error", (await call(`document.getElementById("brand").dataset.health`)) !== "offline" && (await text("v-apps")) === "184" && !conflictOnce, await call(`document.getElementById("brand").dataset.health`))
   check("the bar shows numbers, not a status sentence, when data is there", (await call(`document.getElementById("status").hidden`)) === true)
 
+  // --- real mouse clicks (not element.click(), which skips pointer events and capture) ---
+  const realClick = async (id) => {
+    const r = await call(`(() => { const b = document.getElementById(${JSON.stringify(id)}).getBoundingClientRect(); return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) } })()`)
+    const wc = miniWin().webContents
+    wc.sendInputEvent({ type: "mouseMove", x: r.x, y: r.y })
+    wc.sendInputEvent({ type: "mouseDown", x: r.x, y: r.y, button: "left", clickCount: 1 })
+    wc.sendInputEvent({ type: "mouseUp", x: r.x, y: r.y, button: "left", clickCount: 1 })
+    await wait(250)
+  }
+  for (const [id, panelName] of [["m-apps", "apps"], ["m-priority", "priority"], ["m-interviews", "interviews"], ["expand", "overview"]]) {
+    await realClick(id)
+    check(`a real click on ${id} opens its panel`, (await call(`document.getElementById("shell").dataset.panel`)) === panelName, await call(`document.getElementById("shell").dataset.panel`))
+    await realClick(id)
+    check(`a second real click on ${id} closes it`, !!(await until(async () => (await call(`document.getElementById("shell").dataset.panel`)) === "")))
+  }
+  await until(() => miniWin().getContentBounds().height === 48)
+  {
+    const start = miniWin().getContentBounds(), wc = miniWin().webContents
+    const p = await call(`(() => { const b = document.getElementById("v-priority").getBoundingClientRect(); return { x: Math.round(b.left + 2), y: Math.round(b.top + b.height / 2) } })()`)
+    const at = (dx) => ({ x: p.x, y: p.y, globalX: start.x + p.x + dx, globalY: start.y + p.y })
+    wc.sendInputEvent({ type: "mouseDown", ...at(0), button: "left", clickCount: 1 })
+    for (const dx of [10, 30, 60]) { wc.sendInputEvent({ type: "mouseMove", ...at(dx), button: "left", modifiers: ["leftButtonDown"] }); await wait(60) }
+    wc.sendInputEvent({ type: "mouseUp", ...at(60), button: "left", clickCount: 1 })
+    await wait(400)
+    const end = miniWin().getContentBounds()
+    check("a real drag moves the bar and does not open a panel", end.x - start.x >= 40 && (await call(`document.getElementById("shell").dataset.panel`)) === "", JSON.stringify({ start, end }))
+    // Put it back where the later checks expect it.
+    await call(`window.offerpathMini.dragStart()`); await call(`window.offerpathMini.dragMove({dx:${start.x - end.x},dy:${start.y - end.y}})`); await call(`window.offerpathMini.dragEnd()`)
+    await until(() => miniWin().getContentBounds().x === start.x)
+  }
+  const navsBeforeBrand = (await main.webContents.executeJavaScript("__navs")).length
+  await realClick("brand")
+  check("a real click on the logo opens OfferPath", !!(await until(async () => (await main.webContents.executeJavaScript("__navs")).length > navsBeforeBrand || main.isFocused())))
+
   // --- panel opens down, bar stays put ---
   await call(`document.getElementById("m-apps").click()`)
   check("panel expands the window", !!(await until(() => miniWin().getContentBounds().height > 100)))

@@ -1,5 +1,14 @@
 [
   {
+    "version": "4.21.3",
+    "date": "2026-12-20",
+    "title": "OfferPath Mini buttons and tray icon",
+    "changes": [
+      "OfferPath Mini's Today, Priority, Next call and overview buttons respond to mouse clicks again; dragging the bar still works.",
+      "The OfferPath tray icon is no longer blank in the installed desktop app, and stays sharp at every display scale."
+    ]
+  },
+  {
     "version": "4.21.2",
     "date": "2026-12-20",
     "title": "OfferPath Mini: works with workspace sign-in, clearer status, refreshed design",

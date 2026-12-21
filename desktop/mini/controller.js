@@ -280,10 +280,23 @@ function createMini({ appUrl, settingsFile, getMainWindow, showMain, quit, iconP
   }
   const refreshMenus = () => { if (tray && !tray.isDestroyed()) tray.setContextMenu(Menu.buildFromTemplate(menuTemplate())) }
 
+  // A blank tray slot is what people see if the icon file is missing, so fall back to Mini's own
+  // logo, and give Windows a sharp bitmap for every display scale instead of one stretched 16 px.
+  function trayImage() {
+    let source = nativeImage.createFromPath(iconPath)
+    if (source.isEmpty()) { note(`tray icon missing at ${iconPath}`); source = nativeImage.createFromPath(path.join(__dirname, "ui", "offerpath.png")) }
+    if (source.isEmpty()) return source
+    const image = nativeImage.createEmpty()
+    for (const scaleFactor of [1, 1.25, 1.5, 2]) {
+      const px = Math.round(16 * scaleFactor)
+      image.addRepresentation({ scaleFactor, buffer: source.resize({ width: px, height: px, quality: "best" }).toPNG() })
+    }
+    return image
+  }
+
   function makeTray() {
     if (tray) return
-    const image = nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16, quality: "best" })
-    tray = new Tray(image)
+    tray = new Tray(trayImage())
     tray.setToolTip("OfferPath")
     tray.on("click", () => open({ kind: "home" }))
     refreshMenus()

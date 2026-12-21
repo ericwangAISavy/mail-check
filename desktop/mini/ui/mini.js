@@ -261,8 +261,8 @@ document.addEventListener("contextmenu", (event) => { event.preventDefault(); ap
 let press = null, dragged = false
 $("bar").addEventListener("pointerdown", (event) => {
   if (event.button !== 0) return
-  press = { x: event.screenX, y: event.screenY, moving: false }
-  $("bar").setPointerCapture(event.pointerId)
+  // No pointer capture yet: capturing on press retargets the click to the bar, so no button would work.
+  press = { x: event.screenX, y: event.screenY, moving: false, id: event.pointerId }
 })
 $("bar").addEventListener("pointermove", (event) => {
   if (!press) return
@@ -270,13 +270,14 @@ $("bar").addEventListener("pointermove", (event) => {
   if (!press.moving) {
     if (Math.hypot(dx, dy) < 4) return
     press.moving = true; dragged = true
+    try { $("bar").setPointerCapture(press.id) } catch { /* pointer already gone */ }
     if (open) setOpen(open) // the window is just the bar while it moves, pinned or not
     api.dragStart()
   }
   api.dragMove({ dx, dy })
 })
 const finishPress = (event) => {
-  if (!press) return
+  if (!press || event.pointerId !== press.id) return
   if (press.moving) { api.dragEnd(); setTimeout(() => { dragged = false }, 0) }
   press = null
   try { $("bar").releasePointerCapture(event.pointerId) } catch { /* already released */ }

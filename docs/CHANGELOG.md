@@ -2,6 +2,13 @@
 
 Generated from releases.json. Use tools/release.py to add a release.
 
+## 4.21.3 — 2026-12-20
+
+OfferPath Mini buttons and tray icon
+
+- OfferPath Mini's Today, Priority, Next call and overview buttons respond to mouse clicks again; dragging the bar still works.
+- The OfferPath tray icon is no longer blank in the installed desktop app, and stays sharp at every display scale.
+
 ## 4.21.2 — 2026-12-20
 
 OfferPath Mini: works with workspace sign-in, clearer status, refreshed design

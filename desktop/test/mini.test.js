@@ -184,3 +184,22 @@ test("the ring follows the server's own mail-check schedule and shows nothing wi
   assert.equal(M.syncCycle({ auto: false, interval_minutes: 5, next_in: 60 }, t, t), null)
   assert.equal(M.syncCycle({ auto: true, interval_minutes: 5, next_in: null }, t, t), null)
 })
+
+test("every file the app loads at runtime is shipped in the installer", () => {
+  // A file outside build.files is missing from app.asar: the tray showed a blank square that way.
+  const pkg = require("../package.json")
+  const shipped = (rel) => pkg.build.files.some((pattern) => {
+    const re = new RegExp("^" + pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*\/\*/g, "\0").replace(/\*/g, "[^/]*").replace(/\0/g, ".*") + "$")
+    return re.test(rel)
+  })
+  const root = path.join(__dirname, "..")
+  for (const file of ["main.js", "mini/controller.js"]) {
+    const source = fs.readFileSync(path.join(root, file), "utf8")
+    for (const [, parts] of source.matchAll(/path\.join\(__dirname,\s*((?:"[^"]+",?\s*)+)\)/g)) {
+      const rel = path.posix.join(path.posix.dirname(file), ...[...parts.matchAll(/"([^"]+)"/g)].map((m) => m[1]))
+      if (!/\.(png|ico|html|js)$/.test(rel)) continue
+      assert.ok(fs.existsSync(path.join(root, rel)), `${rel} exists`)
+      assert.ok(shipped(rel), `${rel} is listed in build.files`)
+    }
+  }
+})
