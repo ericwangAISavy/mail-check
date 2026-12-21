@@ -4,41 +4,65 @@ A small floating status bar for the OfferPath desktop app, so the full window ca
 Desktop app only (Windows is the tested platform). Turn it on from **OfferPath menu → Turn on OfferPath Mini**
 (press Alt to show the menu). It is off by default so existing close/minimize/quit behaviour is unchanged.
 
+## Design
+
+Mini uses the design of Pebble, the edge-docked task capsule (`D:\WorkSpace\Pebble`, `src/ui/Theme.h`,
+`Views.cpp`, `Motion.h`): dark navy-graphite glass, cyan for time and progress, lavender for focus and attention,
+Segoe UI Variable, and every metric at Pebble's 0.8 UI scale. It is dark only, like Pebble.
+
+| Pebble | OfferPath Mini |
+| --- | --- |
+| Ring disc with today's progress | Applications today in the centre; the arc fills toward the next automatic mail check (cyan → blue → lavender sweep, bright tip), and spins while a check runs |
+| Title and cyan "3:00 PM · in 15 min" | The next interview and when it is ("9:12 AM · in 12 min", "Tomorrow · 4:00 AM", "Live now · ends in 40 min") |
+| Outlined round button | Priority inbox, with the count of new mail as a badge (lavender while an offer, interview or assessment is unacknowledged) |
+| Filled cyan round button | Overview |
+| "Today ⌄" view menu on the list card | Switches the card between Overview, Applications, Priority inbox and Interviews; *Options…* opens the full menu |
+| Grouped rows with coloured dots, the current row lifted with a cyan bar | Interviews grouped by day, priority mail by what it asks, overview by area; the row that matters now is lifted |
+| Add-task field with the voice button | *Open …* into OfferPath, the health line, and the cyan refresh button |
+| Clicking the ring tucks into an edge orb | The same: the orb shows OfferPath's mark and breathes cyan (warm once live) while an interview is close |
+
 ## What it shows
 
-| Cell | Value | Source of truth |
+| Element | Value | Source of truth |
 | --- | --- | --- |
-| Today | Checked applications today (Chicago day), total and per bidder | `payments.checked_today` / `completed_account_counts`, the same count as the header and Weekly Work Progress |
-| Priority | Actionable mail that arrived in the last 24 h and is not yet handled | `db.triage_counts` / `db.query_triaged`, Triage's own queue. The older backlog is shown as context ("N older"), never as the number |
-| Next call | Live interview, else the soonest upcoming (next 7 days) | `interviews.list_events`, cancelled and finished events excluded |
-| Ring around the logo | Progress toward the next automatic mail check; spins while a check runs | the server's own schedule (`sync.next_in`, `interval_minutes`). No ring when auto-check is off |
-| Badge on the logo | Mail sync health | the `/api/status` job state and last collection time |
+| Ring | Checked applications today (Chicago day), total and per bidder in the Applications view | `payments.checked_today` / `completed_account_counts`, the same count as the header and Weekly Work Progress |
+| Priority badge | Actionable mail that arrived in the last 24 h and is not yet handled | `db.triage_counts` / `db.query_triaged`, Triage's own queue. The older backlog is shown as context ("N older"), never as the number |
+| Two lines | Live interview, else the soonest upcoming (next 7 days) | `interviews.list_events`, cancelled and finished events excluded |
+| Ring arc | Progress toward the next automatic mail check | the server's own schedule (`sync.next_in`, `interval_minutes`). No arc when auto-check is off |
+| Badge on the ring | Mail sync health (hidden while healthy) | the `/api/status` job state and last collection time |
 
-Bars in the Today panel are each bidder's **share of the top bidder**. The app defines no per-bidder target,
-so none is implied. Bidder colours use the existing `--activity-color-N` mapping (position in the bidder roster).
+Bars in the Applications view are each bidder's **share of the top bidder**. The app defines no per-bidder target,
+so none is implied.
 
 ## States
 
-* **Normal** is quiet: no animation, stable widths (tabular numerals).
-* **Attention**: unacknowledged new offer, interview invite or assessment emails tint the Priority cell. Opening the
-  Priority panel acknowledges them *in Mini only*; no mail is marked read or handled.
-* **Time-sensitive**: interview within 60 min (accent), 15 min (amber), 5 min (red), now, live. The text changes too
-  (`23m` → `Now` → `Live`), so colour is never the only signal. A *Join* button appears in the panel within 60 min.
-* **Degraded**: failed or stale polls keep the last data, dim it and say so; the health badge changes shape
-  (filled = ok, ring = stale/offline, diamond = needs attention) and the logo ring turns amber or red.
-* **No data**: the bar replaces the numbers with a sentence and one action, never a row of dashes or a `0`:
-  *Sign in to OfferPath · Open*, *Mini needs an admin account · Open*, *OfferPath server error · Retry*,
-  *Can't reach OfferPath · Retry*, *Connecting to OfferPath…*. Compact mode uses the short form (*Sign in*, *Offline*).
-  Raw causes (HTTP codes, timeouts) go to the tooltip and the diagnostic log, not the bar.
+* **Normal** is quiet. Changing text fades through and rises into place (260 ms); the ring springs to new values.
+* **Attention**: unacknowledged new offer, interview invite or assessment emails turn the priority badge lavender.
+  Opening the Priority view acknowledges them *in Mini only*; no mail is marked read or handled.
+* **Time-sensitive**: the subline turns bold within 15 min and warm within 5 min and while live; its words change too
+  ("in 12 min" → "starting now" → "Live now"), so colour is never the only signal. A *Join* button appears on the row within 60 min.
+* **Degraded**: failed or stale polls keep the last data and say so; the health badge changes shape
+  (filled = syncing, ring = stale/offline, diamond = needs attention) and the arc turns gold or warm.
+* **No data**: the two lines say why and the filled button becomes the one action that helps (open, or retry), never a
+  row of dashes or a `0`: *Sign in to OfferPath*, *Mini needs an admin account*, *OfferPath server error*,
+  *Can't reach OfferPath*, *Connecting to OfferPath…*. The ring shows OfferPath's mark instead of a number.
+  Raw causes (HTTP codes, timeouts) go to the tooltip and the diagnostic log, not the strip.
+* **Long titles** fade out at their end (no "…") and glide into view while pointed at.
 
 ## Window behaviour
 
-A rounded card (392×48, compact 248×40; sizes are multiples of 4 so they stay exact at 125/150/175 % scaling).
-Frameless, always on top (optional), out of the taskbar and Alt+Tab, never takes focus on updates. Drag from anywhere on
-the bar (a 4 px threshold separates click from drag); it snaps to work-area edges, remembers its position, and is brought
-back onto a visible monitor when displays change (the saved position is kept until you drag it again). Panels open down,
-or up near the bottom edge, attached to the bar (bar never moves), scrolling internally when space is short. Escape or
-clicking away collapses (unless *Keep panel open* is on). Right-click or `⋯` opens the menu.
+A 56 px strip inside a 12 px transparent margin that holds the soft shadow (332×80; the orb is 68×80; with the card
+open the window is 380 wide). Sizes are multiples of 4 so they stay exact at 125/150/175 % scaling. The transparent
+margin lets clicks through to the window behind. Frameless, always on top (optional), out of the taskbar and Alt+Tab,
+never takes focus on updates.
+
+Like Pebble it docks flush against the left or right screen edge, its body running into the edge, and mirrors itself
+on the left. Drag from anywhere on the strip (a 4 px threshold separates click from drag): it lifts off the edge with
+both ends rounded, and when dropped glides (320 ms) to the nearer side and docks there. *Dock to the screen edge* off
+leaves it floating where it is dropped. It remembers its position and is brought back onto a visible monitor when
+displays change. The card unfolds from under the strip (220 ms), down, or up near the bottom edge; the docked edge and
+the strip never move, and only the list scrolls when space is short. Escape or clicking away folds it away (unless
+*Keep panel open* is on). Right-click, `⋯` on the card, or *Options…* opens the menu.
 
 ## Lifecycle
 
@@ -76,7 +100,7 @@ opens `mini.log` in the app's data folder (last ~60 failures, failure causes onl
 
 * Preferences are per computer (menu), not in the web Settings page.
 * No desktop notifications from Mini; it adds no new notification path to deduplicate.
-* Colour theme follows the OS light/dark setting, not the web app's palette.
+* Dark only, like Pebble. Pebble also retunes its glass to what is behind it; Mini does not sample the screen.
 * Interview times use this computer's time zone (the calendar's default). A different zone chosen inside the web Calendar is stored in the web page and is not visible to Mini.
 * Moving the bar between monitors of different scale can change its size on some Windows versions; it is re-fitted on the next move or display change.
 * Fullscreen-aware hiding is not implemented.

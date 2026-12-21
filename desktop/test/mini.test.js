@@ -203,3 +203,41 @@ test("every file the app loads at runtime is shipped in the installer", () => {
     }
   }
 })
+
+test("docking: flush to the nearer side edge, inside the top and bottom margins", () => {
+  const area = { x: 0, y: 0, width: 1920, height: 1040 }
+  const s = { width: 332, height: 80 }
+  assert.deepEqual(P.dock({ x: 1200, y: 300, ...s }, area), { x: 1920 - 332, y: 300, ...s })
+  assert.deepEqual(P.dock({ x: 500, y: 300, ...s }, area), { x: 0, y: 300, ...s })
+  assert.equal(P.dock({ x: 500, y: -50, ...s }, area).y, P.DOCK_MARGIN)
+  assert.equal(P.dock({ x: 500, y: 2000, ...s }, area).y, 1040 - P.DOCK_MARGIN - 80)
+  assert.equal(P.dock({ x: 100, y: 300, ...s }, area, "right").x, 1920 - 332)
+  assert.equal(P.dockSide({ x: 1920 - 332, y: 0, ...s }, area), "right")
+  assert.equal(P.dockSide({ x: 0, y: 0, ...s }, area), "left")
+  assert.equal(P.dockSide({ x: 300, y: 0, ...s }, area), "")
+})
+
+test("capsule lines read like Pebble: title, then the time and how far away it is", () => {
+  const now = at("2026-12-20T15:00:00Z"), iso = (m) => new Date(now.getTime() + m * 60000).toISOString()
+  const e = (start, end, extra = {}) => ({ id: 1, company: "Acme", start: iso(start), end: iso(end), ...extra })
+  const soon = M.interviewLines([e(12, 60)], now, Z)
+  assert.equal(soon.title, "Acme")
+  assert.equal(soon.sub, "9:12 AM · in 12 min")
+  assert.equal(soon.tone, "soon")
+  assert.equal(M.interviewLines([e(120, 180)], now, Z).sub, "11:00 AM · in 2 hr")
+  assert.equal(M.interviewLines([e(-5, 40)], now, Z).sub, "Live now · ends in 40 min")
+  assert.equal(M.interviewLines([e(-5, 40)], now, Z).tone, "urgent")
+  assert.equal(M.interviewLines([e(60 * 20, 60 * 21)], now, Z).sub, "Tomorrow · 5:00 AM")
+  assert.equal(M.interviewLines([e(12, 60)], now, Z, { privacy: true }).title, "Interview")
+  assert.equal(M.interviewLines([e(12, 60), e(20, 50, { id: 2 })], now, Z).title, "Acme +1")
+  const none = M.interviewLines([], now, Z)
+  assert.equal(none.tone, "quiet"); assert.equal(none.clock, false)
+})
+
+test("card groups: interviews by day, priority mail by what it asks", () => {
+  const now = at("2026-12-20T15:00:00Z"), iso = (m) => new Date(now.getTime() + m * 60000).toISOString()
+  const groups = M.interviewGroups([{ id: 1, start: iso(30), end: iso(60) }, { id: 2, start: iso(60 * 20), end: iso(60 * 21) }, { id: 3, start: iso(60 * 70), end: iso(60 * 71) }, { id: 4, start: iso(-90), end: iso(-30) }], now, Z)
+  assert.deepEqual(groups.map((g) => [g.title, g.tone, g.items.length]), [["Today", "cyan", 1], ["Tomorrow", "lavender", 1], ["Wednesday, Dec 23", "muted", 1]])
+  const pri = M.priorityGroups([{ tier: "act" }, { tier: "reply" }, { tier: "act" }])
+  assert.deepEqual(pri.map((g) => [g.title, g.items.length]), [["Needs action", 2], ["Needs a reply", 1]])
+})

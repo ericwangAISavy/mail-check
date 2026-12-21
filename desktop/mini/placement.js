@@ -61,6 +61,23 @@ function expandedBounds(anchor, area, panelHeight, panelWidth = anchor.width) {
   return { bounds: { x, y, width, height: anchor.height + height }, direction, panelHeight: height, barOffset: anchor.x - x }
 }
 
+const DOCK_MARGIN = 12 // kept from the top and bottom of the work area while docked
+
+/** Which side edge the bar sits flush against: "right", "left" or "" (floating). */
+function dockSide(rect, area) {
+  if (right(rect) >= right(area) - 1) return "right"
+  if (rect.x <= area.x + 1) return "left"
+  return ""
+}
+
+/** Pebble-style docking: flush against the nearer side edge, kept inside the top and bottom margins. */
+function dock(rect, area, side = "") {
+  const width = Math.min(rect.width, area.width), height = Math.min(rect.height, area.height)
+  const toRight = side ? side === "right" : rect.x + width / 2 >= area.x + area.width / 2
+  const minY = area.y + DOCK_MARGIN, maxY = bottom(area) - DOCK_MARGIN - height
+  return { x: toRight ? right(area) - width : area.x, y: maxY < minY ? minY : Math.min(Math.max(rect.y, minY), maxY), width, height }
+}
+
 /** Recover a saved position after monitors changed: keep it where it still fits, else bring it in. */
 function restore(saved, size, areas) {
   const rect = { x: saved ? saved.x : NaN, y: saved ? saved.y : NaN, ...size }
@@ -71,4 +88,4 @@ function restore(saved, size, areas) {
   return clamp(rect, pickArea(rect, areas))
 }
 
-module.exports = { SNAP, MARGIN, pickArea, clamp, snap, panelRoom, expandedBounds, restore }
+module.exports = { SNAP, MARGIN, DOCK_MARGIN, dockSide, dock, pickArea, clamp, snap, panelRoom, expandedBounds, restore }

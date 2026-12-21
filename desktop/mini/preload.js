@@ -19,4 +19,6 @@ contextBridge.exposeInMainWorld("offerpathMini", {
   join: (id) => ipcRenderer.send("mini:join", id),
   refresh: () => ipcRenderer.send("mini:refresh"),
   refreshIfStale: () => ipcRenderer.send("mini:refresh-if-stale"),
+  tuck: (tucked) => ipcRenderer.send("mini:tuck", tucked === true),
+  passThrough: (on) => ipcRenderer.send("mini:pass-through", on === true),
 })

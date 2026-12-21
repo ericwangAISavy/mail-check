@@ -2,6 +2,13 @@
 
 Generated from releases.json. Use tools/release.py to add a release.
 
+## 4.22.0 — 2026-12-20
+
+OfferPath Mini in Pebble's design
+
+- OfferPath Mini now uses Pebble's design: an edge-docked glass capsule with a ring for today's applications, the next interview in two lines, round buttons for the priority inbox and the overview, and a list card with a view menu.
+- Mini docks flush to the left or right screen edge, glides there after a drag, tucks into an edge orb when you click its ring, and lets clicks through its shadow margin.
+
 ## 4.21.3 — 2026-12-20
 
 OfferPath Mini buttons and tray icon

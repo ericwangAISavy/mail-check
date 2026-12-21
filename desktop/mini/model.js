@@ -138,6 +138,57 @@
     }
   }
 
+  /** In Pebble's words: "in 15 min", "in 2 hr". */
+  function inTime(minutes) {
+    if (minutes < 60) return `in ${Math.max(1, minutes)} min`
+    return `in ${Math.round(minutes / 60)} hr`
+  }
+
+  /**
+   * The capsule's two lines: the next interview, and when it is in the accent colour.
+   * tone: urgent (live or within 5 minutes) | soon (within 15) | normal | quiet (nothing booked).
+   */
+  function interviewLines(list, now = new Date(), zone, { privacy = false } = {}) {
+    const { primary, extra } = pickInterview(list, now)
+    if (!primary) return { title: "No interviews coming up", sub: "Next 7 days", tone: "quiet", clock: false, id: null }
+    const cd = countdown(primary, now, zone)
+    const title = (privacy ? "Interview" : primary.company || "Interview") + (extra ? ` +${extra}` : "")
+    const at = clock(new Date(primary.start), zone)
+    let sub
+    if (cd.level === "live") sub = `Live now · ends ${inTime(cd.endsInMinutes)}`
+    else if (cd.minutes <= 1) sub = `${at} · starting now`
+    else if (cd.caption === "Today" || cd.minutes < 60) sub = `${at} · ${inTime(cd.minutes)}`
+    else if (cd.caption === "Tomorrow") sub = `Tomorrow · ${at}`
+    else sub = `${weekday(new Date(primary.start), zone)} · ${at}`
+    const tone = cd.level === "live" || cd.level === "imminent" ? "urgent" : cd.level === "soon" ? "soon" : "normal"
+    return { title, sub, tone, clock: true, id: primary.id, level: cd.level, minutes: cd.minutes }
+  }
+
+  /** Interviews grouped by day, the way Pebble groups tasks by category. */
+  function interviewGroups(list, now = new Date(), zone) {
+    const groups = []
+    for (const e of (list || []).filter((x) => Date.parse(x.end) > now.getTime())) {
+      const d = dayDistance(now, new Date(e.start), zone)
+      const title = d <= 0 ? "Today" : d === 1 ? "Tomorrow" : new Intl.DateTimeFormat("en-US", { weekday: "long", month: "short", day: "numeric", timeZone: zone }).format(new Date(e.start))
+      const tone = d <= 0 ? "cyan" : d === 1 ? "lavender" : "muted"
+      let g = groups.find((x) => x.title === title)
+      if (!g) groups.push((g = { title, tone, items: [] }))
+      g.items.push(e)
+    }
+    return groups
+  }
+
+  /** Priority mail grouped by what it asks of you. Empty groups are left out. */
+  function priorityGroups(items) {
+    const act = [], reply = [], rest = []
+    for (const item of items || []) (item.tier === "act" ? act : item.tier === "reply" ? reply : rest).push(item)
+    return [
+      { title: "Needs action", tone: "lavender", items: act },
+      { title: "Needs a reply", tone: "cyan", items: reply },
+      { title: "Other", tone: "muted", items: rest },
+    ].filter((g) => g.items.length)
+  }
+
   function ago(iso, now = Date.now()) {
     const sec = Math.max(0, Math.round((now - Date.parse(iso)) / 1000))
     if (sec < 45) return "just now"
@@ -169,5 +220,5 @@
     return items
   }
 
-  return { STALE_AFTER_MS, formatCount, countdown, nextTick, pickInterview, bidderRows, health, failure, barStatus, syncCycle, ago, priorityCell, overviewItems, dayDistance }
+  return { STALE_AFTER_MS, inTime, interviewLines, interviewGroups, priorityGroups, formatCount, countdown, nextTick, pickInterview, bidderRows, health, failure, barStatus, syncCycle, ago, priorityCell, overviewItems, dayDistance }
 })

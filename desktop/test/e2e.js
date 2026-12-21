@@ -67,86 +67,98 @@ app.whenReady().then(async () => {
   const call = (js) => miniWin().webContents.executeJavaScript(js)
 
   mini.start()
+  const area = screen.getPrimaryDisplay().workArea
+  const flush = (r) => r.x === area.x || r.x + r.width === area.x + area.width
+  const panelOf = () => call(`document.getElementById("shell").dataset.panel`)
   check("Mini window appears when enabled", !!(await until(() => miniWin() && miniWin().isVisible())))
   check("shows real data from the signed-in session", !!(await until(async () => (await text("v-apps")) === "184")), await text("v-apps"))
-  check("interview inside 15 minutes reads in minutes and is marked soon", !!(await until(async () => /^\d+m$/.test(await text("v-interviews")) && (await call(`document.getElementById("m-interviews").dataset.tone`)) === "soon")))
+  check("the two lines show the next interview, its time in minutes, marked soon", !!(await until(async () => (await text("v-title")) === "Acme" && / · in \d+ min$/.test(await text("v-interviews")) && (await call(`document.getElementById("m-interviews").dataset.tone`)) === "soon")), await text("v-interviews"))
   const b = miniWin().getContentBounds()
-  check("bar has its designed size", b.width === 392 && b.height === 48, JSON.stringify(b))
+  check("capsule has its designed size", b.width === 332 && b.height === 80, JSON.stringify(b))
+  check("it docks flush against the nearer side of the screen", flush(b), JSON.stringify({ b, area }))
+  check("the page knows which edge it is docked to", ["left", "right"].includes(await call(`document.getElementById("shell").dataset.dock`)))
   check("window is out of the taskbar and always on top", miniWin().isAlwaysOnTop())
-  mini.update({ compact: true })
-  check("compact bar has its designed size", !!(await until(() => { const c = miniWin().getContentBounds(); return c.width === 248 && c.height === 40 })), JSON.stringify(miniWin().getContentBounds()))
-  mini.update({ compact: false })
-  await until(() => miniWin().getContentBounds().height === 48)
-  conflictOnce = true
-  mini.update({ privacy: true }); mini.update({ privacy: false }) // forces fresh polls
-  await wait(1200)
-  check("a workspace switch mid-request is retried, not shown as an error", (await call(`document.getElementById("brand").dataset.health`)) !== "offline" && (await text("v-apps")) === "184" && !conflictOnce, await call(`document.getElementById("brand").dataset.health`))
-  check("the bar shows numbers, not a status sentence, when data is there", (await call(`document.getElementById("status").hidden`)) === true)
 
   // --- real mouse clicks (not element.click(), which skips pointer events and capture) ---
-  const realClick = async (id) => {
-    const r = await call(`(() => { const b = document.getElementById(${JSON.stringify(id)}).getBoundingClientRect(); return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) } })()`)
+  const realClick = async (selector) => {
+    const sel = selector.startsWith("#") || selector.startsWith(".") || selector.startsWith("[") ? selector : "#" + selector
+    const r = await call(`(() => { const b = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) } })()`)
     const wc = miniWin().webContents
     wc.sendInputEvent({ type: "mouseMove", x: r.x, y: r.y })
     wc.sendInputEvent({ type: "mouseDown", x: r.x, y: r.y, button: "left", clickCount: 1 })
     wc.sendInputEvent({ type: "mouseUp", x: r.x, y: r.y, button: "left", clickCount: 1 })
     await wait(250)
   }
-  for (const [id, panelName] of [["m-apps", "apps"], ["m-priority", "priority"], ["m-interviews", "interviews"], ["expand", "overview"]]) {
+  await realClick("brand")
+  check("clicking the ring tucks Mini into an orb at the same edge", !!(await until(() => { const c = miniWin().getContentBounds(); return c.width === 68 && c.height === 80 && flush(c) })), JSON.stringify(miniWin().getContentBounds()))
+  await realClick("brand")
+  check("clicking the orb brings the capsule back", !!(await until(() => { const c = miniWin().getContentBounds(); return c.width === 332 && flush(c) })), JSON.stringify(miniWin().getContentBounds()))
+  conflictOnce = true
+  mini.update({ privacy: true }); mini.update({ privacy: false }) // forces fresh polls
+  await wait(1200)
+  check("a workspace switch mid-request is retried, not shown as an error", (await call(`document.getElementById("brand").dataset.health`)) !== "offline" && (await text("v-apps")) === "184" && !conflictOnce, await call(`document.getElementById("brand").dataset.health`))
+  check("with data the strip shows numbers, not a status sentence", (await call(`document.getElementById("shell").dataset.unavailable`)) === "false" && (await call(`document.getElementById("status-act").hidden`)) === true)
+
+  for (const [id, panelName] of [["m-priority", "priority"], ["m-interviews", "interviews"], ["expand", "overview"]]) {
     await realClick(id)
-    check(`a real click on ${id} opens its panel`, (await call(`document.getElementById("shell").dataset.panel`)) === panelName, await call(`document.getElementById("shell").dataset.panel`))
+    check(`a real click on ${id} opens its view`, (await panelOf()) === panelName, await panelOf())
     await realClick(id)
-    check(`a second real click on ${id} closes it`, !!(await until(async () => (await call(`document.getElementById("shell").dataset.panel`)) === "")))
+    check(`a second real click on ${id} closes it`, !!(await until(async () => (await panelOf()) === "")))
   }
-  await until(() => miniWin().getContentBounds().height === 48)
+  await until(() => miniWin().getContentBounds().height === 80)
+  await realClick("expand"); await wait(300)
+  await realClick("view")
+  check("the card's title opens the view menu", (await call(`!!document.querySelector(".menu")`)) === true)
+  await realClick("[data-view=apps]")
+  check("the view menu switches the card to another view", !!(await until(async () => (await panelOf()) === "apps" && (await call(`!!document.querySelector(".bidder")`)))))
+  await realClick(".foot .open")
+  check("the card's footer opens OfferPath", !!(await until(async () => (await main.webContents.executeJavaScript("__navs")).includes("/payments"))))
+  await call(`document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))`)
+  check("Escape folds the card away", !!(await until(() => miniWin().getContentBounds().height === 80)))
+
   {
     const start = miniWin().getContentBounds(), wc = miniWin().webContents
-    const p = await call(`(() => { const b = document.getElementById("v-priority").getBoundingClientRect(); return { x: Math.round(b.left + 2), y: Math.round(b.top + b.height / 2) } })()`)
+    const p = await call(`(() => { const b = document.getElementById("v-title").getBoundingClientRect(); return { x: Math.round(b.left + 2), y: Math.round(b.top + b.height / 2) } })()`)
     const at = (dx) => ({ x: p.x, y: p.y, globalX: start.x + p.x + dx, globalY: start.y + p.y })
     wc.sendInputEvent({ type: "mouseDown", ...at(0), button: "left", clickCount: 1 })
-    for (const dx of [10, 30, 60]) { wc.sendInputEvent({ type: "mouseMove", ...at(dx), button: "left", modifiers: ["leftButtonDown"] }); await wait(60) }
-    wc.sendInputEvent({ type: "mouseUp", ...at(60), button: "left", clickCount: 1 })
-    await wait(400)
-    const end = miniWin().getContentBounds()
-    check("a real drag moves the bar and does not open a panel", end.x - start.x >= 40 && (await call(`document.getElementById("shell").dataset.panel`)) === "", JSON.stringify({ start, end }))
-    // Put it back where the later checks expect it.
-    await call(`window.offerpathMini.dragStart()`); await call(`window.offerpathMini.dragMove({dx:${start.x - end.x},dy:${start.y - end.y}})`); await call(`window.offerpathMini.dragEnd()`)
-    await until(() => miniWin().getContentBounds().x === start.x)
+    for (const dx of [10, 30, 60]) { wc.sendInputEvent({ type: "mouseMove", ...at(dx * (start.x === area.x ? 1 : -1)), button: "left", modifiers: ["leftButtonDown"] }); await wait(60) }
+    const mid = miniWin().getContentBounds(), lifted = await call(`document.getElementById("shell").dataset.dock`)
+    wc.sendInputEvent({ type: "mouseUp", ...at(60 * (start.x === area.x ? 1 : -1)), button: "left", clickCount: 1 })
+    check("a real drag lifts the capsule off the edge and moves it", Math.abs(mid.x - start.x) >= 40 && lifted === "" && (await panelOf()) === "", JSON.stringify({ start, mid, lifted }))
+    check("dropped, it glides back and docks to the edge", !!(await until(() => { const c = miniWin().getContentBounds(); return c.x === start.x && c.y === start.y })), JSON.stringify(miniWin().getContentBounds()))
   }
-  const navsBeforeBrand = (await main.webContents.executeJavaScript("__navs")).length
-  await realClick("brand")
-  check("a real click on the logo opens OfferPath", !!(await until(async () => (await main.webContents.executeJavaScript("__navs")).length > navsBeforeBrand || main.isFocused())))
 
-  // --- panel opens down, bar stays put ---
-  await call(`document.getElementById("m-apps").click()`)
-  check("panel expands the window", !!(await until(() => miniWin().getContentBounds().height > 100)))
-  const open = miniWin().getContentBounds()
-  check("bar did not move when expanding down", open.x === b.x && open.y === b.y, JSON.stringify({ b, open }))
-  await call(`document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))`)
-  check("Escape collapses to the bar", !!(await until(() => miniWin().getContentBounds().height === 48)))
-
-  // --- drag, snap, persist ---
+  // --- dock to the other side, persist ---
+  let here = miniWin().getContentBounds()
   await call(`window.offerpathMini.dragStart()`)
-  await call(`window.offerpathMini.dragMove({dx:203,dy:117})`)
+  await call(`window.offerpathMini.dragMove({dx:${here.x === area.x ? Math.round(area.width * 0.7) : -Math.round(area.width * 0.7)},dy:117})`)
   await call(`window.offerpathMini.dragEnd()`)
-  await wait(300)
+  const toRight = here.x === area.x
+  check("dropped past the middle, it docks to the other side", !!(await until(() => { const c = miniWin().getContentBounds(); return toRight ? c.x + c.width === area.x + area.width : c.x === area.x })), JSON.stringify(miniWin().getContentBounds()))
   const moved = miniWin().getContentBounds()
-  check("dragging moves the window", moved.x === 303 && moved.y === 217, JSON.stringify(moved))
-  check("position is remembered", JSON.parse(fs.readFileSync(settingsFile, "utf8")).position.x === 303)
+  check("position is remembered", !!(await until(() => JSON.parse(fs.readFileSync(settingsFile, "utf8")).position.x === moved.x)))
+  check("the page mirrors for the new side", (await call(`document.getElementById("shell").dataset.dock`)) === (toRight ? "right" : "left"))
 
-  // --- panel near the bottom opens upward and the bar stays put ---
-  const area = screen.getPrimaryDisplay().workArea
-  await call(`window.offerpathMini.dragStart()`); await call(`window.offerpathMini.dragMove({dx:${area.x + 400 - moved.x},dy:${area.y + area.height - 60 - moved.y}})`); await call(`window.offerpathMini.dragEnd()`)
-  await wait(300)
-  const low = miniWin().getContentBounds()
-  await call(`document.getElementById("m-apps").click()`)
-  await until(() => miniWin().getContentBounds().height > 100)
-  const up = miniWin().getContentBounds()
-  check("near the bottom the panel opens upward", up.y < low.y, JSON.stringify({ low, up }))
-  check("bar keeps its screen position when opening upward", up.y + up.height - 48 === low.y, JSON.stringify({ low, up }))
-  check("panel stays inside the work area", up.y >= area.y && up.y + up.height <= area.y + area.height)
+  // --- the card opens down; the docked edge and the strip's row stay put ---
+  await realClick("expand")
+  check("opening the card grows the window", !!(await until(() => miniWin().getContentBounds().height > 120)))
+  const opened1 = miniWin().getContentBounds()
+  check("the docked edge and the strip stay put when the card opens", flush(opened1) && opened1.y === moved.y && opened1.width === 380, JSON.stringify({ moved, opened1 }))
   await call(`document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))`)
-  await wait(300)
+  await until(() => miniWin().getContentBounds().height === 80)
+
+  // --- near the bottom the card opens upward ---
+  await call(`window.offerpathMini.dragStart()`); await call(`window.offerpathMini.dragMove({dx:0,dy:${area.y + area.height - 60 - moved.y}})`); await call(`window.offerpathMini.dragEnd()`)
+  await wait(600)
+  const low = miniWin().getContentBounds()
+  await realClick("expand")
+  await until(() => miniWin().getContentBounds().height > 120)
+  const up = miniWin().getContentBounds()
+  check("near the bottom the card opens upward", up.y < low.y && (await call(`document.getElementById("shell").dataset.direction`)) === "up", JSON.stringify({ low, up }))
+  check("the strip keeps its screen position when opening upward", up.y + up.height - 80 === low.y, JSON.stringify({ low, up }))
+  check("the card stays inside the work area", up.y >= area.y && up.y + up.height <= area.y + area.height)
+  await call(`document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))`)
+  await wait(400)
 
   // --- navigation: precise, validated, newest wins ---
   await call(`window.offerpathMini.open({kind:"message",id:5})`)
@@ -176,7 +188,7 @@ app.whenReady().then(async () => {
   check("switching workspace shows the new workspace's numbers", !!(await until(async () => (await text("v-apps")) === "7")), await text("v-apps"))
   await setCookie(null)
   check("sign-out clears data and never shows a zero", !!(await until(async () => (await text("v-apps")) === "–" && (await call(`document.getElementById("brand").dataset.health`)) === "signed-out")))
-  check("signed out, the bar says so in words and offers to open OfferPath", (await text("status-text")) === "Sign in to OfferPath" && (await call(`!document.getElementById("status").hidden && document.getElementById("status-act").dataset.act`)) === "home", await text("status-text"))
+  check("signed out, the strip says so in words and offers to open OfferPath", !!(await until(async () => (await text("v-title")) === "Sign in to OfferPath" && (await call(`!document.getElementById("status-act").hidden && document.getElementById("status-act").dataset.act`)) === "home")), await text("v-title"))
   await setCookie("viewer")
   check("a non-admin account is told Mini is unavailable", !!(await until(async () => (await call(`document.getElementById("brand").dataset.health`)) === "forbidden")))
   slowFirst = true

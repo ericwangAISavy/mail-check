@@ -5,12 +5,16 @@
 // only asks the same signed-in session for a small read-only summary, from here
 // in the main process, so no second renderer repeats polling or holds a login.
 const path = require("node:path")
-const { BrowserWindow, Menu, Tray, nativeImage, screen, session, shell, ipcMain, powerMonitor, globalShortcut, dialog, app, clipboard } = require("electron")
+const { BrowserWindow, Menu, Tray, nativeImage, screen, session, shell, ipcMain, powerMonitor, globalShortcut, dialog, app, clipboard, systemPreferences } = require("electron")
 const settingsStore = require("./settings")
 const place = require("./placement")
 
-const SIZES = { standard: { width: 392, height: 48 }, compact: { width: 248, height: 40 } }
-const PANEL_WIDTH = { standard: 392, compact: 360 }
+// Pebble's capsule at its 0.8 UI scale: a 56 px strip (the ring's diameter) inside a 12 px transparent
+// margin that holds the soft shadow. Compact is Pebble's orb, tucked into the edge. Every size is a
+// multiple of 4 so it lands on whole device pixels at 125-200% scaling.
+const SIZES = { standard: { width: 332, height: 80 }, compact: { width: 68, height: 80 } }
+const PANEL_WIDTH = { standard: 380, compact: 380 }
+const GLIDE_MS = 320 // Pebble's dock time: sliding to the screen edge after a drag
 const POLL_MS = 20000, POLL_MAX_MS = 120000, STALE_MS = 15000
 const SHORTCUT = "CommandOrControl+Alt+M"
 const MAX_REVIVES = 3
@@ -31,7 +35,8 @@ function createMini({ appUrl, settingsFile, getMainWindow, showMain, quit, iconP
   let win = null, tray = null
   let anchor = null // the bar's own rectangle on screen; the panel attaches to it
   let panelHeight = 0, direction = "down", barOffset = 0
-  let drag = null
+  let drag = null, side = "right", glideTimer = null
+  const reducedMotion = () => { try { return !!systemPreferences.getAnimationSettings().prefersReducedMotion } catch { return false } }
   let epoch = 0, seq = 0, applied = 0 // guards against stale or out-of-order responses
   let snapshot = { data: null, session: "loading", fetchedAt: 0, error: false, refreshing: false }
   const sessionCookies = new Map() // name -> value of the sign-in cookie, to tell a real change from a refresh
@@ -77,6 +82,7 @@ function createMini({ appUrl, settingsFile, getMainWindow, showMain, quit, iconP
   function create() {
     const size = SIZES[mode()]
     anchor = { ...place.restore(settings.rememberPosition ? settings.position : null, size, areas()) }
+    if (settings.edgeSnapping) anchor = place.dock(anchor, place.pickArea(anchor, areas()), settings.rememberPosition && settings.position ? "" : "right")
     win = new BrowserWindow({
       ...anchor, show: false, frame: false, resizable: false, maximizable: false, minimizable: false, fullscreenable: false,
       skipTaskbar: true, alwaysOnTop: settings.alwaysOnTop, focusable: true, title: "OfferPath Mini", transparent: true, backgroundColor: "#00000000",
@@ -104,9 +110,13 @@ function createMini({ appUrl, settingsFile, getMainWindow, showMain, quit, iconP
   function relayout() {
     if (!alive()) return
     const size = SIZES[mode()]
+    // Changing size (tucking, untucking) keeps the bar against the edge it is docked to.
+    const before = drag ? "" : place.dockSide(anchor, place.pickArea(anchor, areas()))
+    if (before === "right" && anchor.width !== size.width) anchor = { ...anchor, x: anchor.x + anchor.width - size.width }
     anchor = { ...anchor, ...size }
     const area = place.pickArea(anchor, areas())
     anchor = { ...place.clamp(anchor, area) }
+    side = drag ? "" : place.dockSide(anchor, area)
     let bounds = anchor
     if (panelHeight > 0) {
       const e = place.expandedBounds(anchor, area, panelHeight, PANEL_WIDTH[mode()])
@@ -114,7 +124,7 @@ function createMini({ appUrl, settingsFile, getMainWindow, showMain, quit, iconP
     } else { direction = direction === "up" ? "up" : "down"; barOffset = 0; panelHeightApplied = 0 }
     // Windows can change a window's size when it crosses between displays of different scale; set both every time.
     win.setContentBounds({ x: Math.round(bounds.x), y: Math.round(bounds.y), width: bounds.width, height: bounds.height }, false)
-    win.webContents.send("mini:layout", { direction, panelHeight: panelHeightApplied, barOffset, mode: mode() })
+    win.webContents.send("mini:layout", { direction, panelHeight: panelHeightApplied, barOffset, mode: mode(), dock: side })
   }
   let panelHeightApplied = 0
 
@@ -257,14 +267,14 @@ function createMini({ appUrl, settingsFile, getMainWindow, showMain, quit, iconP
       { label: "Refresh now", click: () => { failures = 0; pollNow() }, enabled: settings.enabled },
       { type: "separator" },
       { label: "Show OfferPath Mini", type: "checkbox", checked: settings.enabled && !settings.hidden, click: (item) => (item.checked ? update({ enabled: true, hidden: false }) : update({ hidden: true })) },
-      flag("Compact", "compact"),
+      flag("Tuck into the edge", "compact"),
       flag("Always on top", "alwaysOnTop"),
       { label: "Show only when OfferPath is hidden", type: "checkbox", checked: settings.showWhen === "main-hidden", click: (item) => update({ showWhen: item.checked ? "main-hidden" : "always" }) },
       { type: "separator" },
       flag("Privacy mode (hide names)", "privacy"),
       flag("Show message subjects", "showSubjects", { enabled: !settings.privacy }),
       flag("Keep panel open when clicking away", "pinPanel"),
-      flag("Snap to screen edges", "edgeSnapping"),
+      flag("Dock to the screen edge", "edgeSnapping"),
       flag("Remember position", "rememberPosition"),
       ...(app.isPackaged ? [flag("Start with Windows", "launchAtLogin")] : []),
       flag(`Shortcut ${SHORTCUT.replace("CommandOrControl", "Ctrl")}`, "shortcutEnabled"),
@@ -343,6 +353,7 @@ function createMini({ appUrl, settingsFile, getMainWindow, showMain, quit, iconP
   function reposition() {
     if (!alive()) return
     anchor = { ...place.restore(settings.rememberPosition ? settings.position || anchor : anchor, SIZES[mode()], areas()) }
+    if (settings.edgeSnapping) anchor = place.dock(anchor, place.pickArea(anchor, areas()))
     relayout()
   }
 
@@ -359,8 +370,9 @@ function createMini({ appUrl, settingsFile, getMainWindow, showMain, quit, iconP
   })
   ipcMain.on("mini:drag-start", (event) => {
     if (!fromMini(event)) return
+    clearInterval(glideTimer)
+    drag = { origin: { x: anchor.x, y: anchor.y } } // lifted off the edge: both ends round while it moves
     panelHeight = 0; relayout()
-    drag = { origin: { x: anchor.x, y: anchor.y } }
   })
   ipcMain.on("mini:drag-move", (event, delta) => {
     if (!fromMini(event) || !drag || !delta || !Number.isFinite(delta.dx) || !Number.isFinite(delta.dy)) return
@@ -374,10 +386,27 @@ function createMini({ appUrl, settingsFile, getMainWindow, showMain, quit, iconP
     if (!fromMini(event) || !drag) return
     drag = null
     const size = SIZES[mode()]
-    anchor = place.snap({ ...anchor, ...size }, place.pickArea(anchor, areas()), settings.edgeSnapping)
-    relayout()
-    if (settings.rememberPosition) update({ position: { x: anchor.x, y: anchor.y } })
+    const area = place.pickArea(anchor, areas())
+    // Like Pebble: dropped, it glides to the nearer side edge and docks there.
+    const target = settings.edgeSnapping ? place.dock({ ...anchor, ...size }, area) : place.clamp({ ...anchor, ...size }, area)
+    const finish = () => { anchor = target; relayout(); if (settings.rememberPosition) update({ position: { x: anchor.x, y: anchor.y } }) }
+    glideTo(target, finish)
   })
+  function glideTo(target, done) {
+    clearInterval(glideTimer)
+    const from = { x: anchor.x, y: anchor.y }, start = Date.now()
+    if (reducedMotion() || (from.x === target.x && from.y === target.y)) return done()
+    glideTimer = setInterval(() => {
+      if (!alive() || drag) { clearInterval(glideTimer); return }
+      const k = Math.min(1, (Date.now() - start) / GLIDE_MS), e = 1 - Math.pow(1 - k, 3) // eased, no overshoot
+      anchor = { ...anchor, x: Math.round(from.x + (target.x - from.x) * e), y: Math.round(from.y + (target.y - from.y) * e) }
+      win.setContentBounds({ x: anchor.x, y: anchor.y, width: anchor.width, height: anchor.height }, false)
+      if (k >= 1) { clearInterval(glideTimer); done() }
+    }, 16)
+  }
+  ipcMain.on("mini:tuck", (event, tucked) => { if (fromMini(event) && typeof tucked === "boolean") update({ compact: tucked }) })
+  // The transparent margin around the capsule lets clicks through to the window behind it.
+  ipcMain.on("mini:pass-through", (event, on) => { if (fromMini(event) && typeof on === "boolean") win.setIgnoreMouseEvents(on, on ? { forward: true } : undefined) })
   ipcMain.on("mini:menu", (event, point) => {
     if (!fromMini(event)) return
     Menu.buildFromTemplate(menuTemplate()).popup({ window: win, x: Number.isFinite(point && point.x) ? Math.round(point.x) : undefined, y: Number.isFinite(point && point.y) ? Math.round(point.y) : undefined })

@@ -1,237 +1,426 @@
-// OfferPath Mini renderer. It holds no credentials and talks to nothing but the
-// main process: state arrives over IPC, actions leave as small validated requests.
+// OfferPath Mini renderer, in Pebble's design. It holds no credentials and talks to nothing but
+// the main process: state arrives over IPC, actions leave as small validated requests.
 "use strict"
 const M = window.MiniModel
 const api = window.offerpathMini
 const $ = (id) => document.getElementById(id)
-const shell = $("shell"), panel = $("panel"), inner = $("panel-inner")
+const shell = $("shell"), card = $("panel"), inner = $("panel-inner")
 const ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone
+const REDUCED = matchMedia("(prefers-reduced-motion: reduce)")
 
 const ICON = {
-  link: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>',
-  video: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/></svg>',
+  open: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>',
+  video: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m16 13 5.2 3.5a.5.5 0 0 0 .8-.4V7.9a.5.5 0 0 0-.8-.4L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/></svg>',
+  refresh: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 4v5h-5"/></svg>',
+  chev: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
+  dots: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></svg>',
 }
+const STATUS_ICON = { home: "M7 17 17 7M8 7h9v9", refresh: "M20 12a8 8 0 1 1-2.3-5.7M20 4v4.5h-4.5" }
 const CHEVRON = { down: "m6 9 6 6 6-6", up: "m18 15-6-6-6 6" }
+const VIEWS = { overview: "Overview", apps: "Applications", priority: "Priority inbox", interviews: "Interviews" }
 
-let state = { settings: {}, data: null, session: "loading", fetchedAt: 0, error: false, blurred: false }
+let state = { settings: {}, data: null, session: "loading", fetchedAt: 0, error: false }
 let open = "" // "", "overview", "apps", "priority", "interviews"
-let direction = "down"
-let bidderOrder = null // fixed while the panel is open so rows do not jump under the cursor
+let direction = "down", dock = "right"
+let menuOpen = false
+let bidderOrder = null // fixed while the card is open so rows do not jump under the cursor
 let acknowledged = 0 // urgent mail the person has already looked at (Mini only; mail is never marked read)
-let timer = 0, housekeeping = 0, opener = null
+let timer = 0, housekeeping = 0, opener = null, closing = 0, unfoldPending = false
 let lastSignature = ""
 
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c])
 const privacy = () => !!state.settings.privacy
+const compact = () => !!state.settings.compact
 const now = () => new Date()
 const health = () => M.health({ session: state.session, fetchedAt: state.fetchedAt, error: state.error, reason: state.reason, refreshing: state.refreshing, sync: state.data && state.data.sync })
 const unavailable = () => !state.data || ["signed-out", "forbidden"].includes(state.session)
+const plural = (n, word) => `${M.formatCount(n)} ${word}${n === 1 ? "" : "s"}`
 
-function plural(n, word) { return `${M.formatCount(n)} ${word}${n === 1 ? "" : "s"}` }
-function mask(text, fallback) { return privacy() ? fallback : text || fallback }
+/* ---------- text that fades through and rises into place ---------- */
+function swapText(el, text) {
+  if (el.textContent === text) return
+  const had = el.textContent !== "" && el.textContent !== "–"
+  el.textContent = text
+  if (had && !REDUCED.matches) { el.classList.remove("swap"); void el.offsetWidth; el.classList.add("swap") }
+}
+const setText = (el, text) => { if (el.textContent !== text) el.textContent = text }
 
-/* ---------- toolbar ---------- */
-function setText(el, text) { if (el.textContent !== text) el.textContent = text }
-function setTone(el, tone) { if ((el.dataset.tone || "") !== tone) el.dataset.tone = tone }
+/* ---------- the ring (Pebble's RingDisc + ProgressRing) ---------- */
+const RING = { c: 28, r: 22.4, w: 3.7, disc: 28 }
+function mix(a, b, t) {
+  const p = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16))
+  const [x, y] = [p(a), p(b)]
+  return "#" + x.map((v, i) => Math.round(v + (y[i] - v) * Math.min(1, Math.max(0, t))).toString(16).padStart(2, "0")).join("")
+}
+// Cyan at the top, through blue, to lavender, as the arc goes round.
+const sweep = (t) => (t < 0.5 ? mix("#63d7f6", "#7fa8ff", t * 2) : mix("#7fa8ff", "#b2a4ff", (t - 0.5) * 2))
+function arc(r, a0, a1) {
+  const { c } = RING, x = (a) => (c + r * Math.cos(a)).toFixed(2), y = (a) => (c + r * Math.sin(a)).toFixed(2)
+  if (a1 - a0 >= Math.PI * 2 - 0.001) return `M${c} ${c - r}A${r} ${r} 0 1 1 ${c - 0.01} ${c - r}`
+  return `M${x(a0)} ${y(a0)}A${r} ${r} 0 ${a1 - a0 > Math.PI ? 1 : 0} 1 ${x(a1)} ${y(a1)}`
+}
+let ringShown = -1, ringTarget = 0, ringFrom = 0, ringStart = 0, ringFrame = 0, ringTone = "", ringSpin = false
+function drawRing(frac) {
+  const { c, r, w, disc } = RING, top = -Math.PI / 2
+  let html = `<circle cx="${c}" cy="${c}" r="${disc}" fill="#10131d"/>` +
+    `<circle cx="${c}" cy="${c - disc * 0.32}" r="${disc * 0.66}" fill="#fff" fill-opacity=".022"/>` +
+    `<circle cx="${c}" cy="${c}" r="${disc - 0.5}" fill="none" stroke="#fff" stroke-opacity=".07" stroke-width="1"/>`
+  for (let i = 0; i < 6; i++) { const s = 0.35 + i * 0.17; html += `<path d="${arc(disc - 0.5, top - s, top + s)}" fill="none" stroke="#fff" stroke-opacity=".035" stroke-width="1"/>` }
+  html += `<circle cx="${c}" cy="${c}" r="${disc - 2.4}" fill="none" stroke="#000" stroke-opacity=".25" stroke-width="1"/>`
+  html += `<circle cx="${c}" cy="${c}" r="${r}" fill="none" stroke="#fff" stroke-opacity=".13" stroke-width="${w}"/>`
+  if (ringSpin) {
+    html += `<g class="spin"><path d="${arc(r, top, top + 0.28 * Math.PI * 2)}" fill="none" stroke="#63d7f6" stroke-width="${w}" stroke-linecap="round"/></g>`
+  } else if (frac > 0.002) {
+    const end = top + Math.min(1, frac) * Math.PI * 2
+    const solid = ringTone === "warn" ? "#e6c07a" : ringTone === "bad" ? "#e9a08f" : ""
+    html += `<path d="${arc(r, top, end)}" fill="none" stroke="${solid || sweep(frac * 0.5)}" stroke-opacity=".14" stroke-width="${w * 2.5}" stroke-linecap="round"/>`
+    const steps = Math.max(1, Math.ceil((end - top) / 0.14))
+    for (let k = 0; k < steps; k++) {
+      const s0 = top + ((end - top) * k) / steps, s1 = top + ((end - top) * (k + 1)) / steps
+      html += `<path d="${arc(r, s0, s1 + (k < steps - 1 ? 0.01 : 0))}" fill="none" stroke="${solid || sweep((s0 - top + s1 - top) / 2 / (Math.PI * 2))}" stroke-width="${w}" stroke-linecap="${k === 0 || k === steps - 1 ? "round" : "butt"}"/>`
+    }
+    if (frac < 0.995) html += `<circle cx="${(c + r * Math.cos(end)).toFixed(2)}" cy="${(c + r * Math.sin(end)).toFixed(2)}" r="${w * 0.42}" fill="#fff" fill-opacity=".9"/>`
+  }
+  $("ring-svg").innerHTML = html
+}
+function setRing(target, tone, spin) {
+  const changed = tone !== ringTone || spin !== ringSpin
+  ringTone = tone; ringSpin = spin
+  if (Math.abs(target - ringTarget) < 0.001 && ringShown >= 0 && !changed) return
+  ringFrom = ringShown < 0 || REDUCED.matches ? target : ringShown
+  ringTarget = target; ringStart = performance.now()
+  cancelAnimationFrame(ringFrame)
+  // Springs to its new value in Pebble's layout time x 1.6 (gentle start and stop, no overshoot).
+  const step = (t) => {
+    const k = Math.min(1, (t - ringStart) / 384), e = 1 - Math.pow(1 - k, 3)
+    ringShown = ringFrom + (ringTarget - ringFrom) * e
+    drawRing(ringShown)
+    if (k < 1) ringFrame = requestAnimationFrame(step)
+  }
+  if (ringFrom === target) { ringShown = target; drawRing(target) } else ringFrame = requestAnimationFrame(step)
+}
 
+/* ---------- the strip ---------- */
 function renderBar() {
   const h = health(), data = unavailable() ? null : state.data
-  $("brand").dataset.health = h.kind
-  $("brand").title = h.label + (h.hint ? `. ${h.hint}` : "") + " · Open OfferPath"
-  // Ring: how far along the wait for the next automatic mail check is, from the server's own schedule.
+  const brand = $("brand")
+  brand.dataset.health = h.kind
+  shell.dataset.health = h.kind
+  shell.dataset.mode = compact() ? "compact" : "standard"
   const cycle = M.syncCycle(state.data && state.data.sync, state.fetchedAt, Date.now())
-  $("arc").style.strokeDasharray = `${Math.round((cycle == null ? 0 : cycle) * 100)} 100`
-  $("brand").dataset.cycle = cycle == null ? "none" : "on"
-  shell.dataset.mode = state.settings.compact ? "compact" : "standard"
-  for (const el of document.querySelectorAll(".metric")) el.dataset.stale = String(["offline", "stale"].includes(h.kind))
-  const apps = $("m-apps"), pri = $("m-priority"), itv = $("m-interviews")
-  // With nothing to show, say why in words and offer the one action that helps, instead of dashes.
+  setRing(cycle == null ? 0 : cycle, ["stale", "offline"].includes(h.kind) ? "warn" : ["error", "signed-out", "forbidden"].includes(h.kind) ? "bad" : "", h.kind === "syncing")
+  brand.dataset.cycle = cycle == null ? "none" : "on"
+  swapText($("v-apps"), data ? M.formatCount(data.applications.today) : "–")
+  const appsText = data ? `${plural(data.applications.today, "application")} today. ` : ""
+  brand.setAttribute("aria-label", compact() ? `Show OfferPath Mini. ${h.label}` : `${appsText}${h.label}. Tuck into the edge`)
+  brand.title = compact() ? "Show OfferPath Mini" : `${appsText}${h.label}${h.hint ? `. ${h.hint}` : ""}`
+
+  const lines = $("m-interviews"), sub = $("sub"), act = $("status-act")
   const status = M.barStatus(h, !!data)
   shell.dataset.unavailable = String(!!status)
-  $("status").hidden = !status
+  act.hidden = !(status && status.action)
   if (status) {
-    setText($("status-text"), state.settings.compact ? status.short : status.text)
-    $("status-text").title = h.hint || h.label
-    const act = $("status-act")
-    act.hidden = !status.action
-    act.dataset.act = status.action || ""
-    setText(act, status.actionLabel || "")
-    act.setAttribute("aria-label", status.action === "refresh" ? "Retry now" : "Open OfferPath")
+    // No numbers: the two lines say why, and the filled button does the one thing that helps.
+    swapText($("v-title"), compact() ? status.short : status.text)
+    setText($("v-interviews"), h.hint || (status.action === "home" ? "Opens OfferPath to sign in" : "Mini keeps trying"))
+    sub.dataset.tone = "hint"; sub.dataset.clock = "false"
+    lines.dataset.act = status.action || ""
+    lines.title = h.hint || h.label
+    if (status.action) {
+      act.dataset.act = status.action
+      act.setAttribute("aria-label", status.action === "refresh" ? "Retry now" : "Open OfferPath")
+      act.title = status.actionLabel
+      $("status-icon").setAttribute("d", STATUS_ICON[status.action])
+    }
+    $("v-priority").hidden = true
+    delete shell.dataset.due
+  } else {
+    delete lines.dataset.act
+    const line = M.interviewLines(data.interviews, now(), ZONE, { privacy: privacy() })
+    swapText($("v-title"), line.title)
+    swapText($("v-interviews"), line.sub)
+    sub.dataset.tone = line.tone; sub.dataset.clock = String(line.clock)
+    lines.title = line.id ? `Next interview: ${line.title}, ${line.sub}` : "No interviews in the next 7 days"
+    lines.setAttribute("aria-label", `${line.title}. ${line.sub}. Show interviews`)
+    $("m-interviews").dataset.tone = line.level === "soon" ? "soon" : line.level || ""
+    const cell = M.priorityCell(data.priority, acknowledged)
+    const badge = $("v-priority")
+    badge.hidden = !cell.value
+    swapText(badge, M.formatCount(cell.value))
+    const pri = $("m-priority")
+    pri.dataset.tone = cell.attention ? "attention" : ""
+    const priText = `${cell.value} new priority email${cell.value === 1 ? "" : "s"}` + (cell.backlog ? `, ${cell.backlog} older` : "") + (cell.attention ? ". Includes an offer, interview or assessment" : "")
+    pri.setAttribute("aria-label", priText); pri.title = priText
+    if (line.tone === "urgent") shell.dataset.due = "urgent"
+    else if (line.tone === "soon" || cell.attention) shell.dataset.due = "soon"
+    else delete shell.dataset.due
   }
-  if (!data) {
-    for (const id of ["v-apps", "v-priority", "v-interviews"]) setText($(id), "–")
-    setText($("l-interviews"), "Next call")
-    for (const el of [apps, pri, itv]) { setTone(el, ""); el.title = h.label }
-    return
-  }
-  setText($("v-apps"), M.formatCount(data.applications.today))
-  apps.title = `${plural(data.applications.today, "application")} today`
-  const cell = M.priorityCell(data.priority, acknowledged)
-  setText($("v-priority"), M.formatCount(cell.value))
-  setTone(pri, cell.attention ? "attention" : "")
-  pri.title = `${cell.value} new priority email${cell.value === 1 ? "" : "s"}` + (cell.backlog ? `, ${cell.backlog} older in the queue` : "") + (cell.attention ? ". Includes an offer, interview or assessment." : "")
-  const { primary, extra } = M.pickInterview(data.interviews, now())
-  const cd = M.countdown(primary, now(), ZONE)
-  setText($("v-interviews"), cd.value)
-  setText($("l-interviews"), cd.caption)
-  setTone(itv, ["hour", "soon", "imminent", "live"].includes(cd.level) ? cd.level : "")
-  itv.title = primary ? (cd.level === "live" ? "Interview in progress" : `Next interview ${cd.caption === "Today" ? "today" : cd.caption.toLowerCase()} ${cd.value}`) + (extra ? ` (+${extra} overlapping)` : "") : "No upcoming interviews"
+  fitTitle()
   scheduleTick()
 }
+
+// A title wider than its slot fades at the end and glides into view while pointed at.
+let glide = null, glideWait = 0
+function fitTitle() {
+  const clip = document.querySelector(".title-clip"), title = $("v-title")
+  clip.classList.toggle("cut", title.scrollWidth > clip.clientWidth + 0.5)
+}
+function startGlide() {
+  const clip = document.querySelector(".title-clip"), title = $("v-title")
+  const travel = title.scrollWidth - clip.clientWidth + 2
+  if (travel <= 0 || REDUCED.matches) return
+  clearTimeout(glideWait)
+  glideWait = setTimeout(() => {
+    const move = Math.max(600, (travel / 42) * 1000), rest = 1200, total = 400 + move + rest + move + rest
+    clip.classList.add("moved")
+    glide = title.animate([
+      { transform: "translateX(0)", offset: 0 },
+      { transform: "translateX(0)", offset: 400 / total, easing: "cubic-bezier(.45,0,.55,1)" },
+      { transform: `translateX(${-travel}px)`, offset: (400 + move) / total },
+      { transform: `translateX(${-travel}px)`, offset: (400 + move + rest) / total, easing: "cubic-bezier(.45,0,.55,1)" },
+      { transform: "translateX(0)", offset: (400 + 2 * move + rest) / total },
+      { transform: "translateX(0)", offset: 1 },
+    ], { duration: total, iterations: Infinity })
+  }, 350)
+}
+function stopGlide() {
+  clearTimeout(glideWait)
+  if (!glide) return
+  const title = $("v-title"), current = getComputedStyle(title).transform
+  glide.cancel(); glide = null
+  document.querySelector(".title-clip").classList.remove("moved")
+  if (current && current !== "none") title.animate([{ transform: current }, { transform: "translateX(0)" }], { duration: 520, easing: "cubic-bezier(.22,.8,.26,1)" })
+}
+$("m-interviews").addEventListener("mouseenter", startGlide)
+$("m-interviews").addEventListener("mouseleave", stopGlide)
 
 function scheduleTick() {
   clearTimeout(timer)
   if (document.hidden) return
   const { primary } = M.pickInterview(state.data && state.data.interviews, now())
   const wait = M.nextTick(primary, now())
-  if (wait) timer = setTimeout(() => { renderBar(); if (open === "interviews" || open === "overview") renderPanel() }, wait)
+  if (wait) timer = setTimeout(() => { renderBar(); if (open) renderPanel() }, wait)
 }
 
-/* ---------- panels ---------- */
+/* ---------- the list card ---------- */
 const initial = (name) => (name || "?").trim().charAt(0).toUpperCase() || "?"
+const clockAt = (iso) => new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" }).format(new Date(iso))
 
+function header(view, left) {
+  return `<div class="head">
+    <button class="view" id="view" type="button" aria-haspopup="menu" aria-expanded="${menuOpen}">${esc(VIEWS[view])}${ICON.chev}</button>
+    <span class="left">${esc(left || "")}</span>
+    <button class="dots" id="more" type="button" aria-label="More options" title="More">${ICON.dots}</button></div>`
+}
+function viewMenu() {
+  if (!menuOpen) return ""
+  const item = (v) => `<button type="button" role="menuitemradio" aria-checked="${v === open}" data-view="${v}">${esc(VIEWS[v])}</button>`
+  return `<div class="menu" role="menu">${["overview", "apps", "priority", "interviews"].map(item).join("")}<hr><button type="button" role="menuitem" data-act="options">Options…</button></div>`
+}
 function banner(h) {
   if (["ok", "syncing", "loading"].includes(h.kind)) return ""
   const at = state.fetchedAt ? ` Last updated ${M.ago(new Date(state.fetchedAt).toISOString())}.` : ""
-  if (h.kind === "signed-out") return `<div class="note"><span><b>Signed out.</b> Sign in to OfferPath to see activity.</span><button data-act="home">Open</button></div>`
-  if (h.kind === "forbidden") return `<div class="note"><span><b>Not available.</b> Mini is for admin accounts.</span></div>`
   return `<div class="note"><span><b>${esc(h.label)}.</b>${esc(at)}</span><button data-act="refresh">Retry</button></div>`
 }
-
-function footer(extra) {
+function foot(label, act) {
   const h = health()
   const degraded = !["ok", "syncing", "loading"].includes(h.kind)
-  return `<div class="foot"><span class="state"><span class="pulse" data-health="${h.kind}"></span>${esc(degraded ? "Showing last known data" : h.label)}</span>${extra || ""}</div>`
+  return `<div class="foot"><button class="open" data-act="${act}">${ICON.open}<span>${esc(label)}</span></button>
+    <span class="state">${esc(degraded ? "Last known data" : h.label)}</span>
+    <button class="refresh" data-act="refresh" aria-label="Refresh now" title="Refresh now">${ICON.refresh}</button></div>`
 }
+const group = (title, tone) => `<div class="group" data-tone="${tone}">${esc(title)}</div>`
+const empty = (title, hint) => `<div class="empty"><b>${esc(title)}</b>${hint ? `<span>${esc(hint)}</span>` : ""}</div>`
 
-function appsPanel(data) {
-  const rows = M.bidderRows(data.applications.bidders, bidderOrder)
-  if (!bidderOrder) bidderOrder = rows.map((r) => r.id)
-  const lines = rows.map((r, index) => `<button class="row bidder${r.count ? "" : " zero"}" data-act="bidders" data-c="${Number(r.color) % 7}" title="${esc(mask(r.name, "Bidder"))}: ${r.count} today">
-      <span class="avatar" aria-hidden="true">${esc(privacy() ? String(index + 1) : initial(r.name))}</span>
-      <span class="who">${esc(privacy() ? `Bidder ${index + 1}` : r.name)}</span>
-      <span class="track" role="img" aria-label="${Math.round(r.share * 100)}% of the top bidder"><div class="fill" data-w="${(r.share * 100).toFixed(1)}"></div></span>
-      <span class="num">${M.formatCount(r.count)}</span></button>`).join("")
-  const unassigned = data.applications.unassigned ? `<div class="row bidder zero"><span class="avatar" aria-hidden="true">·</span><span class="who">Unassigned</span><span class="track"></span><span class="num">${M.formatCount(data.applications.unassigned)}</span></div>` : ""
-  const body = lines || unassigned ? `<div class="rows">${lines}${unassigned}</div>` : ""
-  return `<div class="head"><div><h2>Applications today</h2><div class="sub">All bidders</div></div><div><div class="big num">${M.formatCount(data.applications.today)}</div><div class="sub">Chicago time</div></div></div>
-    ${banner(health())}${data.applications.today === 0 && !lines ? '<div class="empty">No applications yet today</div>' : body || '<div class="empty">No bidders yet</div>'}
-    ${footer(`<button class="link" data-act="bidders">Bidder management ${ICON.link}</button>`)}`
-}
-
-function priorityPanel(data) {
-  const p = data.priority, h = health()
-  const rows = p.items.map((item) => {
-    const when = item.received ? M.ago(item.received) : ""
-    const subject = state.settings.showSubjects && !privacy() && item.subject ? `<div class="meta">${esc(item.sender ? `${item.sender} · ` : "")}${esc(item.subject)}</div>` : ""
-    const tone = ["interview_invite", "offer", "assessment"].includes(item.category) && item.fresh ? "attention" : item.fresh ? "info" : "quiet"
-    return `<button class="row item" data-act="message" data-id="${Number(item.pk)}" data-tone="${tone}"><span class="dot"></span>
-      <span><div class="title">${esc(item.label)}</div><div class="meta">${esc(privacy() ? "Mailbox hidden" : item.account || "")}</div>${subject}</span><span class="when">${esc(when)}</span></button>`
-  }).join("")
-  const waiting = p.waiting ? `<div class="meta waiting">${plural(p.waiting, "message")} waiting to be classified</div>` : ""
-  return `<div class="head"><div><h2>Priority inbox</h2><div class="sub">${p.recent ? `${p.recent} new in 24 hours` : "Nothing new in 24 hours"}${p.total > p.recent ? ` · ${M.formatCount(p.total - p.recent)} older` : ""}</div></div><div class="big num">${M.formatCount(p.recent)}</div></div>
-    ${banner(h)}${rows ? `<div class="rows">${rows}</div>` : '<div class="empty">You are all caught up</div>'}${waiting}
-    ${footer(`<button class="link" data-act="triage">Open Triage ${ICON.link}</button>`)}`
-}
-
-function interviewPanel(data) {
-  const list = data.interviews, h = health()
-  const { primary } = M.pickInterview(list, now())
-  const rows = list.map((e) => {
-    const cd = M.countdown(e, now(), ZONE)
-    const start = new Date(e.start)
-    const time = cd.level === "live" ? "Live" : new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" }).format(start)
-    const day = M.dayDistance(now(), start, ZONE)
-    const dayText = day <= 0 ? "Today" : day === 1 ? "Tomorrow" : new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric" }).format(start)
-    const minutes = Math.max(1, Math.round((Date.parse(e.end) - Date.parse(e.start)) / 60000))
-    const title = privacy() ? "Interview" : (e.company || "Interview")
-    const detail = privacy() ? e.stage : [e.role, e.stage].filter(Boolean).join(" · ")
-    const tags = (e.status === "Rescheduled" ? '<span class="tag warn">Rescheduled</span>' : "") + (e.needs_review ? '<span class="tag warn">Needs review</span>' : "")
-    const joinable = e.can_join && ["live", "imminent", "soon", "hour"].includes(cd.level)
-    const join = joinable ? `<button class="join" data-act="join" data-id="${Number(e.id)}">${ICON.video}Join${e.platform ? ` ${esc(e.platform)}` : ""}</button>` : ""
-    const tone = ["live", "imminent", "soon", "hour"].includes(cd.level) ? cd.level : "quiet"
-    return `<div class="row item" data-tone="${tone}" data-act="event" data-id="${Number(e.id)}" role="button" tabindex="0"><span class="dot"></span>
-      <span><div class="title">${esc(title)}${tags}</div><div class="meta">${esc(detail)}${detail ? " · " : ""}${minutes} min</div>${join}</span>
-      <span><div class="cd time${e === primary ? "" : " later"}">${esc(e === primary && cd.level !== "later" ? cd.value : time)}</div><div class="when right">${esc(e === primary && cd.level !== "later" ? time : dayText)}</div></span></div>`
-  }).join("")
-  return `<div class="head"><div><h2>Upcoming interviews</h2><div class="sub">${list.length ? `Next 7 days · ${list.length} shown` : "Next 7 days"}</div></div></div>
-    ${banner(h)}${rows ? `<div class="rows">${rows}</div>` : '<div class="empty">No upcoming interviews</div>'}
-    ${footer(`<button class="link" data-act="calendar">Open calendar ${ICON.link}</button>`)}`
-}
-
-function overviewPanel(data) {
+function overviewView(data) {
   const h = health()
   const items = M.overviewItems({ data, health: h, now: now(), zone: ZONE })
-  const rows = items.map((i) => {
-    const act = { interview: "event", urgent: "priority", priority: "priority", backlog: "priority", applications: "apps", health: i.kind === "health" ? "refresh" : "home" }[i.kind]
-    const extra = i.extra ? ` <span class="tag">+${i.extra} overlapping</span>` : ""
-    return `<button class="row item" data-act="${act}" data-id="${i.id || ""}" data-tone="${i.tone}"><span class="dot"></span><span class="title">${esc(i.title)}${extra}</span><span></span></button>`
-  }).join("")
-  return `<div class="head"><div><h2>Overview</h2><div class="sub">${esc(new Intl.DateTimeFormat("en-US", { weekday: "long", month: "short", day: "numeric" }).format(now()))}</div></div></div>
-    ${banner(h)}<div class="rows">${rows}</div>${footer(`<button class="link" data-act="home">Open OfferPath ${ICON.link}</button>`)}`
+  const sections = [
+    ["health", "Status", "peach"], ["interview", "Interviews", "cyan"], ["urgent", "Priority inbox", "lavender"],
+    ["priority", "Priority inbox", "lavender"], ["backlog", "Priority inbox", "lavender"], ["applications", "Applications", "mint"],
+  ]
+  let html = "", last = "", nowMarked = false
+  for (const [kind, title, tone] of sections) {
+    for (const i of items.filter((x) => x.kind === kind)) {
+      if (title !== last) { html += group(title, tone); last = title }
+      const act = { interview: "event", urgent: "priority", priority: "priority", backlog: "priority", applications: "apps", health: "refresh" }[i.kind]
+      const isNow = !nowMarked && ["live", "imminent", "soon", "hour", "attention"].includes(i.tone)
+      if (isNow) nowMarked = true
+      const extra = i.extra ? ` <span class="tag">+${i.extra} overlapping</span>` : ""
+      html += `<button class="row${isNow ? " now" : ""}" data-act="${act}" data-id="${i.id || ""}" data-tone="${i.tone}"><span class="o"></span><span class="t">${esc(i.title)}${extra}</span></button>`
+    }
+  }
+  const left = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric" }).format(now())
+  return header("overview", left) + banner(h) + `<div class="list">${html || empty("All quiet", "Nothing needs you right now")}</div>` + foot("Open OfferPath", "home")
 }
 
-function emptyPanel() {
+function appsView(data) {
+  const rows = M.bidderRows(data.applications.bidders, bidderOrder)
+  if (!bidderOrder) bidderOrder = rows.map((r) => r.id)
+  let html = rows.map((r, index) => `<button class="row bidder${r.count ? "" : " zero"}" data-act="bidders" data-c="${Number(r.color) % 7}" title="${esc(privacy() ? `Bidder ${index + 1}` : r.name)}: ${r.count} today">
+      <span class="av" aria-hidden="true">${esc(privacy() ? String(index + 1) : initial(r.name))}</span>
+      <span class="t">${esc(privacy() ? `Bidder ${index + 1}` : r.name)}</span>
+      <span class="bar" role="img" aria-label="${Math.round(r.share * 100)}% of the top bidder"><i data-w="${(r.share * 100).toFixed(1)}"></i></span>
+      <span class="r num">${M.formatCount(r.count)}</span></button>`).join("")
+  if (data.applications.unassigned) html += `<div class="row bidder zero"><span class="av" aria-hidden="true">·</span><span class="t">Unassigned</span><span class="bar"></span><span class="r num">${M.formatCount(data.applications.unassigned)}</span></div>`
+  const body = data.applications.today === 0 && !rows.some((r) => r.count) ? empty("No applications yet today", "Counted in Chicago time") : html || empty("No bidders yet")
+  return header("apps", `${M.formatCount(data.applications.today)} today`) + banner(health()) + `<div class="list">${body}</div>` + foot("Bidder management", "bidders")
+}
+
+function priorityView(data) {
+  const p = data.priority
+  let html = ""
+  for (const g of M.priorityGroups(p.items)) {
+    html += group(g.title, g.tone)
+    html += g.items.map((item) => {
+      const tone = ["interview_invite", "offer", "assessment"].includes(item.category) && item.fresh ? "attention" : item.fresh ? "info" : "quiet"
+      const who = privacy() ? "" : state.settings.showSubjects && item.subject ? item.subject : item.account || ""
+      return `<button class="row" data-act="message" data-id="${Number(item.pk)}" data-tone="${tone}"><span class="o"></span>
+        <span class="t">${esc(item.label)}${who ? `<small>${esc(who)}</small>` : ""}</span><span class="r">${esc(item.received ? M.ago(item.received) : "")}</span></button>`
+    }).join("")
+  }
+  if (p.waiting) html += `<div class="empty"><span>${plural(p.waiting, "message")} waiting to be classified</span></div>`
+  const left = p.recent ? `${M.formatCount(p.recent)} new` + (p.total > p.recent ? ` · ${M.formatCount(p.total - p.recent)} older` : "") : "Nothing new"
+  return header("priority", left) + banner(health()) + `<div class="list">${html || empty("You're all caught up", "Nothing new in 24 hours")}</div>` + foot("Open Triage", "triage")
+}
+
+function interviewsView(data) {
+  const { primary } = M.pickInterview(data.interviews, now())
+  let html = ""
+  for (const g of M.interviewGroups(data.interviews, now(), ZONE)) {
+    html += group(g.title, g.tone)
+    html += g.items.map((e) => {
+      const cd = M.countdown(e, now(), ZONE)
+      const title = privacy() ? "Interview" : e.company || "Interview"
+      const detail = privacy() ? e.stage : [e.role, e.stage].filter(Boolean).join(" · ")
+      const tags = (e.status === "Rescheduled" ? '<span class="tag">Rescheduled</span>' : "") + (e.needs_review ? '<span class="tag">Needs review</span>' : "")
+      const joinable = e.can_join && ["live", "imminent", "soon", "hour"].includes(cd.level)
+      const tone = ["live", "imminent", "soon", "hour"].includes(cd.level) ? cd.level : "quiet"
+      const when = cd.level === "live" ? "Live" : clockAt(e.start)
+      const right = joinable ? `<button class="join" data-act="join" data-id="${Number(e.id)}">${ICON.video}Join</button>` : `<span class="r${["live", "imminent"].includes(cd.level) ? " warm" : e === primary ? " cyan" : ""}">${esc(when)}</span>`
+      return `<div class="row${e === primary ? " now" : ""}" data-tone="${tone}" data-act="event" data-id="${Number(e.id)}" role="button" tabindex="0" title="${esc(`${title}${detail ? ` · ${detail}` : ""} · ${when}`)}"><span class="o"></span>
+        <span class="t">${esc(title)}${tags}${detail ? `<small>${esc(detail)}</small>` : ""}</span>${right}</div>`
+    }).join("")
+  }
+  const n = (data.interviews || []).length
+  return header("interviews", n ? `${n} in 7 days` : "Next 7 days") + banner(health()) + `<div class="list">${html || empty("No upcoming interviews", "Booked calls show here")}</div>` + foot("Open calendar", "calendar")
+}
+
+function unavailableView() {
   const h = health()
-  const text = h.kind === "signed-out" ? "Sign in to OfferPath to see your activity." : h.kind === "forbidden" ? "OfferPath Mini is available to admin accounts." : h.kind === "loading" ? "Connecting to OfferPath…" : `${h.label}. Showing nothing rather than a zero.`
-  const action = h.kind === "signed-out" ? '<button class="link" data-act="home">Open OfferPath</button>' : h.kind === "offline" ? '<button class="link" data-act="refresh">Retry</button>' : ""
-  return `<div class="head"><div><h2>${esc(h.label)}</h2></div></div><div class="empty">${esc(text)}</div>${action ? `<div class="foot"><span></span>${action}</div>` : ""}`
+  const status = M.barStatus(h, false) || { text: h.label }
+  const hint = h.kind === "signed-out" ? "Sign in to OfferPath to see activity." : h.kind === "forbidden" ? "OfferPath Mini is available to admin accounts." : h.hint || "Mini keeps trying."
+  return header(open, "") + `<div class="list">${empty(status.text, hint)}</div>` + foot("Open OfferPath", "home")
 }
 
 function renderPanel() {
   if (!open) return
   const data = unavailable() ? null : state.data
-  const html = !data ? emptyPanel() : { apps: appsPanel, priority: priorityPanel, interviews: interviewPanel, overview: overviewPanel }[open](data)
+  const html = (!data ? unavailableView() : { apps: appsView, priority: priorityView, interviews: interviewsView, overview: overviewView }[open](data)) + viewMenu()
   // Re-render only when something visible changed, so hover and focus survive live updates.
   const signature = open + "|" + html
   if (signature === lastSignature) return
-  const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.act + document.activeElement.dataset.id : ""
+  const focused = document.activeElement && document.activeElement.dataset ? (document.activeElement.dataset.act || document.activeElement.dataset.view || document.activeElement.id || "") + (document.activeElement.dataset.id || "") : ""
+  const list = inner.querySelector(".list"), scroll = list ? list.scrollTop : 0
   inner.innerHTML = html
-  // Dynamic styling goes through the DOM, not style attributes, so the page can keep a strict CSP.
-  for (const el of inner.querySelectorAll("[data-c]")) el.style.setProperty("--c", `var(--activity-color-${el.dataset.c})`)
+  // Dynamic styling goes through the DOM, not style attributes, so the page keeps a strict CSP.
+  for (const el of inner.querySelectorAll("[data-c]")) el.style.setProperty("--c", `var(--c${el.dataset.c})`)
   for (const el of inner.querySelectorAll("[data-w]")) el.style.width = `${el.dataset.w}%`
+  const next = inner.querySelector(".list")
+  if (next) { next.scrollTop = scroll; next.addEventListener("scroll", () => card.classList.toggle("scrolled", next.scrollTop > 0.5)) }
   lastSignature = signature
-  if (focused) { const again = [...inner.querySelectorAll("[data-act]")].find((el) => el.dataset.act + el.dataset.id === focused); if (again) again.focus({ preventScroll: true }) }
+  if (focused) { const again = [...inner.querySelectorAll("button,[tabindex]")].find((el) => (el.dataset.act || el.dataset.view || el.id || "") + (el.dataset.id || "") === focused); if (again) again.focus({ preventScroll: true }) }
+  fit()
   reportHeight()
 }
 
+// The card's natural height (the list unclipped), so the window asks for what it needs.
+function naturalHeight() {
+  const list = inner.querySelector(".list")
+  return Math.ceil(inner.offsetHeight + (list ? list.scrollHeight - list.clientHeight : 0))
+}
 function reportHeight() {
-  if (!open) return
-  const wanted = Math.ceil(inner.getBoundingClientRect().height) + 1
-  api.panel({ height: wanted })
+  if (!open || closing) return
+  api.panel({ height: Math.max(0, naturalHeight() - 14) })
+}
+// When the screen has less room than the list needs, only the list scrolls.
+function fit() {
+  const list = inner.querySelector(".list")
+  if (!list) return
+  list.style.maxHeight = ""
+  const over = inner.offsetHeight - card.clientHeight
+  if (card.clientHeight > 0 && over > 0) list.style.maxHeight = `${Math.max(60, list.clientHeight - over)}px`
 }
 
 function setOpen(next) {
   if (next === open) next = ""
   const was = open
+  menuOpen = false
+  if (!next) {
+    if (!was) return
+    open = ""
+    syncExpanded()
+    if (REDUCED.matches) { finishClose(); return }
+    card.classList.remove("opening"); card.classList.add("closing")
+    clearTimeout(closing)
+    closing = setTimeout(finishClose, 180)
+    if (was === "priority") renderBar()
+    return
+  }
+  clearTimeout(closing); closing = 0
+  card.classList.remove("closing")
   open = next
   bidderOrder = null
   lastSignature = ""
-  for (const el of document.querySelectorAll("[data-panel]")) if (el.id) el.setAttribute("aria-expanded", String(el.dataset.panel === open))
-  shell.dataset.panel = open
-  panel.hidden = !open
+  syncExpanded()
   if (open === "priority" && state.data) acknowledged = state.data.priority.urgent // the person has now looked at them
-  if (open) renderPanel(); else api.panel({ height: 0 })
+  const fresh = card.hidden
+  card.hidden = false
+  if (fresh) unfoldPending = true
+  renderPanel()
+  inner.classList.remove("arrive"); void inner.offsetWidth; if (!fresh) inner.classList.add("arrive")
   if (open === "priority" || was === "priority") renderBar()
-  chevron()
-  if (open) api.refreshIfStale()
+  api.refreshIfStale()
 }
-
+function finishClose() {
+  closing = 0
+  card.classList.remove("closing", "opening")
+  card.hidden = true
+  inner.innerHTML = ""
+  lastSignature = ""
+  api.panel({ height: 0 })
+}
+function syncExpanded() {
+  shell.dataset.panel = open
+  for (const el of document.querySelectorAll(".strip [data-panel]")) el.setAttribute("aria-expanded", String(el.dataset.panel === open))
+  chevron()
+}
 function chevron() {
   const expanded = open === "overview"
   const down = (direction === "down") !== expanded
   document.querySelector(".chev").setAttribute("d", down ? CHEVRON.down : CHEVRON.up)
   $("expand").setAttribute("aria-label", expanded ? "Hide overview" : "Show overview")
+  $("expand").title = expanded ? "Hide overview" : "Overview"
+}
+
+function tuck(on) {
+  if (on && open) { open = ""; syncExpanded(); finishClose() }
+  api.tuck(on)
 }
 
 /* ---------- interaction ---------- */
 document.addEventListener("click", (event) => {
   if (dragged) { dragged = false; event.preventDefault(); return }
-  const target = event.target.closest("[data-panel],[data-act],#brand,#more")
-  if (!target) return
-  if (target.id === "brand") return api.open({ kind: "home" })
+  const target = event.target.closest("[data-view],[data-panel],[data-act],#brand,#more,#view")
+  if (!target) { if (menuOpen) { menuOpen = false; renderPanel() } return }
+  if (target.id === "brand") return tuck(!compact())
+  if (target.id === "view") { menuOpen = !menuOpen; renderPanel(); if (menuOpen && event.detail === 0) { const first = inner.querySelector(".menu [aria-checked=true]"); if (first) first.focus() } return }
   if (target.id === "more") { const r = target.getBoundingClientRect(); return api.menu({ x: Math.round(r.left), y: Math.round(r.bottom) }) }
+  if (target.dataset.view) { const v = target.dataset.view; menuOpen = false; if (v !== open) { open = ""; setOpen(v) } else renderPanel(); if (event.detail === 0 && $("view")) $("view").focus(); return }
+  if (target.dataset.act) return act(target, event)
   if (target.dataset.panel) { opener = target; return setOpen(target.dataset.panel) }
+})
+function act(target, event) {
   const id = Number(target.dataset.id) || null
   switch (target.dataset.act) {
     case "home": return api.open({ kind: "home" })
@@ -242,26 +431,44 @@ document.addEventListener("click", (event) => {
     case "event": { if (event.target.closest("[data-act=join]")) return; return api.open(id ? { kind: "event", id } : { kind: "calendar" }) }
     case "join": return id && api.join(id)
     case "refresh": return api.refresh()
-    case "priority": return setOpen("priority")
-    case "apps": return setOpen("apps")
+    case "options": { menuOpen = false; renderPanel(); const r = $("more").getBoundingClientRect(); return api.menu({ x: Math.round(r.left), y: Math.round(r.bottom) }) }
+    case "priority": return open !== "priority" && setOpen("priority")
+    case "apps": return open !== "apps" && setOpen("apps")
   }
-})
+}
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && open) { event.preventDefault(); setOpen(open); (opener || $("expand")).focus() }
+  if (event.key === "Escape") {
+    if (menuOpen) { event.preventDefault(); menuOpen = false; renderPanel(); $("view") && $("view").focus(); return }
+    if (open) { event.preventDefault(); setOpen(open); (opener || $("expand")).focus(); return }
+  }
   if ((event.key === "Enter" || event.key === " ") && event.target.matches("[role=button][data-act]")) { event.preventDefault(); event.target.click() }
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    const items = [...inner.querySelectorAll(menuOpen ? ".menu button" : ".list button, .list [role=button]")]
+    const i = items.indexOf(document.activeElement)
+    if (items.length && (i >= 0 || menuOpen)) { event.preventDefault(); items[(i + (event.key === "ArrowDown" ? 1 : items.length - 1) + items.length) % items.length].focus() }
+  }
   if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
-    const items = [...document.querySelectorAll(".bar button")]
+    const items = [...document.querySelectorAll(".strip button")].filter((el) => !el.hidden && el.offsetParent !== null)
     const i = items.indexOf(document.activeElement)
     if (i >= 0) { event.preventDefault(); items[(i + (event.key === "ArrowRight" ? 1 : items.length - 1)) % items.length].focus() }
   }
 })
 document.addEventListener("contextmenu", (event) => { event.preventDefault(); api.menu({ x: event.clientX, y: event.clientY }) })
 
-// Drag from anywhere on the bar; a movement over 4 px is a drag, anything less is a click.
+// Transparent margins (where the soft shadow lives) let clicks through to whatever is behind, as in Pebble.
+let through = false
+const solid = (el) => !!(el && el.closest && el.closest(".pill,.ring,.lines,.round,.card,.menu"))
+document.addEventListener("mousemove", (event) => {
+  if (press) return
+  const next = !solid(event.target)
+  if (next !== through) { through = next; api.passThrough(next) }
+})
+
+// Drag from anywhere on the strip; a movement over 4 px is a drag, anything less is a click.
 let press = null, dragged = false
 $("bar").addEventListener("pointerdown", (event) => {
   if (event.button !== 0) return
-  // No pointer capture yet: capturing on press retargets the click to the bar, so no button would work.
+  // No pointer capture yet: capturing on press retargets the click to the strip, so no button would work.
   press = { x: event.screenX, y: event.screenY, moving: false, id: event.pointerId }
 })
 $("bar").addEventListener("pointermove", (event) => {
@@ -271,7 +478,8 @@ $("bar").addEventListener("pointermove", (event) => {
     if (Math.hypot(dx, dy) < 4) return
     press.moving = true; dragged = true
     try { $("bar").setPointerCapture(press.id) } catch { /* pointer already gone */ }
-    if (open) setOpen(open) // the window is just the bar while it moves, pinned or not
+    stopGlide()
+    if (open) { open = ""; syncExpanded(); finishClose() } // the window is just the strip while it moves
     api.dragStart()
   }
   api.dragMove({ dx, dy })
@@ -285,34 +493,47 @@ const finishPress = (event) => {
 $("bar").addEventListener("pointerup", finishPress)
 $("bar").addEventListener("pointercancel", finishPress)
 
-new ResizeObserver(() => reportHeight()).observe(inner)
+new ResizeObserver(() => { if (open && !closing) { fit(); reportHeight() } }).observe(inner)
 function keepFresh() {
   clearInterval(housekeeping)
   if (document.hidden) return
-  // Ages ("3m ago") and the stale warning only need a slow clock.
-  housekeeping = setInterval(() => { renderBar(); if (open) renderPanel() }, 30000)
+  // Ages ("3m ago"), the ring and the stale warning only need a slow clock.
+  housekeeping = setInterval(() => { renderBar(); if (open) renderPanel() }, 15000)
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { renderBar(); renderPanel() } else clearTimeout(timer); keepFresh() })
 keepFresh()
 
 /* ---------- from the main process ---------- */
 api.onState((next) => {
-  const wasUrgent = state.data && state.data.priority.urgent
+  const wasCompact = compact()
   state = { ...state, ...next }
-  if (state.data && wasUrgent !== undefined && state.data.priority.urgent < acknowledged) acknowledged = state.data.priority.urgent
+  if (state.data && state.data.priority.urgent < acknowledged) acknowledged = state.data.priority.urgent
   if (!state.data || state.session !== "ok") { acknowledged = 0; if (!state.data) bidderOrder = null }
+  if (compact() && open) { open = ""; syncExpanded(); finishClose() }
   renderBar()
   if (open) renderPanel()
+  if (wasCompact !== compact()) requestAnimationFrame(fitTitle)
 })
 api.onLayout((layout) => {
   const changed = layout.direction !== direction
   direction = layout.direction
+  dock = layout.dock ?? dock
   shell.dataset.direction = direction
-  panel.style.maxHeight = layout.panelHeight ? `${layout.panelHeight}px` : ""
-  shell.style.setProperty("--bar-offset", `${layout.barOffset || 0}px`)
+  shell.dataset.dock = dock
   if (changed) chevron()
+  if (open && layout.panelHeight > 0) {
+    fit()
+    if (unfoldPending) {
+      unfoldPending = false
+      if (!REDUCED.matches) { card.classList.remove("opening"); void card.offsetWidth; card.classList.add("opening"); setTimeout(() => card.classList.remove("opening"), 260) }
+    }
+  }
+  requestAnimationFrame(fitTitle)
 })
 api.onCollapse(() => { if (open && !state.settings.pinPanel) setOpen(open) })
-api.onCommand((command) => { if (command === "toggle-overview") setOpen("overview") })
+api.onCommand((command) => {
+  if (command === "toggle-overview") { if (compact()) tuck(false); else setOpen("overview") }
+})
+drawRing(0)
 chevron()
 api.ready()

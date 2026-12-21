@@ -6,7 +6,7 @@ const path = require("node:path")
 const place = require("../mini/placement")
 const out = process.argv[2] || path.join(__dirname, "shots")
 fs.mkdirSync(out, { recursive: true })
-const SIZES = { standard: { width: 392, height: 48 }, compact: { width: 248, height: 40 } }
+const { SIZES } = { SIZES: { standard: { width: 332, height: 80 }, compact: { width: 68, height: 80 } } }
 const iso = (min) => new Date(Date.now() + min * 60000).toISOString()
 const people = (names, counts) => names.map((name, i) => ({ id: i + 1, name, count: counts[i] ?? 0, color: i % 7 }))
 const base = (over = {}) => ({
@@ -28,7 +28,7 @@ const state = (data, extra = {}, settings = {}) => ({ data, session: "ok", fetch
 const scenarios = {
   "01-standard": { s: state(base()) },
   "02-compact": { s: state(base(), {}, { compact: true }) },
-  "03-apps": { s: state(base()), click: "m-apps" },
+  "03-apps": { s: state(base()), view: "apps" },
   "04-priority": { s: state(base({ priority: { ...base().priority, urgent: 2 } })), click: "m-priority" },
   "05-interviews": { s: state(base()), click: "m-interviews" },
   "06-overview": { s: state(base({ priority: { ...base().priority, urgent: 1 } })), click: "expand" },
@@ -36,21 +36,28 @@ const scenarios = {
   "08-imminent-bar": { s: state(base({ interviews: [{ ...base().interviews[0], start: iso(3), end: iso(63) }] })) },
   "09-live-bar": { s: state(base({ interviews: [{ ...base().interviews[0], start: iso(-10), end: iso(50) }] })) },
   "10-empty": { s: state(base({ applications: { ...base().applications, today: 0, bidders: people(["Ann", "Ben"], [0, 0]) }, priority: { total: 0, recent: 0, urgent: 0, waiting: 0, items: [] }, interviews: [] })), click: "expand" },
-  "11-signed-out": { s: state(null, { session: "signed-out", fetchedAt: 0 }), click: "m-apps" },
-  "12-offline-stale": { s: state(base(), { error: true }), click: "m-apps" },
+  "11-signed-out": { s: state(null, { session: "signed-out", fetchedAt: 0 }), view: "apps" },
+  "12-offline-stale": { s: state(base(), { error: true }), view: "apps" },
   "13-sync-error": { s: state(base({ sync: { running: false, ok: false, message: "Mail check failed", updated_at: iso(-200), auto: true, interval_minutes: 5 } })), click: "expand" },
   "14-large-numbers": { s: state(base({ applications: { ...base().applications, today: 12480 }, priority: { ...base().priority, recent: 1204, total: 5100 }, interviews: [{ ...base().interviews[0], start: iso(60 * 3 + 5), end: iso(60 * 4) }] })) },
-  "15-many-long-names": { s: state(base({ applications: { ...base().applications, today: 233, unassigned: 4, bidders: people(["Bartholomew Featherstonehaugh-Smythe", "Christopher", "Dmitri Alexandrovich Volkov", "Eve", "Fatima", "Gwendolyn", "Hiro", "Ines", "Jorge", "Kwame", "Lena", "Mateo"], [48, 40, 33, 27, 22, 18, 15, 12, 9, 6, 3, 0]) } })), click: "m-apps" },
-  "16-privacy": { s: state(base(), {}, { privacy: true }), click: "m-apps" },
+  "15-many-long-names": { s: state(base({ applications: { ...base().applications, today: 233, unassigned: 4, bidders: people(["Bartholomew Featherstonehaugh-Smythe", "Christopher", "Dmitri Alexandrovich Volkov", "Eve", "Fatima", "Gwendolyn", "Hiro", "Ines", "Jorge", "Kwame", "Lena", "Mateo"], [48, 40, 33, 27, 22, 18, 15, 12, 9, 6, 3, 0]) } })), view: "apps" },
+  "16-privacy": { s: state(base(), {}, { privacy: true }), view: "apps" },
   "17-subjects": { s: state(base({ priority: { ...base().priority, items: base().priority.items.map((i) => ({ ...i, subject: "Next steps for your application", sender: "Recruiting" })) } }), {}, { showSubjects: true }), click: "m-priority" },
   "18-light-standard": { s: state(base()), theme: "light" },
-  "19-light-apps": { s: state(base()), click: "m-apps", theme: "light" },
-  "20-up-direction": { s: state(base()), click: "m-apps", bottom: true },
+  "19-light-apps": { s: state(base()), view: "apps", theme: "light" },
+  "20-up-direction": { s: state(base()), view: "apps", bottom: true },
   "21-bar-signed-out": { s: state(null, { session: "signed-out", fetchedAt: 0 }) },
   "22-bar-server-error": { s: state(null, { error: true, reason: "HTTP 500", fetchedAt: 0 }) },
   "23-bar-connecting": { s: state(null, { fetchedAt: 0 }) },
   "24-bar-compact-offline": { s: state(null, { error: true, reason: "fetch failed", fetchedAt: 0 }, { compact: true }) },
   "25-bar-syncing": { s: state(base({ sync: { ...base().sync, running: true } })) },
+  "27-dock-left": { s: state(base()), dock: "left" },
+  "28-dock-left-panel": { s: state(base()), dock: "left", click: "expand" },
+  "29-orb": { s: state(base(), {}, { compact: true }) },
+  "30-orb-due": { s: state(base({ interviews: [{ ...base().interviews[0], start: iso(3), end: iso(63) }] }), {}, { compact: true }) },
+  "31-view-menu": { s: state(base()), click: "expand", js: `document.getElementById("view").click()` },
+  "32-floating": { s: state(base()), dock: "" },
+  "33-long-title": { s: state(base({ interviews: [{ ...base().interviews[0], company: "Bartholomew Featherstonehaugh Industries International" }] })) },
   "26-light-signed-out": { s: state(null, { session: "signed-out", fetchedAt: 0 }), theme: "light" },
 }
 
@@ -61,24 +68,31 @@ app.whenReady().then(async () => {
     const compact = !!sc.s.settings.compact
     const size = SIZES[compact ? "compact" : "standard"]
     const area = { x: 0, y: 0, width: 1280, height: 800 }
-    const anchor = { x: 40, y: sc.bottom ? 740 : 20, ...size }
+    const dock = sc.dock ?? "right"
+    const anchor = { x: dock === "left" ? 0 : dock === "" ? 400 : area.width - size.width, y: sc.bottom ? 700 : 20, ...size }
     const win = new BrowserWindow({ ...anchor, show: true, frame: false, resizable: false, useContentSize: true, transparent: true, backgroundColor: "#00000000",
       webPreferences: { preload: path.join(__dirname, "../mini/preload.js"), sandbox: true, contextIsolation: true } })
     const ready = new Promise((r) => ipcMain.once("mini:ready", r))
     for (let attempt = 0; attempt < 3; attempt++) { try { await win.loadFile(path.join(__dirname, "../mini/ui/index.html")); break } catch (e) { console.log("retry", e.message); await new Promise((r) => setTimeout(r, 500)) } }
     await ready
     const layoutFor = (h) => {
-      if (!h) { win.setBounds(anchor); return { direction: "down", panelHeight: 0, barOffset: 0 } }
-      const e = place.expandedBounds(anchor, area, h, compact ? 360 : 392)
+      if (!h) { win.setBounds(anchor); return { direction: "down", panelHeight: 0, barOffset: 0, dock } }
+      const e = place.expandedBounds(anchor, area, h, 380)
       win.setBounds(e.bounds)
-      return { direction: e.direction, panelHeight: e.panelHeight, barOffset: e.barOffset }
+      return { direction: e.direction, panelHeight: e.panelHeight, barOffset: e.barOffset, dock }
     }
     const onPanel = (_e, v) => win.webContents.send("mini:layout", layoutFor(v.height))
     ipcMain.on("mini:panel", onPanel)
     win.webContents.send("mini:layout", layoutFor(0))
     win.webContents.send("mini:state", sc.s)
     await new Promise((r) => setTimeout(r, 250))
+    if (sc.view) {
+      await win.webContents.executeJavaScript(`document.getElementById("expand").click()`); await new Promise((r) => setTimeout(r, 400))
+      await win.webContents.executeJavaScript(`document.getElementById("view").click()`); await new Promise((r) => setTimeout(r, 100))
+      await win.webContents.executeJavaScript(`document.querySelector('[data-view=${sc.view}]').click()`); await new Promise((r) => setTimeout(r, 500))
+    }
     if (sc.click) { await win.webContents.executeJavaScript(`document.getElementById(${JSON.stringify(sc.click)}).click()`); await new Promise((r) => setTimeout(r, 500)) }
+    if (sc.js) { await win.webContents.executeJavaScript(sc.js); await new Promise((r) => setTimeout(r, 400)) }
     const image = await win.webContents.capturePage()
     fs.writeFileSync(path.join(out, name + ".png"), image.toPNG())
     const b = win.getBounds()
