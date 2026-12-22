@@ -7,19 +7,45 @@ Creates release desktop-v<version> at the pushed HEAD, marks it "Latest", and
 uploads the installer, its blockmap and latest.yml. Installed apps read
 latest.yml from the Latest release, so all three files are required.
 Uses the GitHub sign-in already stored for git (git credential helper).
+The release stays a draft until every file is uploaded and verified. If an upload
+fails, run the same command again: it continues that draft and skips finished files.
 """
 import argparse
+import hashlib
 import json
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-REPO = "ericwangAISavy/mail-check"
+REPO = "lunahaze-ai/mail-check"
 API = f"https://api.github.com/repos/{REPO}"
+STALL_SECONDS = 120  # no progress for this long means the connection is gone
+
+
+class Progress:
+    """A file sent in small blocks, so the timeout covers a stalled connection, not a slow upload."""
+
+    def __init__(self, path):
+        self.file, self.size, self.sent, self.shown = path.open("rb"), path.stat().st_size, 0, time.monotonic()
+        self.name = path.name
+
+    def read(self, _size=-1):
+        block = self.file.read(65536)
+        self.sent += len(block)
+        if time.monotonic() - self.shown > 15:
+            self.shown = time.monotonic()
+            print(f"  {self.name}: {100 * self.sent // self.size}%", flush=True)
+        return block
+
+
+def digest(path):
+    with path.open("rb") as file:
+        return "sha256:" + hashlib.file_digest(file, "sha256").hexdigest()
 
 
 def git(*args):
@@ -56,17 +82,21 @@ def main():
     headers = {"Authorization": f"Bearer {token()}", "Accept": "application/vnd.github+json",
                "User-Agent": "offerpath-desktop-release", "X-GitHub-Api-Version": "2022-11-28"}
 
-    def call(method, url, body=None, content_type="application/json"):
+    def call(method, url, body=None):
+        extra = {"Content-Type": "application/json"}
         data = json.dumps(body).encode() if isinstance(body, dict) else body
-        request = urllib.request.Request(url, data=data, method=method,
-                                         headers={**headers, "Content-Type": content_type})
+        if isinstance(body, Progress):
+            extra = {"Content-Type": "application/octet-stream", "Content-Length": str(body.size)}
+        request = urllib.request.Request(url, data=data, method=method, headers={**headers, **extra})
         try:
-            with urllib.request.urlopen(request, timeout=900) as response:
+            with urllib.request.urlopen(request, timeout=STALL_SECONDS) as response:
                 return json.loads(response.read() or b"{}")
         except urllib.error.HTTPError as error:
             if method == "GET" and error.code == 404:
                 return None
             sys.exit(f"{method} {url} -> {error.code}: {error.read().decode()[:400]}")
+        except (urllib.error.URLError, OSError) as error:
+            sys.exit(f"{method} {url} failed: {error}. Nothing was published; run the same command to continue.")
 
     if call("GET", f"{API}/releases/tags/{tag}"):
         sys.exit(f"Release {tag} already exists; raise the version in package.json first.")
@@ -74,13 +104,23 @@ def main():
 
 **Install:** download `OfferPath-Setup-{version}.exe` and run it. Installed copies update automatically. \
 The installer is not code-signed yet, so Windows SmartScreen may warn: choose **More info → Run anyway**."""
-    release = call("POST", f"{API}/releases", {
-        "tag_name": tag, "target_commitish": head, "name": f"OfferPath Desktop {version}",
-        "body": notes, "draft": True, "prerelease": False})
+    body = {"tag_name": tag, "target_commitish": head, "name": f"OfferPath Desktop {version}",
+            "body": notes, "draft": True, "prerelease": False}
+    # A draft left by a failed run has no tag yet, so it only shows in the list.
+    drafts = [r for r in call("GET", f"{API}/releases?per_page=30") or [] if r["draft"] and r["tag_name"] == tag]
+    release = call("PATCH", f"{API}/releases/{drafts[0]['id']}", body) if drafts else call("POST", f"{API}/releases", body)
     upload = release["upload_url"].split("{")[0]
+    uploaded = {asset["name"]: asset for asset in release.get("assets", [])}
     for file in files:
-        asset = call("POST", f"{upload}?name={urllib.parse.quote(file.name)}", file.read_bytes(),
-                     "application/octet-stream")
+        wanted, asset = digest(file), uploaded.get(file.name)
+        if asset and asset["state"] == "uploaded" and asset.get("digest") == wanted:
+            print("already uploaded", file.name)
+            continue
+        if asset:  # a partial or older file in our own draft
+            call("DELETE", f"{API}/releases/assets/{asset['id']}")
+        asset = call("POST", f"{upload}?name={urllib.parse.quote(file.name)}", Progress(file))
+        if asset["state"] != "uploaded" or asset.get("digest", wanted) != wanted:
+            sys.exit(f"{file.name} did not arrive intact; nothing was published. Run the same command again.")
         print("uploaded", asset["name"], asset["size"])
     # Publish only once every file is attached, so no app sees a half-uploaded update.
     release = call("PATCH", f"{API}/releases/{release['id']}", {"draft": False, "make_latest": "true"})

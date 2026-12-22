@@ -5,8 +5,8 @@ import { DesktopAppSettings, compareVersions, desktopVersion, type DesktopReleas
 
 const release: DesktopRelease = {
   version: "1.4.0", file: "OfferPath-Setup-1.4.0.exe", size: 115665026, sha512: null, released: "2026-12-21T03:10:00.000Z",
-  url: "https://github.com/ericwangAISavy/mail-check/releases/download/desktop-v1.4.0/OfferPath-Setup-1.4.0.exe",
-  release_page: "https://github.com/ericwangAISavy/mail-check/releases/tag/desktop-v1.4.0", platform: "Windows 10 and 11 (64-bit)",
+  url: "https://github.com/lunahaze-ai/mail-check/releases/download/desktop-v1.4.0/OfferPath-Setup-1.4.0.exe",
+  release_page: "https://github.com/lunahaze-ai/mail-check/releases/tag/desktop-v1.4.0", platform: "Windows 10 and 11 (64-bit)",
 }
 const request = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/api", () => ({ request }))

@@ -1,5 +1,13 @@
 [
   {
+    "version": "4.25.3",
+    "date": "2026-12-22",
+    "title": "Desktop downloads use the new GitHub address",
+    "changes": [
+      "The desktop app download in Settings now points to OfferPath's new GitHub address instead of relying on a redirect from the old one."
+    ]
+  },
+  {
     "version": "4.25.2",
     "date": "2026-12-22",
     "title": "OfferPath Mini opens smoothly",

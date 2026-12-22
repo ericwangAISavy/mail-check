@@ -29,7 +29,7 @@ class FeedTests(TestCase):
         self.assertEqual(info["size"], 115665026)
         self.assertEqual(info["sha512"], SHA)
         self.assertEqual(info["released"], "2026-12-21T03:10:00.123Z")
-        self.assertEqual(info["url"], "https://github.com/ericwangAISavy/mail-check/releases/download/desktop-v1.4.0/OfferPath-Setup-1.4.0.exe")
+        self.assertEqual(info["url"], "https://github.com/lunahaze-ai/mail-check/releases/download/desktop-v1.4.0/OfferPath-Setup-1.4.0.exe")
 
     def test_crlf_feeds_parse_too(self):
         self.assertEqual(dr.parse_feed(FEED.replace("\n", "\r\n"))["size"], 115665026)
@@ -80,7 +80,7 @@ class RouteTests(TestCase):
             reply = self.client.get("/api/desktop/latest")
         self.assertEqual(reply.status_code, 200, reply.text)
         self.assertEqual(reply.json()["version"], "1.4.0")
-        self.assertTrue(reply.json()["url"].startswith("https://github.com/ericwangAISavy/mail-check/releases/download/desktop-v1.4.0/"))
+        self.assertTrue(reply.json()["url"].startswith("https://github.com/lunahaze-ai/mail-check/releases/download/desktop-v1.4.0/"))
 
     def test_an_unreachable_feed_says_so(self):
         with patch.object(dr, "_fetch", side_effect=OSError("offline")):

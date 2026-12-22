@@ -14,7 +14,7 @@ import time
 import urllib.request
 from typing import Callable
 
-REPO = "ericwangAISavy/mail-check"
+REPO = "lunahaze-ai/mail-check"
 FEED_URL = f"https://github.com/{REPO}/releases/latest/download/latest.yml"
 RELEASES_URL = f"https://github.com/{REPO}/releases"
 CACHE_SECONDS = 600

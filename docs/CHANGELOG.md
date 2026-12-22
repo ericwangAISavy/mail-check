@@ -2,6 +2,12 @@
 
 Generated from releases.json. Use tools/release.py to add a release.
 
+## 4.25.3 — 2026-12-22
+
+Desktop downloads use the new GitHub address
+
+- The desktop app download in Settings now points to OfferPath's new GitHub address instead of relying on a redirect from the old one.
+
 ## 4.25.2 — 2026-12-22
 
 OfferPath Mini opens smoothly

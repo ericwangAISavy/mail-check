@@ -17,7 +17,7 @@ export type DesktopRelease = {
   platform: string
 }
 
-const RELEASES = "https://github.com/ericwangAISavy/mail-check/releases"
+const RELEASES = "https://github.com/lunahaze-ai/mail-check/releases"
 
 /** The desktop app's own version when this page is open inside it ("OfferPath/1.4.0 … Electron/…"), else null. */
 export function desktopVersion(userAgent: string = typeof navigator === "undefined" ? "" : navigator.userAgent): string | null {

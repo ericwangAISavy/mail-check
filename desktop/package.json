@@ -27,7 +27,7 @@
     "artifactName": "OfferPath-Setup-${version}.${ext}",
     "publish": [{
       "provider": "generic",
-      "url": "https://github.com/ericwangAISavy/mail-check/releases/latest/download"
+      "url": "https://github.com/lunahaze-ai/mail-check/releases/latest/download"
     }],
     "win": { "target": "nsis", "icon": "build/icon.png" },
     "nsis": {
