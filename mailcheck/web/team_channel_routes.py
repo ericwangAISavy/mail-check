@@ -140,7 +140,8 @@ def install(app, store, pool, original_db, cookie):
     @app.get('/api/teams/{team_id}/activity')
     def activity(request: Request, team_id: str, week: str | None = None):
         admin(request)
-        week_start = _week_start(week)
+        today = chicago_today()
+        week_start = _week_start(week or today.isoformat())
         detail = guarded(store.team_detail, token_of(request), team_id, expected_workspace=workspace_of(request))
         members = []
         for member in detail['members']:
@@ -152,16 +153,16 @@ def install(app, store, pool, original_db, cookie):
                 members.append({'user_id': member['user_id'], 'username': member['username'], 'role': member['role'], 'available': False,
                                'daily': {}, 'applications_total': 0, 'interviews_total': 0})
                 continue
-            week_data = teams_data.member_week_activity(path, week_start)
+            week_data = teams_data.member_week_activity(path, week_start, history_weeks=4, include_applications=False)
             if week_data is None:
                 members.append({'user_id': member['user_id'], 'username': member['username'], 'role': member['role'], 'available': False,
                                'daily': {}, 'applications_total': 0, 'interviews_total': 0})
             else:
                 members.append({'user_id': member['user_id'], 'username': member['username'], 'role': member['role'], 'available': True,
                                'daily': week_data['daily'], 'applications_total': week_data['applications_total'],
-                               'interviews_total': week_data['interviews_total']})
+                               'interviews_total': week_data['interviews_total'], 'history': week_data['history']})
         return {'team_id': team_id, 'team_name': detail['name'], 'week_start': week_start.isoformat(),
-                'week_end': (week_start+timedelta(days=6)).isoformat(), 'members': members}
+                'week_end': (week_start+timedelta(days=6)).isoformat(), 'today': today.isoformat(), 'members': members}
 
     @app.get('/api/teams/{team_id}/members/{user_id}/interviews')
     def member_interviews(request: Request, team_id: str, user_id: int, week: str | None = None):
@@ -177,7 +178,7 @@ def install(app, store, pool, original_db, cookie):
             path = teams_data.workspace_db_path(store, pool, original_db, store.workspace_for_user(user_id))
         except (ValueError, LookupError):
             raise HTTPException(503, 'That workspace is currently unavailable.') from None
-        week_data = teams_data.member_week_activity(path, week_start)
+        week_data = teams_data.member_week_activity(path, week_start, include_applications=False)
         if week_data is None:
             raise HTTPException(503, 'That workspace is currently unavailable.')
         return {'user_id': user_id, 'username': member['username'], 'week_start': week_start.isoformat(), 'interviews': week_data['interviews']}

@@ -37,6 +37,37 @@ def login(client,username='owner',password='owner-password-123'):
     return session
 
 
+@pytest.mark.parametrize("role", ["admin", "bidder"])
+def test_chrome_extension_download_requires_sign_in(system, tmp_path, monkeypatch, role):
+    from mailcheck import __version__
+    from mailcheck.web import gateway
+    from mailcheck.web.static_files import CONFIRMATION_DOWNLOAD, install_confirmation_download
+
+    _, store, pool = system
+    monkeypatch.setattr(gateway, "install_confirmation_download",
+                        lambda app, _: install_confirmation_download(app, tmp_path))
+    app = create_gateway(store=store, pool=pool, start_workers=False)
+    with TestClient(app) as client:
+        assert client.get(CONFIRMATION_DOWNLOAD, follow_redirects=False).headers["location"] == "/login"
+        if role == "admin":
+            login(client)
+            client.headers.pop("x-offerpath-workspace", None)
+        else:
+            BidderAccess(store).configure(store.owner_token, "legacy", 1, "Dany", password="bidder-password-123")
+            signed_in = client.post("/api/auth/login", json={
+                "username": "Dany", "password": "bidder-password-123", "role": "bidder",
+            })
+            assert signed_in.status_code == 200
+        assert client.get(CONFIRMATION_DOWNLOAD).status_code == 404
+        (tmp_path / "offerpath-confirmation-chrome.zip").write_bytes(b"fixture archive")
+        download = client.get(CONFIRMATION_DOWNLOAD)
+        assert download.content == b"fixture archive"
+        assert download.headers["content-type"] == "application/zip"
+        assert f"offerpath-confirmation-chrome-{__version__}.zip" in download.headers["content-disposition"]
+        assert "no-store" in download.headers["cache-control"]
+    assert pool.visited == []
+
+
 def test_sign_in_without_a_role_resolves_admin_and_bidder_usernames(system):
     app, store, _ = system
     BidderAccess(store).configure(store.owner_token, 'legacy', 1, 'Dany', password='bidder-password-123')
@@ -48,6 +79,23 @@ def test_sign_in_without_a_role_resolves_admin_and_bidder_usernames(system):
         assert response.status_code == 200
         assert response.json()['role'] == 'bidder'
         assert response.json()['bidder_id'] == 1
+
+
+def test_gateway_pauses_extension_queue_outside_the_us(system):
+    app, store, pool = system
+    BidderAccess(store).configure(store.owner_token, "legacy", 1, "Dany", password="bidder-password-123")
+    with TestClient(app, client=("203.0.113.7", 5001)) as client:
+        assert client.post("/api/auth/login", json={
+            "username":"Dany", "password":"bidder-password-123", "role":"bidder",
+        }).status_code == 200
+        headers = {"x-offerpath-workspace":"legacy", "cf-connecting-ip":"203.0.113.7", "cf-ipcountry":"CA"}
+        for response in (
+            client.get("/api/browser-confirmation/todo", headers=headers),
+            client.post("/api/browser-confirmation/tabs/1/launch", headers=headers, json={}),
+        ):
+            assert response.status_code == 403
+            assert response.json()["location"]["country"] == "CA"
+    assert pool.visited == []
 
 
 def test_role_free_sign_in_accepts_bidder_credentials_for_a_shared_username(system):
@@ -275,14 +323,14 @@ def test_signing_into_another_admin_revokes_the_previous_browser_session(system)
         assert store.identity(browser.cookies.get('offerpath_session'))['username']=='alice'
 
 
-@pytest.mark.parametrize('path',['/api/settings','/api/settings/model','/api/settings/test','/api/rules','/api/autocheck'])
+@pytest.mark.parametrize('path',['/api/settings','/api/settings/model','/api/settings/models','/api/settings/test','/api/rules','/api/autocheck'])
 def test_added_admin_cannot_access_settings_or_setting_mutations(system,path):
     app,store,pool=system
     store.create_admin(store.owner_token,'alice','Alice','temporary-pass-123')
     temporary=store.login('alice','temporary-pass-123','setup');store.change_password(temporary,'alice-final-pass-123')
     with TestClient(app) as client:
         login(client,'alice','alice-final-pass-123')
-        result=client.get(path) if path in ('/api/settings','/api/settings/model') else client.post(path,json={})
+        result=client.get(path) if path in ('/api/settings','/api/settings/model','/api/settings/models') else client.post(path,json={})
         assert result.status_code==403,result.text
         assert not pool.visited
 

@@ -1,9 +1,10 @@
 import {AutoBidLink} from "./auto-bid-link"
+import {ScreenshotLaunch, screenshotLabels} from "./sourcing-screenshot"
 import {usePageState} from "@/lib/page-state"
 import {useEffect,useId,useMemo,useRef,useState,type ReactNode} from "react"
 import {useQuery,useQueryClient} from "@tanstack/react-query"
 import {ArrowDown,ArrowDownUp,ArrowUp,Copy,ExternalLink} from "lucide-react"
-import {addedColumnIndex,chicagoDayStart,compareJobAge,compareJobRecency,inQueue,jobAddedAt,jobSite,nextQueueBoundary,queueCounts,readSourcingSheet,rowLifecycle,serializeTSV,type JobAgeOrder,type QueueCounts,type QueueFocus,type QueueStatus,type Snapshot,type Tab} from "@/lib/sourcing"
+import {addedColumnIndex,chicagoDayStart,compareJobAge,compareJobRecency,inQueue,jobAddedAt,jobSite,nextQueueBoundary,queueCounts,readSourcingSheet,rowLifecycle,serializeTSV,type JobAgeOrder,type QueueCounts,type QueueFocus,type QueueLinkFilter,type QueueStatus,type Snapshot,type Tab} from "@/lib/sourcing"
 import {request,serverNow} from "@/lib/api"
 import {useAuth} from "@/components/auth"
 import {copyPaymentReport as copyText} from "@/lib/payment-report"
@@ -44,9 +45,21 @@ export default function SourcingViewer({tab,highlightId,highlightRow,initialDay,
   },
   staleTime:30_000,
   refetchOnWindowFocus:false,
+  refetchInterval: query => query.state.data?.screenshot_review || query.state.data?.screenshot_pilot ? 15000 : false,
   refetchOnReconnect:false,
  })
  const snapshot=query.data
+ const showScreenshots=!!snapshot?.screenshot_pilot || Object.keys(snapshot?.screenshot_rows ?? {}).length>0
+ useEffect(() => {
+  const syncOpen = (event: MessageEvent) => {
+   if (event.source === window && event.origin === location.origin &&
+       event.data?.type === "offerpath:job-opened" && event.data.tabId === tab.id) {
+    void client.invalidateQueries({queryKey})
+   }
+  }
+  window.addEventListener("message", syncOpen)
+  return () => window.removeEventListener("message", syncOpen)
+ }, [client, tab.id, session?.workspace_id, session?.bidder_id, tab.account_id])
  const ageNow=useSourcingAgeClock(!!snapshot)
  const [ageOrder,setAgeOrder]=useState<JobAgeOrder>()
  const AgeSortIcon=ageOrder === "asc" ? ArrowUp : ageOrder === "desc" ? ArrowDown : ArrowDownUp
@@ -60,7 +73,7 @@ export default function SourcingViewer({tab,highlightId,highlightRow,initialDay,
  const dotColumn=useMemo(()=>displayColumns.find(col=>col!=null&&snapshot!.columns[col].kind!=="link"&&snapshot!.columns[col].kind!=="check"),[displayColumns,snapshot])
  const opened=useMemo(()=>new Set(snapshot?.opened_row_ids),[snapshot?.opened_row_ids])
  const [status,setStatus]=usePageState<QueueStatus>("/sourcing",`tab:${tab.id}:queue-status`,initialDay?"all":"todo",value=>["todo","completed","expired","all"].includes(value))
- const [focus,setFocus]=useState<QueueFocus|null>(null),[onlyOnePage,setOnlyOnePage]=useState(false),[reverse,setReverse]=useState(false),[now,setNow]=useState(()=>serverNow())
+ const [focus,setFocus]=useState<QueueFocus|null>(null),[linkFilter,setLinkFilter]=useState<QueueLinkFilter|null>(null),[reverse,setReverse]=useState(false),[now,setNow]=useState(()=>serverNow())
  const dayStart=useMemo(()=>chicagoDayStart(now),[now])
  const counts=useMemo(()=>snapshot?queueCounts(snapshot,[],now,dayStart):null,[snapshot,now,dayStart])
  const reportCounts=useRef(onQueueCounts);reportCounts.current=onQueueCounts
@@ -82,7 +95,7 @@ export default function SourcingViewer({tab,highlightId,highlightRow,initialDay,
    setPage(Math.max(0,Math.floor(order.findIndex(row=>row.index===target)/100)))
   }
  },[snapshot,highlightId,highlightRow])
- const rows=useMemo(()=>snapshot?queueRows(snapshot,status,focus,day,now,dayStart,reverse,ageOrder,onlyOnePage):[],[snapshot,status,focus,day,now,dayStart,reverse,ageOrder,onlyOnePage])
+ const rows=useMemo(()=>snapshot?queueRows(snapshot,status,focus,day,now,dayStart,reverse,ageOrder,linkFilter):[],[snapshot,status,focus,day,now,dayStart,reverse,ageOrder,linkFilter])
  const pages=Math.max(1,Math.ceil(rows.length/100)),currentPage=Math.min(page,pages-1)
  useEffect(()=>{
   if(!snapshot||!restoreRow.current||highlightId||highlightRow!=null)return
@@ -121,45 +134,58 @@ export default function SourcingViewer({tab,highlightId,highlightRow,initialDay,
  }
  const text=(cell:Snapshot["rows"][number][number]|undefined)=>String(cell?.display??cell?.value??"")
  return <section className="sheet-editor sourcing-viewer" aria-label="Read-only job sourcing">
-  {counts&&<SourcingQueueBar counts={counts} status={status} focus={focus} onlyOnePage={onlyOnePage} onOnlyOnePage={value=>{setOnlyOnePage(value);setPage(0)}} reverse={reverse} ageOrder={ageOrder} onStatus={value=>{setStatus(value);setFocus(null);setReverse(false);setAgeOrder(undefined);setPage(0)}} onFocus={value=>{setFocus(value);setPage(0)}} onReverse={value=>{setReverse(ageOrder?false:value);setAgeOrder(undefined);setPage(0)}} end={<><Button variant="ghost" size="sm" className="sourcing-copy-jobs" disabled={!rows.length||copying} onClick={()=>void copy(serializeTSV([snapshot!.columns.map((col,index)=>text(snapshot!.rows[0]?.[index])||col.title),...rows.map(row=>row.cells.map(text))]))}><Copy size={14}/>Copy these jobs</Button>{queueEnd}</>} below={<div className="sourcing-filter-panel" id="sourcing-tools" hidden={filterBar?!filterBar.open:false}>{filterBar?.content}<SourcingDays allowAll day={day} onChange={value=>{setDay(value);setStatus(value?"all":"todo");setFocus(null);setPage(0)}} disabled={query.isPending} snapshot={snapshot||null} canAssign={false} onAssign={()=>{}} readOnly/></div>}/>}
+  {counts&&<SourcingQueueBar counts={counts} status={status} focus={focus} linkFilter={linkFilter} onLinkFilter={value=>{setLinkFilter(value);setPage(0)}} reverse={reverse} ageOrder={ageOrder} onStatus={value=>{setStatus(value);setFocus(null);setReverse(false);setAgeOrder(undefined);setPage(0)}} onFocus={value=>{setFocus(value);setPage(0)}} onReverse={value=>{setReverse(ageOrder?false:value);setAgeOrder(undefined);setPage(0)}} end={<><Button variant="ghost" size="sm" className="sourcing-copy-jobs" disabled={!rows.length||copying} onClick={()=>void copy(serializeTSV([snapshot!.columns.map((col,index)=>text(snapshot!.rows[0]?.[index])||col.title),...rows.map(row=>row.cells.map(text))]))}><Copy size={14}/>Copy these jobs</Button>{queueEnd}</>} below={<div className="sourcing-filter-panel" id="sourcing-tools" hidden={filterBar?!filterBar.open:false}>{filterBar?.content}<SourcingDays allowAll day={day} onChange={value=>{setDay(value);setStatus(value?"all":"todo");setFocus(null);setPage(0)}} disabled={query.isPending} snapshot={snapshot||null} canAssign={false} onAssign={()=>{}} readOnly/></div>}/>}
   {message&&<p role="status" className="sourcing-viewer-message">{message}</p>}
   {openError&&<p role="status" className="sourcing-viewer-message">OfferPath couldn’t remember an opened link. Opening it again will retry.</p>}
   <span className="sr-only" id={openedDescription}>Opened previously</span>
-  {query.isPending?<p role="status" className="inline-loading">Loading saved jobs…</p>:!snapshot&&query.error?<p role="alert">{query.error.message}</p>:!rows.length?<p className="sourcing-viewer-message">{status==="todo"&&!focus&&!onlyOnePage&&!day?"Nothing to do. New jobs appear here as soon as they are added.":"No jobs match this view."}</p>:<>
-   <div className="sourcing-viewer-scroll" role="region" aria-label="Job table" tabIndex={0}><table className="sourcing-viewer-table">
+  {query.isPending?<p role="status" className="inline-loading">Loading saved jobs…</p>:!snapshot&&query.error?<p role="alert">{query.error.message}</p>:!rows.length?<p className="sourcing-viewer-message">{status==="todo"&&!focus&&!linkFilter&&!day?"Nothing to do. New jobs appear here as soon as they are added.":"No jobs match this view."}</p>:<>
+   <div className="sourcing-viewer-scroll" role="region" aria-label="Job table" tabIndex={0}><table className="sourcing-viewer-table" data-screenshots={showScreenshots || undefined}>
    <colgroup><col className="sheet-number-col" />{displayColumns.map(col => col == null ? <col key="added" className="sheet-added-col" />
-     : <col key={snapshot!.columns[col].id} className={`sheet-${snapshot!.columns[col].kind}-col`} />)}</colgroup>
+     : <col key={snapshot!.columns[col].id} className={`sheet-${snapshot!.columns[col].kind}-col`} />)}
+     {showScreenshots && <col className="sheet-screenshot-col"/>}</colgroup>
    <thead><tr><th scope="col">#</th>{displayColumns.map(col => col == null
     ? <th scope="col" key="added" className="sheet-added-col" aria-sort={ageOrder === "asc" ? "ascending" : ageOrder === "desc" ? "descending" : "none"}>
       <button type="button" className="sheet-age-sort" onClick={()=>{setAgeOrder(ageOrder === "asc" ? "desc" : ageOrder === "desc" ? undefined : "asc");setPage(0)}}>Added<AgeSortIcon size={11} aria-hidden="true" /></button>
     </th>
-    : <th scope="col" key={snapshot!.columns[col].id} className={`sheet-${snapshot!.columns[col].kind}-col`}>{text(snapshot!.rows[0]?.[col])||snapshot!.columns[col].title}</th>)}</tr></thead>
+    : <th scope="col" key={snapshot!.columns[col].id} className={`sheet-${snapshot!.columns[col].kind}-col`}>{text(snapshot!.rows[0]?.[col])||snapshot!.columns[col].title}</th>)}
+    {showScreenshots && <th scope="col" className="sheet-screenshot-col">Screenshot</th>}</tr></thead>
    <tbody>{rows.slice(currentPage*100,(currentPage+1)*100).map(({cells,index,expiring},offset)=>{
     const rowId=snapshot!.row_ids[index],createdAt=snapshot!.row_created?.[index]
     const isOpened=opened.has(rowId)||(createdAt!=null&&opening.get(rowId)===createdAt)
-    return <tr key={rowId} ref={activeRow===rowId?activeRowElement:undefined} data-active-job={activeRow===rowId||undefined} onClick={()=>setActiveRow(rowId)} onFocus={()=>setActiveRow(rowId)} onAuxClick={event=>{if(event.button===1)setActiveRow(rowId)}} data-opened={isOpened||undefined} className={rowId===highlightId?"sourcing-viewer-highlight":undefined}><th scope="row">{currentPage*100+offset+1}</th>{displayColumns.map(col=>{
+    const evidence=snapshot!.screenshot_rows?.[rowId]
+    const queueJob=snapshot!.auto_bid_rows?.[rowId]
+    const canLaunch=snapshot!.screenshot_pilot && (!evidence || evidence.decision === "rejected") && createdAt != null &&
+      !queueJob && snapshot!.columns.some((column, i) => column.kind === "link" &&
+        /^https:\/\/(?:job-)?boards\.greenhouse\.io\/[^/]+\/jobs\/\d+(?:[/?#]|$)/i.test(String(cells[i]?.value))) &&
+      !snapshot!.columns.some((column, i) => column.kind === "check" && String(cells[i]?.value) === "true")
+    return <tr key={rowId} ref={activeRow===rowId?activeRowElement:undefined} data-active-job={activeRow===rowId||undefined} onClick={()=>setActiveRow(rowId)} onFocus={()=>setActiveRow(rowId)} onAuxClick={event=>{if(event.button===1)setActiveRow(rowId)}} data-opened={isOpened||undefined} data-screenshot-decision={evidence?.decision} className={rowId===highlightId?"sourcing-viewer-highlight":undefined}><th scope="row">{currentPage*100+offset+1}</th>{displayColumns.map(col=>{
     if(col==null)return <td key="added" className="sheet-added-col"><SourcingJobAge added={jobAddedAt(snapshot!,index)} now={ageNow} expiring={expiring}/></td>
     const cell=cells[col],definition=snapshot!.columns[col]
     const value=text(cell),url=String(cell?.value??""),isLink=definition.kind==="link"&&/^https?:\/\//i.test(url)
     return <td key={definition.id} className={`sheet-${definition.kind}-col`} style={{fontWeight:cell?.style?.bold?700:undefined,fontStyle:cell?.style?.italic?"italic":undefined,textAlign:cell?.style?.align}}>{definition.kind==="check"?<span aria-label={url==="true"?"Checked":"Not checked"}>{url==="true"?"✓":"—"}</span>:isLink?<div className="sourcing-viewer-link">
-     {snapshot!.auto_bid_rows?.[rowId] ? <AutoBidLink key={rowId} tabId={tab.id} rowId={rowId} createdAt={createdAt} job={snapshot!.auto_bid_rows[rowId]}/> :
+     {queueJob && queueJob.category !== "complex" ? <AutoBidLink key={rowId} tabId={tab.id} rowId={rowId} createdAt={createdAt} job={queueJob}/> :
      <a href={url} target="_blank" rel="noopener noreferrer" title={`${isOpened?"Opened · ":""}${jobSite(value)} · ${url}`} className="sheet-link-site" aria-label={url} aria-describedby={isOpened?openedDescription:undefined} onClick={()=>void openJob(rowId,createdAt)} onAuxClick={event=>{if(event.button===1)void openJob(rowId,createdAt)}}><ExternalLink size={15} aria-hidden="true"/></a>}
      <Button variant="ghost" size="icon" aria-label={`Copy job link ${currentPage*100+offset+1}`} disabled={copying} onClick={()=>void copy(url)}><Copy size={14}/></Button>
     </div>:<>{col===dotColumn&&snapshot!.opened_row_ids&&!isOpened&&<span className="sourcing-unread-dot" data-testid="unread-dot" aria-hidden="true"/>}<span className="sheet-job-text" title={value}>{value}</span></>}</td>
-   })}</tr>})}</tbody></table></div>
+   })}{showScreenshots && <td className="sheet-screenshot-col">
+     {evidence && <span className="sourcing-screenshot-badge" data-decision={evidence.decision} title={screenshotLabels[evidence.decision]}>
+       {evidence.decision === "pending" ? "Pending review" : evidence.decision === "rejected" ? "Needs attention" : screenshotLabels[evidence.decision]}
+     </span>}
+     {canLaunch && <ScreenshotLaunch tabId={tab.id} rowId={rowId} created={createdAt}/>}
+   </td>}</tr>})}</tbody></table></div>
    {pages>1&&<div className="sourcing-viewer-pagination"><Button variant="outline" size="sm" disabled={currentPage===0} onClick={()=>setPage(currentPage-1)}>Previous rows</Button><span>Page {currentPage+1} of {pages} · {rows.length} jobs</span><Button variant="outline" size="sm" disabled={currentPage>=pages-1} onClick={()=>setPage(currentPage+1)}>Next rows</Button></div>}
   </>}
  </section>
 }
 
 /** Rows for one queue view, newest updated links first by default. */
-function queueRows(snapshot:Snapshot,status:QueueStatus,focus:QueueFocus|null,day:string,now:number,dayStart:number,reverse=false,ageOrder?:JobAgeOrder,onlyOnePage=false){
+function queueRows(snapshot:Snapshot,status:QueueStatus,focus:QueueFocus|null,day:string,now:number,dayStart:number,reverse=false,ageOrder?:JobAgeOrder,linkFilter:QueueLinkFilter|null=null){
  const value=(r:number,c:number)=>String(snapshot.rows[r]?.[c]?.value??"")
  return snapshot.rows.map((cells,index)=>({cells,index,life:index>0?rowLifecycle(snapshot,index,value,now,dayStart):null}))
   .filter(({index,life})=>{
    if(!life||!life.job)return false
    if(day&&(snapshot.row_dates?.[index]||"undated")!==day)return false
-   return inQueue(life,{status,focus,onlyOnePage})
+   return inQueue(life,{status,focus,linkFilter})
   })
   .sort((a,b)=>ageOrder?compareJobAge(snapshot,a.index,b.index,ageOrder):compareJobRecency(snapshot,a.index,b.index,reverse,a.life!.created,b.life!.created))
   .map(({cells,index,life})=>({cells,index,expiring:life!.expiring}))

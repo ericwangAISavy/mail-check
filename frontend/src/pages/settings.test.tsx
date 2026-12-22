@@ -11,9 +11,8 @@ const clients: QueryClient[] = []
 let saved: Settings
 const bootstrap: Bootstrap = { readiness: { model: true, accounts: true, privacy_ack: false, outlook: false }, counts: {}, taxonomy: [], presets: [], account_count: 1, last_run: "Never checked" }
 beforeEach(() => {
-  saved = { llm: { base_url: "http://localhost:11434", batch_size: 5, max_body_chars: 1200, timeout_seconds: 60, classification_deadline_seconds: 300, concurrency: 1, num_ctx: 8192, think: false, keep_alive: "5m" }, check: { lookback_days: 2, retain_days: 7 }, watch: { interval_minutes: 10, auto_check: false }, outlook: { client_id: "" }, privacy_ack: false }
+  saved = { llm: { base_url: "http://localhost:11434", model: "test-model", batch_size: 5, max_body_chars: 1200, timeout_seconds: 60, classification_deadline_seconds: 300, concurrency: 1 }, check: { lookback_days: 2, retain_days: 7 }, watch: { interval_minutes: 10, auto_check: false }, outlook: { client_id: "" }, privacy_ack: false }
   vi.spyOn(api, "settings").mockImplementation(async () => ({ settings: structuredClone(saved), rules: [], categories: [], config_path: "config.toml", db_path: "mail.db" }))
-  vi.spyOn(api, "activeModel").mockResolvedValue({ model: "test-model", loaded: true, message: "Ready" })
 })
 afterEach(() => { cleanup(); clients.splice(0).forEach((client) => client.clear()); vi.restoreAllMocks() })
 function mount() {
@@ -24,11 +23,11 @@ function mount() {
 it("does not discard unsaved model settings when privacy acknowledgement is saved", async () => {
   const post = vi.spyOn(api, "post").mockImplementation(async () => { saved.privacy_ack = true; return { message: "Saved" } as any })
   mount()
-  fireEvent.change(await screen.findByLabelText("Ollama server URL", { exact: false }), { target: { value: "http://new-server:11434" } })
+  fireEvent.change(await screen.findByLabelText("Model server URL", { exact: false }), { target: { value: "http://new-server:11434" } })
   fireEvent.click(screen.getByRole("checkbox"))
   await waitFor(() => expect(post).toHaveBeenCalledWith("/api/settings", { privacy_ack: true }))
   await screen.findByText("Privacy acknowledgement saved.")
-  expect((screen.getByLabelText("Ollama server URL", { exact: false }) as HTMLInputElement).value).toBe("http://new-server:11434")
+  expect((screen.getByLabelText("Model server URL", { exact: false }) as HTMLInputElement).value).toBe("http://new-server:11434")
   expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(true)
   expect(screen.getAllByRole("button", { name: "Save changes" }).length).toBe(2)
 })
@@ -42,7 +41,7 @@ it("preserves edits made while a settings save is in flight", async () => {
   let finish!: (value: unknown) => void
   const post = vi.spyOn(api, "post").mockImplementation(() => new Promise((resolve) => { finish = resolve as typeof finish }))
   mount()
-  const input = await screen.findByLabelText("Ollama server URL", { exact: false })
+  const input = await screen.findByLabelText("Model server URL", { exact: false })
   fireEvent.change(input, { target: { value: "http://first:11434" } })
   fireEvent.click(screen.getAllByRole("button", { name: "Save changes" })[0])
   await waitFor(() => expect(post).toHaveBeenCalledOnce())
@@ -56,10 +55,21 @@ it("preserves edits made while a settings save is in flight", async () => {
 it("does not test the old saved endpoint while a different model URL is unsaved", async () => {
   const post = vi.spyOn(api, "post")
   mount()
-  fireEvent.change(await screen.findByLabelText("Ollama server URL", { exact: false }), { target: { value: "http://unsaved:11434" } })
+  fireEvent.change(await screen.findByLabelText("Model server URL", { exact: false }), { target: { value: "http://unsaved:11434" } })
   expect((screen.getByRole("button", { name: "Test connection" }) as HTMLButtonElement).disabled).toBe(true)
   expect(screen.getByText("Save model changes before testing this connection.")).toBeTruthy()
   expect(post).not.toHaveBeenCalled()
+})
+
+it("loads a model picklist from the server and lets you pick from it",async()=>{
+  const availableModels=vi.spyOn(api,"availableModels").mockResolvedValue({models:["gemma4-26b","qwen3"]})
+  mount()
+  fireEvent.click(await screen.findByRole("button",{name:"Load models"}))
+  await waitFor(()=>expect(availableModels).toHaveBeenCalledWith("http://localhost:11434",expect.anything()))
+  const select=await screen.findByLabelText("Model",{exact:false,selector:"select"}) as HTMLSelectElement
+  expect(Array.from(select.options).map(o=>o.value)).toEqual(["test-model","gemma4-26b","qwen3"])
+  fireEvent.change(select,{target:{value:"qwen3"}})
+  expect(select.value).toBe("qwen3")
 })
 
 it("saves the selected check range and retains fallback days",async()=>{

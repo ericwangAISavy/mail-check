@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import re
 from contextlib import asynccontextmanager, nullcontext
 from ..maintenance import MaintenanceLock,lock_path,shared_writer
 import threading
@@ -18,12 +20,12 @@ from uuid import UUID
 from starlette.concurrency import run_in_threadpool
 from fastapi import FastAPI, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
-from .static_files import CompressedStaticFiles, PortableStaticFiles
+from .static_files import CompressedStaticFiles, PortableStaticFiles, install_confirmation_download
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field, ValidationError
 
 from .. import config as cfgmod
-from .. import followups, db, mini as mini_status, replies, outgoing, outlook_auth, secrets, interviews, interview_processes, payments, sourcing_verification, account_profiles
+from .. import followups, db, mini as mini_status, replies, reply_attachments, outgoing, outlook_auth, secrets, interviews, interview_processes, payments, sourcing_verification, account_profiles
 from ..analytics import DashboardFilters, dashboard_data
 from .. import bidder_visits
 from .. import desktop_release
@@ -219,15 +221,26 @@ class ImapReconnectBody(BaseModel):
 class OutlookStartBody(BaseModel):
     label: str
     reconnect: bool = False
+    calendar_write: bool = False
+
+
+class CreateCalendarEventBody(BaseModel):
+    operation: UUID
+    account_id: int = Field(gt=0)
+    title: str = Field(min_length=1, max_length=255)
+    start: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$")
+    end: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$")
+    timezone: str = Field(min_length=1, max_length=100)
+    attendees: list[str] = Field(default_factory=list, max_length=50)
+    location: str = Field(default="", max_length=500)
+    notes: str = Field(default="", max_length=10000)
 
 
 class SettingsBody(BaseModel):
     auto_check: bool | None = None
     outlook_client_id: str | None = None
     base_url: str | None = None
-    num_ctx: int | None = None
-    think: bool | None = None
-    keep_alive: str | None = None
+    model: str | None = None
     timeout_seconds: int | None = None
     classification_deadline_seconds: int | None = None
     batch_size: int | None = None
@@ -250,6 +263,7 @@ class RuleBody(BaseModel):
 
 class MessageSummary(BaseModel):
     pk: int
+    has_conversation: bool = False
     message_id: str
     subject: str
     from_addr: str
@@ -326,11 +340,34 @@ class AccountsResponse(BaseModel):
     outlook_ready: bool
 
 
+class ConversationMessage(BaseModel):
+    pk: int
+    subject: str
+    sender: str
+    snippet: str
+    sent_at: datetime | None
+    date_display: str
+
+
+class ConversationReply(BaseModel):
+    operation: str
+    body: str
+    sent_at: datetime | None
+    date_display: str
+
+
+class MessageConversation(BaseModel):
+    messages: list[ConversationMessage]
+    sent: list[ConversationReply]
+    limited: bool = False
+
+
 class ReaderResponse(BaseModel):
     message: MessageSummary
     body_html: str
     original_html: str | None = None
     replies: list[dict] = Field(default_factory=list)
+    conversation: MessageConversation | None = None
 
 
 class BootstrapReadiness(BaseModel):
@@ -788,9 +825,21 @@ def _resume_live_inbox(cfg, *, admit=None):
 
 def _scheduler() -> None:
     """Resume saved calendar work independently of the optional mail schedule."""
+    from ..link_history import expire_links
+    from ..native_sourcing import LINK_CLEANUP_INTERVAL
+
     coverage_checked = 0.0
+    next_link_cleanup = 0.0
     while True:
         time.sleep(2)
+        if time.monotonic() >= next_link_cleanup:
+            next_link_cleanup = time.monotonic() + LINK_CLEANUP_INTERVAL
+            try:
+                if cfgmod.db_path().is_file():
+                    with db.session() as conn:
+                        expire_links(conn)
+            except Exception:
+                logging.getLogger(__name__).exception('Job sourcing link cleanup failed.')
         try:
             cfg = cfgmod.load()
             if not cfg.watch.auto_check:
@@ -868,6 +917,7 @@ def create_app(*, allowed_hosts: list[str] | None = None, secure_cookies: bool =
         return None
 
     install_sourcing(app, frontend_page, secure_cookies, gateway_managed=bool(worker_secret))
+    install_confirmation_download(app, FRONTEND_DIST)
     if worker_secret:
         from .auto_bid_routes import install as install_auto_bid
         install_auto_bid(app)
@@ -1184,7 +1234,7 @@ def create_app(*, allowed_hosts: list[str] | None = None, secure_cookies: bool =
             chosen = calendar_colors.colors(conn)
             defaults = calendar_colors.default_colors(conn)
             accounts = [
-                {"id": a.id, "label": a.label, "email": a.email, "calendar_color": chosen.get(a.id),
+                {"id": a.id, "label": a.label, "email": a.email, "provider": a.provider, "calendar_color": chosen.get(a.id),
                  "calendar_default_color": defaults.get(a.id)}
                 for a in db.list_accounts(conn, only_enabled=True)
             ]
@@ -1228,6 +1278,50 @@ def create_app(*, allowed_hosts: list[str] | None = None, secure_cookies: bool =
     @app.post("/api/interviews/sync")
     def interview_sync(body: CheckBody | None = None):
         return api_check((body or CheckBody()).model_copy(update={"mode": "calendar"}))
+
+    @app.post("/api/interviews/events", status_code=201)
+    def create_interview_event(request: Request, body: CreateCalendarEventBody):
+        from ..sources.outlook import CalendarWritePermissionError
+
+        if request.state.role != "admin":
+            return _err("Admin access required", 403)
+        title = body.title.strip()
+        if not title:
+            return _err("Enter an event title.", 422)
+        start, bad_start = interviews.instant(body.start, body.timezone)
+        end, bad_end = interviews.instant(body.end, body.timezone)
+        if bad_start or bad_end:
+            return _err("Choose an unambiguous start and end time in the displayed time zone.", 422)
+        if end <= start:
+            return _err("End time must be after start time.", 422)
+        attendees = list(dict.fromkeys(address.strip().lower() for address in body.attendees))
+        if any(len(address) > 254 or not re.fullmatch(r"[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+", address) for address in attendees):
+            return _err("Enter a valid email address for each attendee.", 422)
+        with db.session() as conn:
+            account = db.get_account_by_id(conn, body.account_id)
+        if not account or not account.enabled or account.provider != "outlook":
+            return _err("Choose an enabled Outlook calendar.", 404)
+        attendees = [address for address in attendees if address != account.email.lower()]
+        event = {
+            "transactionId": str(body.operation), "subject": title,
+            "start": {"dateTime": start.removesuffix("+00:00"), "timeZone": "UTC"},
+            "end": {"dateTime": end.removesuffix("+00:00"), "timeZone": "UTC"},
+            "location": {"displayName": body.location.strip()},
+            "body": {"contentType": "text", "content": body.notes.strip()},
+            "attendees": [{"type": "required", "emailAddress": {"address": address}} for address in attendees],
+        }
+        try:
+            booking = build_source(account, cfgmod.load()).create_calendar_event(event)
+        except CalendarWritePermissionError as exc:
+            return _err(str(exc), 409)
+        except SourceError as exc:
+            return _err(str(exc), 502)
+        try:
+            with db.session() as conn:
+                event_id = interviews.save_created_booking(conn, account, booking)
+        except sqlite3.Error:
+            return _err("Outlook saved the event. Retry this draft to finish syncing it to OfferPath.", 503)
+        return {"id": event_id, "start_at": booking.start.isoformat(), "invited": len(attendees)}
 
     @app.get("/api/interviews/{event_id}/job-matches")
     def interview_job_matches(request: Request, event_id: int,
@@ -1301,6 +1395,9 @@ def create_app(*, allowed_hosts: list[str] | None = None, secure_cookies: bool =
                     result['workday'].pop('account_confirmations',None)
                     result['workday'].pop('account_runs',None)
                     result['workday'].pop('account_totals',None)
+                    result['workday'].pop('account_workload_totals',None)
+                    result['workday'].pop('account_checked_intervals',None)
+                    result['workday'].pop('account_untimed_checks',None)
             return result
 
     @app.get("/api/payments")
@@ -1315,7 +1412,9 @@ def create_app(*, allowed_hosts: list[str] | None = None, secure_cookies: bool =
             viewer = request.state.bidder_id if is_bidder else None
             policy = payments.visibility(conn,viewer) if viewer else None
             scope = None if viewer and policy['other_work_visible'] else viewer
-            report = payments.report(conn,week,admin=viewer is None,bidder_id=scope,read_only=True)
+            if not conn.in_transaction:
+                conn.execute("BEGIN")
+            report = payments.report(conn,week,admin=viewer is None,bidder_id=scope,read_only=True,include_workload=True)
             return payments.bidder_report(report,viewer,policy) if viewer else report
 
     def payment_write(action):
@@ -1480,6 +1579,8 @@ def create_app(*, allowed_hosts: list[str] | None = None, secure_cookies: bool =
         if request.state.role == "bidder":
             bidder = request.state.bidder_id
         with db.session(read_deadline=page_read_deadline(request)) as conn:
+            conn.execute("PRAGMA query_only=ON")
+            conn.execute("BEGIN")
             try:
                 return dashboard_metrics.report(conn, weeks=weeks, start=first, end=last, account=account or None,
                                                 bidder=bidder, admin=admin)
@@ -1614,16 +1715,22 @@ def create_app(*, allowed_hosts: list[str] | None = None, secure_cookies: bool =
 
     @app.get("/api/triage", response_model=TriageResponse)
     def api_triage(request: Request, view: str = "queue", category: str | None = None,
-                   account: str | None = None, days: int = 30, q: str = Query(default="", max_length=200), live: bool = False):
+                   account: str | None = None, days: int | None = None, q: str = Query(default="", max_length=200), live: bool = False):
         """Read the same bounded, body-free rows as the original console."""
+        from .. import mail_threads
+
         if view not in ("queue", "all", "completed"):
             return _err("Unknown mail view.")
-        if days not in (0, 1, 2, 3, 7, 14, 30, 90):
+        q = q.strip()
+        days = (-1 if q else 30) if days is None else days
+        if days not in (-1, 0, 1, 2, 3, 7, 14, 30, 90):
             return _err("Choose a supported time range.")
         now = datetime.now(timezone.utc)
         # Match the Chicago accounting day used by Bidder management.
-        since = (datetime.combine(now.astimezone(payments.ZONE).date(), datetime.min.time(), payments.ZONE).astimezone(timezone.utc)
-                 if days == 0 else now - timedelta(days=days)).isoformat()
+        since = None if days == -1 else (
+            datetime.combine(now.astimezone(payments.ZONE).date(), datetime.min.time(), payments.ZONE).astimezone(timezone.utc)
+            if days == 0 else now - timedelta(days=days)
+        ).isoformat()
         handled = {"queue": False, "completed": True, "all": None}[view]
         viewer=request.state.bidder_id if request.state.role=='bidder' else None
         with db.session(read_deadline=page_read_deadline(request)) as conn:
@@ -1642,6 +1749,7 @@ def create_app(*, allowed_hosts: list[str] | None = None, secure_cookies: bool =
                 search=q,
                 bidder_id=viewer,
             ) if viewer or view != "queue" or not category or category in ACTIONABLE_CATEGORIES else []
+            marked = mail_threads.marked_messages(conn, [row["pk"] for row in rows], include_sent=not viewer)
             counts, summary = db.triage_counts(conn, since_iso=since, account_label=account,
                                         handled=handled, search=q,bidder_id=viewer)
             if view == "queue" and not viewer:
@@ -1656,6 +1764,7 @@ def create_app(*, allowed_hosts: list[str] | None = None, secure_cookies: bool =
         timeline: list = []
         for row in rows:
             item = _decorate(row)
+            item["has_conversation"] = row["pk"] in marked
             if viewer:item.update(open_url=None,provider_url=None)
             grouped[item["tier"]].append(item)
             timeline.append(item)
@@ -1674,9 +1783,8 @@ def create_app(*, allowed_hosts: list[str] | None = None, secure_cookies: bool =
         return {
             "check_schedule": schedule,
             "view": view,
-            # Bidders read one timeline in received order, regardless of category.
-            "groups": ([{"tier": "all", "label": "All mail", "items": timeline}] if timeline else [])
-                      if viewer else
+            "groups": ([{"tier": "all", "label": "Search results" if q else "Inbox", "items": timeline}] if timeline else [])
+                      if viewer or q else
                       [{"tier": tier, "label": TIER_META[tier][0],
                         "items": grouped[tier]} for tier in TIER_ORDER if grouped[tier]],
             "summary": summary,
@@ -1685,25 +1793,45 @@ def create_app(*, allowed_hosts: list[str] | None = None, secure_cookies: bool =
             "selected_account": account,
             "selected_category": category,
             "days": days,
-            "total": len(rows),
+            "total": (counts.get(category, 0) if category else sum(counts.values())) if q else len(rows),
         }
 
     @app.get("/api/messages/{pk}", response_model=ReaderResponse)
-    def api_message(pk: int, request: Request):
+    def api_message(pk: int, request: Request, conversation: bool = True):
+        from .. import mail_threads
+        from ..confirmation_counts import receipt_stamp
+
         with db.session() as conn:
             viewer=request.state.bidder_id if request.state.role=='bidder' else None
-            if viewer:
-                conn.execute('PRAGMA query_only=ON')
-                conn.execute('BEGIN')
+            conn.execute('PRAGMA query_only=ON')
+            conn.execute('BEGIN')
             if viewer and not bidder_message_allowed(conn,viewer,pk):return _err('No such message.',404)
             row = db.get_triaged(conn, pk)
             if not row:
                 return _err("No such message.", 404)
             body_html = bodyhtml.render_body(row["body_text"])
-            sent_replies = [] if viewer else replies.history(conn,pk)
+            sent_replies = [] if viewer or not conversation else replies.history(conn,pk)
+            thread = None
+            if conversation:
+                related = mail_threads.related_messages(conn, row["account_id"], pk)
+                messages = related[:mail_threads.LIMIT]
+                sent = [] if viewer else mail_threads.sent_replies(conn, row["account_id"], [item["pk"] for item in messages])
+                thread = {
+                    "messages": [{
+                        "pk": item["pk"], "subject": item["subject"] or "(no subject)",
+                        "sender": item["from_name"] or item["from_addr"] or "Unknown sender",
+                        "snippet": item["snippet"] or "", "sent_at": receipt_stamp(item["sent_at"]),
+                        "date_display": _fmt_date(item["sent_at"]),
+                    } for item in messages],
+                    "sent": [{
+                        "operation": item["operation"], "body": item["body"],
+                        "sent_at": receipt_stamp(item["sent_at"]), "date_display": _fmt_date(item["sent_at"]),
+                    } for item in sent[:mail_threads.LIMIT]],
+                    "limited": len(related) > mail_threads.LIMIT or len(sent) > mail_threads.LIMIT,
+                }
         message=_decorate(row)
         if viewer:message.update(open_url=None,provider_url=None)
-        return {"message": message, "body_html": str(body_html), "replies":sent_replies,
+        return {"message": message, "body_html": str(body_html), "replies":sent_replies, "conversation":thread,
                 "original_html": bodyhtml.sanitize_original(row["original_html"]) if row["original_html"] else None}
 
     @app.get("/followups")
@@ -1726,6 +1854,24 @@ def create_app(*, allowed_hosts: list[str] | None = None, secure_cookies: bool =
         try:
             with db.session() as conn: return replies.context(conn,pk,mode)
         except replies.ReplyError as exc: return _err(str(exc),exc.status)
+
+    @app.post("/api/messages/{pk}/reply/attachments")
+    async def stage_reply_attachment(pk: int, request: Request, name: str = Query(min_length=1, max_length=400)):
+        data = await request.body()
+        def stage():
+            with db.session() as conn: row = replies.account_message(conn, pk)
+            return reply_attachments.stage(pk, row['account_id'], name, request.headers.get('content-type'), data)
+        try: return await asyncio.to_thread(stage)
+        except replies.ReplyError as exc: return _err(str(exc), exc.status)
+        except reply_attachments.AttachmentError as exc: return _err(str(exc), exc.status)
+
+    @app.delete("/api/messages/{pk}/reply/attachments/{attachment_id}")
+    def discard_reply_attachment(pk: int, attachment_id: str):
+        try:
+            with db.session() as conn: row = replies.account_message(conn, pk)
+        except replies.ReplyError as exc: return _err(str(exc), exc.status)
+        reply_attachments.discard(attachment_id, pk, row['account_id'])
+        return {"ok": True}
 
     @app.post("/api/messages/{pk}/reply")
     def send_reply(pk: int, body: replies.ReplyBody):
@@ -2440,7 +2586,8 @@ def create_app(*, allowed_hosts: list[str] | None = None, secure_cookies: bool =
             outlook_auth.abort(old)
 
         try:
-            pending = outlook_auth.begin_device_flow(label, cfg.outlook.client_id)
+            pending = (outlook_auth.begin_device_flow(label, cfg.outlook.client_id, calendar_write=True)
+                       if body.calendar_write else outlook_auth.begin_device_flow(label, cfg.outlook.client_id))
         except outlook_auth.OutlookAuthError as exc:
             return _err(str(exc))
         pending.defer_cache_save = True
@@ -2552,9 +2699,8 @@ def create_app(*, allowed_hosts: list[str] | None = None, secure_cookies: bool =
             cfg = cfgmod.load()
             data = cfg.model_dump()
             for field in (
-                "base_url", "batch_size", "max_body_chars", "concurrency",
-                "num_ctx", "think", "keep_alive", "timeout_seconds",
-                "classification_deadline_seconds",
+                "base_url", "model", "batch_size", "max_body_chars", "concurrency",
+                "timeout_seconds", "classification_deadline_seconds",
             ):
                 value = getattr(body, field)
                 if value is not None:
@@ -2591,11 +2737,9 @@ def create_app(*, allowed_hosts: list[str] | None = None, secure_cookies: bool =
 
         cfg = cfgmod.load()
         if not cfg.is_llm_ready():
-            return _err("Set the Ollama server URL first.")
-        with db.session() as conn:
-            fallback = db.last_llm_model(conn)
+            return _err("Set the model server URL and model first.")
         try:
-            with LLMClient.from_config(cfg.llm, fallback_model=fallback) as client:
+            with LLMClient.from_config(cfg.llm) as client:
                 reply = client.ping()
         except LLMError as exc:
             return _err(str(exc))
@@ -2604,23 +2748,24 @@ def create_app(*, allowed_hosts: list[str] | None = None, secure_cookies: bool =
     @app.get("/api/settings/model")
     def api_settings_model():
         """Which model the next check would use, without sending it any work."""
-        from ..llm import LLMClient, LLMError
-
         cfg = cfgmod.load()
         if not cfg.is_llm_ready():
-            return {"model": None, "loaded": False, "message": "Set the Ollama server URL first."}
-        with db.session() as conn:
-            fallback = db.last_llm_model(conn)
+            return {"model": None, "loaded": False, "message": "Set the model server URL and model first."}
+        return {"model": cfg.llm.model, "loaded": True, "message": "Configured and ready."}
+
+    @app.get("/api/settings/models")
+    def api_settings_models(base_url: str = ""):
+        """Model ids the server at ``base_url`` offers, for a Settings picklist.
+
+        Takes the URL as a query param (not the saved config) so the list can
+        be fetched while the admin is still editing, before saving.
+        """
+        from ..llm import LLMError, list_models
+
         try:
-            with LLMClient.from_config(cfg.llm, fallback_model=fallback) as client:
-                model = client.resolve_model()
+            return {"models": list_models(base_url)}
         except LLMError as exc:
-            return {"model": None, "loaded": False, "message": str(exc)}
-        if client.model_loaded:
-            return {"model": model, "loaded": True, "message": "Loaded on the Ollama server."}
-        return {"model": model, "loaded": False,
-                "message": "Nothing is loaded right now; the next check will load this "
-                           "model, the last one that classified your mail."}
+            return _err(str(exc))
 
     @app.post("/api/rules")
     def api_add_rule(body: RuleBody):

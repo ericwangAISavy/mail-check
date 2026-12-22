@@ -1,6 +1,7 @@
 """Filter incoming job rows only; account history remains untouched."""
 import json
 import re
+import time
 import unicodedata
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
@@ -95,6 +96,7 @@ def role_settings(conn):
 def filter_rows(conn,tab,ids):
     """Only supplied incoming rows can be deleted. Keep the first incoming copy."""
     from .sourcing_structure import reorder, ordered_rows
+    from .native_sourcing import LINK_RETENTION_SECONDS
     from .sourcing_progress import report
     ids=set(ids)
     report(0,len(ids))
@@ -102,11 +104,13 @@ def filter_rows(conn,tab,ids):
     if not ids:return summary
     blocked={company_key(name) for name in companies(conn)}
     blocked_roles=[role_key(keyword) for keyword in roles(conn,tab['account_id'])]
+    cutoff = time.time() - LINK_RETENTION_SECONDS
     rows=conn.execute('''SELECT r.id,r.tab_id,c.kind,v.value FROM native_rows r
         JOIN native_tabs t ON t.id=r.tab_id JOIN native_columns c ON c.tab_id=t.id
         JOIN native_cells v ON v.row_id=r.id AND v.column_id=c.id
         WHERE (t.account_id=? OR t.id=?) AND c.kind IN ('company','role','link','check')
-        ORDER BY r.position,r.id''',(tab['account_id'],tab['id']))
+        AND COALESCE(r.link_updated_at,r.created_at,?)>=?
+        ORDER BY r.position,r.id''',(tab['account_id'],tab['id'],cutoff,cutoff))
     values={}
     for row in rows:values.setdefault(row['id'],{})[row['kind']]=row['value']
     seen={link_key(v['link']) for key,v in values.items() if key not in ids and v.get('link','').strip()}

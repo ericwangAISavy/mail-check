@@ -241,8 +241,13 @@ def _same_booking(left, right):
     if left.get('end_at') and right.get('end_at') and _utc(left['end_at'])!=_utc(right['end_at']):return False
     normalize=lambda value: ' '.join((value or '').split()).casefold()
     organizers=[normalize(item.get('organizer_email')) for item in (left,right)]
-    if all(organizers) and organizers[0]!=organizers[1]:return False
     links=[safe_url(item.get('meeting_url') or '') for item in (left,right)]
+    if all(organizers) and organizers[0]!=organizers[1]:
+        # A scheduling system often sends the invitation while a recruiter owns the
+        # calendar event. The same room for the same start and end is one meeting,
+        # but a cancelled copy must never stand in for an active one.
+        cancelled=[item.get('status')=='Cancelled' for item in (left,right)]
+        return bool(all(links) and links[0]==links[1] and left.get('end_at') and right.get('end_at') and cancelled[0]==cancelled[1])
     if all(links):return links[0]==links[1]
     participants=[]
     for item in (left,right):
@@ -461,7 +466,8 @@ def process_run(conn, cfg, result) -> None:
 def _known_calendar_interviews(conn, account_id):
     """Keep proven interview identity through title changes, never legacy holidays."""
     rows = conn.execute("""SELECT s.external_message_id,s.source_subject,s.source_sender,e.calendar_uid,e.recurrence_id,
-        e.company,e.role,e.stage,e.manual_fields,COALESCE(c.interview_related,0) AS interview_related
+        e.company,e.role,e.stage,e.manual_fields,COALESCE(c.interview_related,0) AS interview_related,
+        COALESCE(c.created_in_offerpath,0) AS created_in_offerpath
         FROM interview_sources s JOIN interview_events e ON e.id=s.event_id
         LEFT JOIN interview_calendar_state c ON c.source_id=s.id WHERE s.account_id=?""", (account_id,))
     return [row for row in rows if json.loads(row['manual_fields']) or row['interview_related'] or (row['role'] or '').strip()
@@ -501,6 +507,16 @@ def _save_calendar_booking(conn, account, booking, details, *, analysis_enabled)
         ON CONFLICT(source_id) DO UPDATE SET start_at=excluded.start_at,end_at=excluded.end_at,present=1,interview_related=1""",
         (candidate['start_at'],candidate['end_at'],account.id,booking.provider_id))
     return change
+
+
+def save_created_booking(conn, account, booking):
+    with db.atomic_write(conn):
+        _save_calendar_booking(conn, account, booking, None, analysis_enabled=False)
+        source = conn.execute("""SELECT id,event_id FROM interview_sources
+            WHERE account_id=? AND external_message_id=? ORDER BY id LIMIT 1""",
+            (account.id, booking.provider_id)).fetchone()
+        conn.execute("UPDATE interview_calendar_state SET created_in_offerpath=1 WHERE source_id=?", (source["id"],))
+    return source["event_id"]
 
 
 def _calendar_read(source, state, since, until, *, incremental):
@@ -563,7 +579,7 @@ def collect_calendar_events(conn, cfg, *, account_label=None, since_days=None, s
     with CalendarAnalyzer(conn, cfg, status, client=analysis_client, defer=defer_analysis) as analyzer:
         for account in accounts:
             first_error = len(errors)
-            status(f"Collecting calendar events from {account.label}…")
+            status(f"{account.email} · calendar")
             try:
                 if account.provider != "outlook":
                     raise SourceError("IMAP cannot read provider calendars directly. Email calendar invitations are analyzed separately after mail sync. Microsoft sign-in with Calendars.Read enables direct calendar collection.")
@@ -573,6 +589,7 @@ def collect_calendar_events(conn, cfg, *, account_label=None, since_days=None, s
                 known_ids = {r['external_message_id'] for r in known}
                 known_uids = {(r['calendar_uid'],r['recurrence_id']) for r in known if r['calendar_uid']}
                 manual_ids = {r['external_message_id'] for r in known if json.loads(r['manual_fields'])}
+                created_ids = {r['external_message_id'] for r in known if r['created_in_offerpath']}
                 complete = True
                 snapshot_started = time.time()
                 state = SyncState(conn,account)
@@ -594,7 +611,7 @@ def collect_calendar_events(conn, cfg, *, account_label=None, since_days=None, s
                     evidence = interview_evidence(booking.title + "\n" + booking.description, booking.categories,
                         organizer=" ".join(filter(None,[booking.organizer_name,booking.organizer_email])))
                     recognized = booking.provider_id in known_ids or (booking.uid,booking.recurrence_id) in known_uids
-                    manually_created = manual_calendar_booking(booking)
+                    manually_created = booking.provider_id in created_ids or manual_calendar_booking(booking)
                     analysis = analyzer.analyze(account, booking)
                     if analysis and uncertain(analysis) and not defer_analysis:
                         from .calendar_queue import retain_uncertain

@@ -1,5 +1,6 @@
 export type Category = { name: string; label: string; tier: string; count?: number }
 export type Message = {
+  has_conversation?: boolean
   pk: number; message_id: string; subject: string; from_addr: string; from_name: string
   date_utc: string | null; snippet: string; provider_url: string | null; handled_at: string | null
   application_matched?: boolean
@@ -9,6 +10,9 @@ export type Message = {
   summary: string; source: string; open_url: string | null; open_label: string
 }
 export type TriageGroup = { tier: string; label: string; items: Message[] }
+export type ConversationMessage = { pk: number; subject: string; sender: string; snippet: string; sent_at: string | null; date_display: string }
+export type ConversationReply = { operation: string; body: string; sent_at: string | null; date_display: string }
+export type MailConversation = { messages: ConversationMessage[]; sent: ConversationReply[]; limited: boolean }
 export type TriageData = {
   check_schedule?: { automatic: boolean; running: boolean; next_at: string | null; live?: { enabled: boolean; interval_seconds: number; running: boolean; last_checked_at: string | null; next_at: string | null; last_attempt_at?: string | null; last_check_ok?: boolean | null; disabled_reason?: string | null; updated_at?: string | null } } | null
   view: "queue" | "all" | "completed"; groups: TriageGroup[]; total: number
@@ -35,7 +39,7 @@ export type Bootstrap = {
   last_run: string; account_count: number
 }
 export type Settings = {
-  llm: { base_url: string; batch_size: number; max_body_chars: number; timeout_seconds: number; classification_deadline_seconds: number; concurrency: number; num_ctx: number; think: boolean; keep_alive: string }
+  llm: { base_url: string; model: string; batch_size: number; max_body_chars: number; timeout_seconds: number; classification_deadline_seconds: number; concurrency: number }
   check: { mode?: "lookback" | "since_last"; lookback_days: number; retain_days: number }
   watch: { interval_minutes: number; other_interval_minutes?: number; auto_check: boolean }
   outlook: { client_id: string }; privacy_ack: boolean
@@ -58,7 +62,7 @@ export type InterviewSource = {
   source_subject: string; source_sender: string; source_received_at: string; account_enabled: boolean
 }
 export type CalendarAnalysisProgress = { done:number;pending:number;needs_review?:number;total:number;retrying:number;running:number;retry_in:number;last_error:string }
-export type CalendarAccount = { id: number; label: string; email: string; calendar_color?: number | null; calendar_default_color?: number | null }
+export type CalendarAccount = { id: number; label: string; email: string; provider?: string; calendar_color?: number | null; calendar_default_color?: number | null }
 export type InterviewData = { analysis?: CalendarAnalysisProgress; companies: string[]; events: InterviewEvent[]; accounts: CalendarAccount[]; stages: string[]; statuses: string[] }
 export type ProcessEvent = InterviewEvent & { organization_domains: string[]; assignment_reason: string | null }
 export type ProcessMilestone = {

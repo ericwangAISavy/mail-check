@@ -26,6 +26,17 @@ it("reports the OS reduced-motion preference, reactively", () => {
   expect(result.current).toBe(true)
 })
 
+it("doesn't throw when window.matchMedia returns a plain object with no addEventListener", () => {
+  // Some tests elsewhere in the app stub matchMedia with a bare { matches } object (no
+  // addEventListener/removeEventListener) — and very old Safari only ever had the
+  // deprecated addListener/removeListener. Either way, mounting (and unmounting) must fall
+  // back to the one-time snapshot instead of throwing.
+  vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true })))
+  const { result, unmount } = renderHook(() => useReducedMotion())
+  expect(typeof result.current).toBe("boolean")
+  expect(() => unmount()).not.toThrow()
+})
+
 it("prefersReducedMotion reads the same media query without a component", () => {
   media.matches = true
   expect(prefersReducedMotion()).toBe(true)
@@ -34,7 +45,7 @@ it("prefersReducedMotion reads the same media query without a component", () => 
 it("counts up from 0 on first presentation and glides between later values, never jumping", () => {
   const raf = stubRaf()
   const { result, rerender } = renderHook(({ value }) => useCountUp(value), { initialProps: { value: 100 } })
-  expect(result.current).toBe(100) // the tween hasn't ticked yet; still the just-scheduled value until the first frame
+  expect(result.current).toBe(0) // the very first paint never flashes the final value
   act(() => raf.run([0]))
   expect(result.current).toBeGreaterThanOrEqual(0)
   expect(result.current).toBeLessThan(100)

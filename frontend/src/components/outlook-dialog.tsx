@@ -4,7 +4,7 @@ import {api,request} from "@/lib/api"
 import {Button} from "@/components/ui/button"
 import {Dialog,DialogContent,DialogDescription,DialogHeader,DialogTitle} from "@/components/ui/dialog"
 import {useToast} from "@/components/common"
-export default function OutlookDialog({ open, onOpenChange, refresh, accountLabel }: { open: boolean; onOpenChange: (open: boolean) => void; refresh: () => void; accountLabel?: string }) {
+export default function OutlookDialog({ open, onOpenChange, refresh, accountLabel, calendarWrite = false }: { open: boolean; onOpenChange: (open: boolean) => void; refresh: () => void; accountLabel?: string; calendarWrite?: boolean }) {
   const [label, setLabel] = useState("")
   const [flow, setFlow] = useState<{ user_code: string; verification_uri: string } | null>(null)
   const [message, setMessage] = useState("")
@@ -31,7 +31,7 @@ export default function OutlookDialog({ open, onOpenChange, refresh, accountLabe
   const start = async (event: FormEvent) => {
     event.preventDefault(); setPending(true); setMessage("")
     try {
-      const response = await api.post<{ user_code: string; verification_uri: string }>("/api/outlook/start", { label, reconnect: Boolean(accountLabel) })
+      const response = await api.post<{ user_code: string; verification_uri: string }>("/api/outlook/start", { label, reconnect: Boolean(accountLabel), ...(calendarWrite ? { calendar_write: true } : {}) })
       setFlow(response); window.open(response.verification_uri, "_blank", "noopener,noreferrer")
     } catch (error) { setMessage(error instanceof Error ? error.message : "Could not start Microsoft sign-in.") }
     finally { setPending(false) }

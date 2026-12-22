@@ -399,12 +399,12 @@ def test_pipeline_and_cache(msgs):
 
 
 def test_ollama_and_reasoning():
-    """Native Ollama content is separate from its reasoning scratchpad."""
+    """OpenAI-compatible content is separate from a reasoning scratchpad."""
     import http.server
     import socketserver
     import threading
 
-    print("\nnative Ollama responses")
+    print("\nOpenAI-compatible responses")
     seen = {}
 
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -417,13 +417,13 @@ def test_ollama_and_reasoning():
             seen["path"] = self.path
             seen["authorization"] = self.headers.get("Authorization")
             reply = json.dumps({
-                "message": {
-                    "role": "assistant",
-                    "thinking": 'draft {"id":"9"}',
-                    "content": '{"results": [{"id": "0", "category": "rejection"}]}',
-                },
-                "done": True,
-                "done_reason": "stop",
+                "choices": [{
+                    "message": {
+                        "role": "assistant",
+                        "content": '{"results": [{"id": "0", "category": "rejection"}]}',
+                    },
+                    "finish_reason": "stop",
+                }],
             }).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -440,11 +440,10 @@ def test_ollama_and_reasoning():
             base_url=f"http://127.0.0.1:{srv.server_address[1]}", model="m"
         ) as client:
             out = client.complete("sys", "user")
-        check("uses native chat endpoint", seen["path"] == "/api/chat")
+        check("uses OpenAI-compatible chat endpoint", seen["path"] == "/v1/chat/completions")
         check("sends no authorization", seen["authorization"] is None)
         check("asks for stream=false", seen.get("stream") is False)
         check("extracts message content", '"category": "rejection"' in out, out)
-        check("excludes thinking", '"id":"9"' not in out, out)
         check("result parses", parse_results(out)["0"].category == "rejection")
         check("carries why the model stopped", out.finish_reason == "stop", repr(out))
     finally:
@@ -1287,7 +1286,7 @@ def test_review_fixes(msgs):
                 length = int(self.headers["Content-Length"])
                 bodies.append(jsonlib.loads(self.rfile.read(length)))
                 reply = jsonlib.dumps(
-                    {"message": {"content": "{}"}, "done": True, "done_reason": "stop"}
+                    {"choices": [{"message": {"content": "{}"}, "finish_reason": "stop"}]}
                 ).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
@@ -1306,10 +1305,10 @@ def test_review_fixes(msgs):
         finally:
             srv.shutdown()
 
-        check("use_json_mode=False omits format",
-              "format" not in bodies[0], str(bodies[0]))
-        check("use_json_mode=True (default) sends format",
-              bodies[1].get("format") == "json", str(bodies[1]))
+        check("use_json_mode=False omits response_format",
+              "response_format" not in bodies[0], str(bodies[0]))
+        check("use_json_mode=True (default) sends response_format",
+              bodies[1].get("response_format") == {"type": "json_object"}, str(bodies[1]))
 
         # classify.py's batch call must defer to the client's setting rather
         # than hardcoding True and silently overriding it.

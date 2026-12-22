@@ -3,8 +3,9 @@ import { usePageState } from "@/lib/page-state"
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type Ref } from "react"
 import { Link } from "react-router-dom"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { ArrowLeft, ArrowUpRight, CalendarClock, Check, ChevronDown, Clock3, Filter, LoaderCircle, RefreshCw, Reply, RotateCcw, Sparkles } from "lucide-react"
+import { ArrowLeft, ArrowUpRight, CalendarClock, Check, ChevronDown, Clock3, Filter, LoaderCircle, MessagesSquare, RefreshCw, Reply, RotateCcw, Sparkles } from "lucide-react"
 import { InboxRefreshStatus } from "@/components/inbox-refresh-status"
+import { MailConversation } from "@/components/mail-conversation"
 import { EmailContent } from "@/components/email-content"
 import { ApiError, api, triageParams } from "@/lib/api"
 import { operationId } from "@/lib/operation-id"
@@ -13,6 +14,8 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Badge } from "@/components/ui/badge"
 import { CategoryBadge, EmptyState, Loading, PageHeading, modKey, useDoneMutation, useToast, useUndoShortcut } from "@/components/common"
 import type { Bootstrap, Message, TriageData } from "@/lib/types"
+import { CountUp } from "@/components/count-up"
+import { Highlight, MailSearch, searchTerms } from "@/components/mail-search"
 
 const ReplyComposer = lazy(() => import("@/components/reply-composer"))
 
@@ -52,7 +55,8 @@ export function Reader({ message, mobile, onBack, onDone, busy, canRetry = false
       <div className="reader-divider" />
       {error && <div className="inline-error" role="alert">Could not update this message. {data ? "Showing the last loaded copy." : "Please try again."}<Button variant="outline" size="sm" disabled={isFetching} onClick={()=>void refetch()}>Retry message</Button></div>}
       {isPending ? <Loading label="Opening message…" /> : !data && error ? null : data?.original_html ? <EmailContent html={data.original_html} /> : <div className="email-body" dangerouslySetInnerHTML={{ __html: data?.body_html || "<p>No message body was stored.</p>" }} />}
-      {!readOnly && ["outlook","imap"].includes(message.provider) && <Suspense fallback={<p role="status" className="inline-loading">Loading reply tools…</p>}><ReplyComposer key={`${message.account_label}:${message.message_id}`} messageId={message.message_id} pk={message.pk} accountLabel={message.account_label} provider={message.provider} mode={compose?.pk === message.pk ? compose.mode : null} onModeChange={mode=>setCompose(current=>mode?{pk:message.pk,mode}:current?.pk===message.pk?null:current)} replies={data?.replies || []}/></Suspense>}
+      {!readOnly && ["outlook","imap"].includes(message.provider) && <Suspense fallback={<p role="status" className="inline-loading">Loading reply tools…</p>}><ReplyComposer key={`${message.account_label}:${message.message_id}`} messageId={message.message_id} pk={message.pk} accountLabel={message.account_label} provider={message.provider} mode={compose?.pk === message.pk ? compose.mode : null} onModeChange={mode=>setCompose(current=>mode?{pk:message.pk,mode}:current?.pk===message.pk?null:current)} replies={data?.replies || []} showSentHistory={!data?.conversation?.sent.length}/></Suspense>}
+      {data?.conversation && <MailConversation conversation={data.conversation} current={message.pk} />}
     </div>
   </article>
 }
@@ -109,6 +113,17 @@ export default function TriagePage({ bootstrap, canManageSettings=true, bidderIn
   }, [])
   const [pageVisible, setPageVisible] = useState(() => document.visibilityState === "visible")
   const normalized = useMemo(() => {const next=triageParams(params.toString());if(bidderInbox)next.set("live","1");return next}, [params,bidderInbox])
+  const searchQuery = normalized.get("q") || ""
+  const searchRef = useRef<HTMLInputElement>(null)
+  const hitTerms = useMemo(() => searchTerms(searchQuery), [searchQuery])
+  // Outlook's shortcut for jumping to the search box.
+  useEffect(() => {
+    const focusSearch = (event: globalThis.KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "e") { event.preventDefault(); searchRef.current?.focus(); searchRef.current?.select() }
+    }
+    window.addEventListener("keydown", focusSearch)
+    return () => window.removeEventListener("keydown", focusSearch)
+  }, [])
   const query = useQuery({ queryKey: ["triage", normalized.toString(), bidderInbox ? "bidder" : "admin"], queryFn: ({ signal }) => api.triage(normalized, signal), placeholderData: (previous) => previous, enabled:!bidderInbox || pageVisible, refetchInterval:bidderInbox ? () => document.visibilityState === "visible" ? 12_000 : false : false, refetchOnWindowFocus:!bidderInbox })
   const updatingResults = query.isPlaceholderData && query.isFetching
   const recovery = useReadRecovery({scope:normalized.toString(),error:query.error,errorUpdatedAt:query.errorUpdatedAt,isFetching:query.isFetching,isSuccess:query.isSuccess,retry:query.refetch,enabled:!bidderInbox})
@@ -132,15 +147,27 @@ export default function TriagePage({ bootstrap, canManageSettings=true, bidderIn
   const selectedMessage = messages.find((message) => message.pk === selected) || (selected===targetPk?target.data?.message:null) || null
   const view = normalized.get("view") as TriageData["view"]
   const queued = Math.max(0, (data?.summary.actionable ?? 0) - (view === "queue" ? data?.counts.unclassified ?? 0 : 0))
-  const title = view === "queue" ? queued ? `${queued} to handle` : "All clear" : view === "all" ? "All mail" : "Completed"
-  const setFilter = (name: string, value: string) => {
-    const next = new URLSearchParams(normalized)
-    next.delete("live")
-    if (!value) next.delete(name); else next.set(name, value)
+  const title = searchQuery ? "Search results" : view === "queue" ? queued ? `${queued} to handle` : "All clear" : view === "all" ? "Inbox" : "Completed"
+  const updateFilters = (changes: Record<string, string>, replace = false) => {
+    const next = new URLSearchParams(params)
+    for (const key of ["live", "message", "reply"]) next.delete(key)
+    for (const [name, value] of Object.entries(changes)) {
+      if (!value) next.delete(name); else next.set(name, value)
+    }
+    setReaderOpen(false)
     const search = next.toString()
-    history.pushState(null, "", `${window.location.pathname}${search ? `?${search}` : ""}`)
+    history[replace ? "replaceState" : "pushState"](null, "", `${window.location.pathname}${search ? `?${search}` : ""}`)
     setParams(next)
     window.dispatchEvent(new Event("offerpath:page-query-changed"))
+  }
+  const setFilter = (name: string, value: string) => updateFilters({[name]: value})
+  const clearSearch = () => {
+    if (searchQuery) setFilter("q", "")
+    searchRef.current?.focus()
+  }
+  // Results follow typing: the first query opens the search (Back returns to the list), later edits replace it.
+  const runSearch = (value: string, options?: { replace?: boolean }) => {
+    if (value !== searchQuery) updateFilters(value && !searchQuery ? { q: value, view: "all" } : { q: value }, options?.replace)
   }
   const focusSelection = useCallback((pk: number | null, readerVisible = readerOpen) => {
     requestAnimationFrame(() => {
@@ -234,11 +261,12 @@ export default function TriagePage({ bootstrap, canManageSettings=true, bidderIn
   }, [messages, selected, selectedMessage, done.isPending, selectMessage, clearOpen, queueBusy])
 
   if (query.isPending) return <div className="page-wrap"><Loading /></div>
-  if (query.error && (!data || bidderInbox && query.error instanceof ApiError && [401,403,404].includes(query.error.status))) return <div className="page-wrap"><div className="inline-error">Could not load triage. {query.error.message}<Button variant="outline" size="sm" onClick={() => void recovery.retryNow()} disabled={query.isFetching}><RefreshCw size={14} />Try again</Button>{recovery.scheduled && <p role="status" className="inline-loading">Reconnecting automatically shortly…</p>}</div></div>
+  if (query.error && (!data || bidderInbox && query.error instanceof ApiError && [401,403,404].includes(query.error.status))) return <div className="page-wrap"><div className="inline-error">{searchQuery ? "Could not load search results." : "Could not load triage."} {query.error.message}<Button variant="outline" size="sm" onClick={() => void recovery.retryNow()} disabled={query.isFetching}><RefreshCw size={14} />Try again</Button>{searchQuery && <Button variant="ghost" size="sm" onClick={clearSearch}>Clear search</Button>}{recovery.scheduled && <p role="status" className="inline-loading">Reconnecting automatically shortly…</p>}</div></div>
   const waitingSetup = !bidderInbox && (!bootstrap.readiness.model || !bootstrap.readiness.accounts)
   const categories=bootstrap.taxonomy
   const noMessages = !messages.length
-  const activeFilters = (normalized.has("q") ? 1 : 0) + (normalized.has("account") ? 1 : 0) + (normalized.has("category") ? 1 : 0) + (normalized.get("days") !== "30" ? 1 : 0)
+  const activeFilters = Number(normalized.has("account")) + Number(normalized.has("category")) +
+    Number(normalized.get("days") !== (searchQuery ? "-1" : "30"))
   const unclassifiedCount = data?.counts.unclassified ?? 0
   return <div className={`page-wrap triage-page${bidderInbox ? " bidder-inbox-page" : ""}`} onKeyDown={actKey}>
     {!bidderInbox && query.error && <div role="status" className="inline-error">Mail updates are temporarily unavailable. Your saved mail is still visible. {query.error.message} <Button variant="outline" size="sm" disabled={query.isFetching} onClick={()=>void recovery.retryNow()}>Retry connection</Button>{recovery.scheduled && <p>Reconnecting automatically shortly…</p>}</div>}
@@ -253,17 +281,18 @@ export default function TriagePage({ bootstrap, canManageSettings=true, bidderIn
         const index=buttons.indexOf(event.currentTarget)
         const next=event.key==='Home'?0:event.key==='End'?buttons.length-1:(index+offset+buttons.length)%buttons.length
         buttons[next]?.click();buttons[next]?.focus()
-      }} aria-selected={view === key} className={view === key ? "selected" : ""} key={key} onClick={() => setFilter("view", key)}>{key === "queue" ? "Queue" : key === "all" ? "All mail" : "Completed"}{key === "queue" && queued ? <span className="tab-count">{queued}</span> : null}</button>)}</div>
-      <div className="triage-tools">{!bidderInbox && (view === "queue" || view === "all") && unclassifiedCount > 0 && bootstrap.readiness.model && <ReclassifyBanner count={unclassifiedCount} />}{!bidderInbox && view === "queue" && <Button variant="outline" size="sm" disabled={done.isPending || queueBusy} onClick={() => { clearOperation.current = operationId(); setClearError(""); setClearOpen(true) }}><Check size={14} />Mark all as done</Button>}{bidderInbox && <Button variant="outline" size="sm" onClick={() => void query.refetch()} disabled={query.isFetching}><RefreshCw size={14} className={query.isFetching ? "spin" : undefined} />Refresh Inbox</Button>}<Button variant="outline" size="sm" className={filtersOpen ? "tool-active" : ""} aria-expanded={filtersOpen} aria-controls="triage-filters" onClick={() => setFiltersOpen((current) => !current)}><Filter size={14} />Filters{activeFilters > 0 && <span className="tab-count" aria-label={`${activeFilters} active`}>{activeFilters}</span>}<ChevronDown size={13} /></Button><span className="list-count" role="status">{updatingResults ? <><LoaderCircle size={13} className="spin" /> Updating results…</> : `${data?.total.toLocaleString()} messages`}</span></div></div>
+      }} aria-selected={view === key} className={view === key ? "selected" : ""} key={key} onClick={() => setFilter("view", key)}>{key === "queue" ? "Queue" : key === "all" ? "Inbox" : "Completed"}{key === "queue" && queued && !searchQuery ? <span className="tab-count">{queued}</span> : null}</button>)}</div>
+      <MailSearch value={searchQuery} busy={updatingResults} onSearch={runSearch} inputRef={searchRef} />
+      <div className="triage-tools">{!bidderInbox && (view === "queue" || view === "all") && unclassifiedCount > 0 && bootstrap.readiness.model && <ReclassifyBanner count={unclassifiedCount} />}{!bidderInbox && view === "queue" && <Button variant="outline" size="sm" disabled={done.isPending || queueBusy} onClick={() => { clearOperation.current = operationId(); setClearError(""); setClearOpen(true) }}><Check size={14} />Mark all as done</Button>}{bidderInbox && <Button variant="outline" size="sm" onClick={() => void query.refetch()} disabled={query.isFetching}><RefreshCw size={14} className={query.isFetching ? "spin" : undefined} />Refresh Inbox</Button>}<Button variant="outline" size="sm" className={filtersOpen ? "tool-active" : ""} aria-expanded={filtersOpen} aria-controls="triage-filters" onClick={() => setFiltersOpen((current) => !current)}><Filter size={14} />Filters{activeFilters > 0 && <span className="tab-count" aria-label={`${activeFilters} active`}>{activeFilters}</span>}<ChevronDown size={13} /></Button><span className="list-count" role="status">{updatingResults ? <><LoaderCircle size={13} className="spin" /> Updating results…</> : data?.total == null ? "– messages" : <>{searchQuery && data.total > messages.length ? `${messages.length.toLocaleString()} of ` : ""}<CountUp value={data.total} /> {searchQuery ? "results" : "messages"}</>}</span></div></div>
     {!bidderInbox && <Button className="triage-undo" variant="ghost" size="sm" onClick={undo} disabled={done.isPending || queueBusy || clearOpen} title="Undo the most recent Done action"><RotateCcw size={15} />Undo <kbd>{modKey}+Z</kbd></Button>}
     </div>
     {bidderInbox && <InboxRefreshStatus schedule={data?.check_schedule} unavailable={Boolean(query.error)}/> }
     {bidderInbox && query.error && <div className="inline-error inbox-update-error" role="alert">Inbox updates are temporarily unavailable.<Button variant="outline" size="sm" onClick={()=>void query.refetch()} disabled={query.isFetching}>Retry Inbox updates</Button></div>}
-    {filtersOpen && <div id="triage-filters" className="filter-panel"><form className="triage-text-search" onSubmit={event => { event.preventDefault(); const form = new FormData(event.currentTarget); setFilter("q", String(form.get("q") || "").trim()) }}><label>Search mail<input key={normalized.get("q") || ""} type="search" name="q" maxLength={200} defaultValue={normalized.get("q") || ""} placeholder="Subject, sender, company or message text" /></label><Button type="submit" variant="outline" size="sm">Search</Button></form><label>Mailbox<select value={normalized.get("account") || ""} onChange={(e) => setFilter("account", e.target.value)}><option value="">All mailboxes</option>{data?.accounts.map((account) => <option key={account.label} value={account.label}>{account.label}</option>)}</select></label><label>Category<select value={normalized.get("category") || ""} onChange={(e) => setFilter("category", e.target.value)}><option value="">All categories</option>{categories.filter((category) => data?.counts[category.name]).map((category) => <option key={category.name} value={category.name}>{category.label} · {data?.counts[category.name]}</option>)}</select></label><label>Time range<select value={normalized.get("days") || "30"} onChange={(e) => setFilter("days", e.target.value)}><option value="0">Today</option><option value="1">Last 24 hours</option>{[2, 3, 7, 14, 30, 90].map((days) => <option key={days} value={days}>Last {days} days</option>)}</select></label>{(activeFilters > 0) && <Button variant="ghost" size="sm" onClick={() => { const next = new URLSearchParams("view=" + view); history.pushState(null, "", `${window.location.pathname}?${next}`); setParams(next); window.dispatchEvent(new Event("offerpath:page-query-changed")) }}>Clear filters</Button>}</div>}
-    {waitingSetup && noMessages ? <EmptyState title="A thoughtful inbox starts here" description={!bootstrap.readiness.model ? canManageSettings ? "Connect your model in Settings." : "Ask the owner to set up the model." : "Connect a mail account to get started."} action={<Button onClick={() => window.location.assign(!bootstrap.readiness.model && canManageSettings ? "/settings" : "/accounts")}>Continue setup</Button>} /> : noMessages ? <EmptyState title={view === "completed" ? "No completed messages yet" : view === "queue" ? "Your queue is clear" : "No mail in this range"} description={view === "queue" ? "Nothing needs your attention right now." : "Try another date range or filter."} action={view === "queue" && data?.summary.informational ? <Button variant="outline" onClick={() => setFilter("view", "all")}>Take a look at all mail</Button> : undefined} /> : <div className={`triage-split ${readerOpen ? "reader-is-open" : ""}`}>
-      <div className="message-list" ref={listRef} role="listbox" aria-label="Triage messages" tabIndex={-1}>{data?.groups.map((group) => <section key={group.tier} className="tier-section" data-tier={group.tier}>{!bidderInbox && <div className={`tier-label tier-${group.tier}`}><span className="tier-dot" /><span>{group.label}</span><span className="tier-rule" /><span className="tier-total">{group.items.length}</span></div>}{group.items.map((message) => <button role="option" aria-selected={selected === message.pk} tabIndex={selected === message.pk ? 0 : -1} key={message.pk} data-pk={message.pk} className={`mail-row ${selected === message.pk ? "mail-selected" : ""} ${message.handled_at ? "mail-done" : ""}`} onClick={() => selectMessage(message.pk)} onDoubleClick={() => setDone(message)}>
-        <span className="mail-row-top"><CategoryBadge message={message} />{message.deadline_display && <span className={`row-deadline ${/overdue|today/i.test(message.deadline_display) ? "deadline-urgent" : ""}`}><Clock3 size={12} />{message.deadline_display}</span>}<span className="row-date">{message.date_display}</span></span>
-        <span className="mail-row-title">{message.company && message.role ? `${message.company} · ${message.role}` : message.company || message.role || message.from_name || message.from_addr}</span><span className="mail-account">{message.account_label}</span><span className="mail-row-summary">{message.summary || message.snippet || message.subject}</span>
+    {filtersOpen && <div id="triage-filters" className="filter-panel"><label>Mailbox<select value={normalized.get("account") || ""} onChange={(e) => setFilter("account", e.target.value)}><option value="">All mailboxes</option>{data?.accounts.map((account) => <option key={account.label} value={account.label}>{account.label}</option>)}</select></label><label>Category<select value={normalized.get("category") || ""} onChange={(e) => setFilter("category", e.target.value)}><option value="">All categories</option>{categories.filter((category) => data?.counts[category.name]).map((category) => <option key={category.name} value={category.name}>{category.label} · {data?.counts[category.name]}</option>)}</select></label><label>Time range<select value={normalized.get("days") || "30"} onChange={(e) => setFilter("days", e.target.value)}><option value="-1">All time</option><option value="0">Today</option><option value="1">Last 24 hours</option>{[2, 3, 7, 14, 30, 90].map((days) => <option key={days} value={days}>Last {days} days</option>)}</select></label>{(activeFilters > 0) && <Button variant="ghost" size="sm" onClick={() => updateFilters({account: "", category: "", days: ""})}>Clear filters</Button>}</div>}
+    {waitingSetup && noMessages ? <EmptyState title="A thoughtful inbox starts here" description={!bootstrap.readiness.model ? canManageSettings ? "Connect your model in Settings." : "Ask the owner to set up the model." : "Connect a mail account to get started."} action={<Button onClick={() => window.location.assign(!bootstrap.readiness.model && canManageSettings ? "/settings" : "/accounts")}>Continue setup</Button>} /> : noMessages ? <EmptyState title={searchQuery ? "No matching emails" : view === "completed" ? "No completed messages yet" : view === "queue" ? "Your queue is clear" : "No mail in this range"} description={searchQuery ? "Try different keywords or broaden your filters." : view === "queue" ? "Nothing needs your attention right now." : "Try another date range or filter."} action={!searchQuery && view === "queue" && data?.summary.informational ? <Button variant="outline" onClick={() => setFilter("view", "all")}>Open Inbox</Button> : undefined} /> : <div className={`triage-split ${readerOpen ? "reader-is-open" : ""}`}>
+      <div className="message-list" ref={listRef} role="listbox" aria-label="Triage messages" tabIndex={-1}>{data?.groups.map((group) => <section key={group.tier} className="tier-section" data-tier={group.tier}>{!bidderInbox && !searchQuery && <div className={`tier-label tier-${group.tier}`}><span className="tier-dot" /><span>{group.label}</span><span className="tier-rule" /><span className="tier-total">{group.items.length}</span></div>}{group.items.map((message) => <button role="option" aria-selected={selected === message.pk} tabIndex={selected === message.pk ? 0 : -1} key={message.pk} data-pk={message.pk} className={`mail-row ${selected === message.pk ? "mail-selected" : ""} ${message.handled_at ? "mail-done" : ""}`} onClick={() => selectMessage(message.pk)} onDoubleClick={() => setDone(message)}>
+        <span className="mail-row-top"><CategoryBadge message={message} />{message.has_conversation && <span className="mail-thread-indicator" title="Part of a conversation"><MessagesSquare size={14} aria-hidden="true" /><span className="sr-only">Part of a conversation</span></span>}{message.deadline_display && <span className={`row-deadline ${/overdue|today/i.test(message.deadline_display) ? "deadline-urgent" : ""}`}><Clock3 size={12} />{message.deadline_display}</span>}<span className="row-date">{message.date_display}</span></span>
+        <span className="mail-row-title">{searchQuery ? <Highlight text={message.subject || "(No subject)"} terms={hitTerms} /> : message.company && message.role ? `${message.company} · ${message.role}` : message.company || message.role || message.from_name || message.from_addr}</span><span className="mail-account">{searchQuery && (message.from_name || message.from_addr) ? <Highlight text={`${message.from_name || message.from_addr} · ${message.account_label}`} terms={hitTerms} /> : message.account_label}</span><span className="mail-row-summary">{searchQuery ? <Highlight text={message.summary || message.snippet || message.subject || ""} terms={hitTerms} /> : message.summary || message.snippet || message.subject}</span>
       </button>)}</section>)}</div>
       <Reader readOnly={bidderInbox} allowDone={bidderInbox} autoReply={Boolean(targetPk===selected&&params.get("reply")==="1")} message={selectedMessage} mobile={readerOpen} readerRef={readerRef} onBack={() => { setReaderOpen(false); focusSelection(selectedMessage?.pk ?? null, false) }} onDone={() => selectedMessage && setDone(selectedMessage)} busy={done.isPending || queueBusy || clearOpen} canRetry={bootstrap.readiness.model} />
     </div>}

@@ -8,7 +8,7 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 
 from . import calendar_colors, profile_outcomes
-from .native_sourcing import LIFETIME_SECONDS, WARNING_SECONDS
+from .native_sourcing import LIFETIME_SECONDS
 from .payments import ZONE
 from .sourcing_verification import completed_account_counts
 
@@ -21,10 +21,6 @@ DEFAULT_WEEKS = 8
 AVERAGE_WEEKS = 4
 #: Share of outcome emails that must match exactly one application before outcome rates are shown.
 MATCH_GATE = 0.8
-#: Checked links still without a matching confirmation after this long need attention.
-CONFIRMATION_GRACE = timedelta(hours=24)
-#: How far back unconfirmed checks and unclassified mail are reported.
-ATTENTION_DAYS = 30
 
 
 # ---------------------------------------------------------------- periods
@@ -147,7 +143,7 @@ def _unique_rejections(matched: dict) -> list[tuple[int, datetime]]:
 
 
 def outcome_data(conn, now: datetime, *, account=None, bidder=None) -> dict:
-    matched = profile_outcomes.match(conn, as_of=now, account=account, bidder=bidder)
+    matched = profile_outcomes.match(conn, as_of=now, account=account, bidder=bidder, across_days=True)
     in_scope = matched["in_scope"]
     labels = matched["labels"]
     assigned = {r["account_id"] for r in matched["assignments"]}
@@ -172,26 +168,27 @@ def outcome_data(conn, now: datetime, *, account=None, bidder=None) -> dict:
         unmatched = sum(1 for aid, kind, stamp, _ in matched["unmatched"] if kind == metric and counted(aid, stamp))
         found = max(0, received - unmatched)
         coverage[metric] = {"emails": received, "matched": found, "share": rate(found, received)}
-    return {"labels": labels, "scope_ids": scope_ids, "applications": applications,
+    return {"labels": labels, "scope_ids": scope_ids, "applications": applications, "in_scope": in_scope,
             "rejections": _unique_rejections(matched), "reply_start": replies, "coverage": coverage,
             "interviews": calendar_interviews(conn, labels, scope_ids, in_scope)}
 
 
 # ---------------------------------------------------------------- weekly summaries
 
-def summaries(data: dict, now: datetime, trend_weeks: int = DEFAULT_WEEKS) -> dict:
+def summaries(data: dict, now: datetime, application_counts, previous_comparable: int, trend_weeks: int = DEFAULT_WEEKS) -> dict:
     today = local_day(now)
     week = monday(today)
     prior = week - timedelta(days=7)
     elapsed = week_before(now)
-    first_application = min((day for _, _, day, _ in data["applications"]), default=None)
+    first_application = min((day for _, day in application_counts), default=None)
+    first_receipt = min((day for _, _, day, _ in data["applications"]), default=None)
     first_interview = min((local_day(stamp) for _, stamp, _ in data["interviews"]), default=None)
     history = {"applications": first_application,
-               "interviews": min(filter(None, (first_application, first_interview)), default=None)}
+               "interviews": min(filter(None, (first_receipt, first_application, first_interview)), default=None)}
 
-    def applications(first: date, until: datetime | None = None) -> int:
-        return sum(1 for _, stamp, day, _ in data["applications"]
-                   if first <= day <= first + timedelta(days=6) and (until is None or stamp <= until))
+    def applications(first: date) -> int:
+        last = first + timedelta(days=6)
+        return sum(count for (_, day), count in application_counts.items() if first <= day <= last)
 
     def meetings(first: date, until: datetime | None = None) -> int:
         return len({event for _, stamp, event in data["interviews"]
@@ -213,8 +210,8 @@ def summaries(data: dict, now: datetime, trend_weeks: int = DEFAULT_WEEKS) -> di
                 "average_weeks": len(usable), "trend": trend}
 
     app = build(applications, "applications")
-    current = applications(week, now)
-    comparable = applications(prior, elapsed) if known(prior, "applications") else None
+    current = applications(week)
+    comparable = previous_comparable if known(prior, "applications") else None
     app.update(current=current, previous_comparable=comparable, change=change(current, comparable))
 
     calendar = build(meetings, "interviews")
@@ -228,7 +225,7 @@ def summaries(data: dict, now: datetime, trend_weeks: int = DEFAULT_WEEKS) -> di
 
 # ---------------------------------------------------------------- profile series
 
-def profile_series(conn, data: dict, start: date, end: date, now: datetime) -> dict:
+def profile_series(conn, data: dict, start: date, end: date, now: datetime, application_counts) -> dict:
     """Weekly (``points``) and daily (``daily``) values per profile for each metric. None
     marks periods without records; only interviews have values for days still ahead."""
     today = local_day(now)
@@ -236,9 +233,11 @@ def profile_series(conn, data: dict, start: date, end: date, now: datetime) -> d
     mature_through = today - timedelta(days=COHORT_DAYS + 1)
     reply_day = local_day(data["reply_start"]) if data["reply_start"] else None
     follow = timedelta(days=COHORT_DAYS)
-    own: dict[int, dict] = defaultdict(lambda: {"applications": [], "interviews": [], "rejections": []})
+    own: dict[int, dict] = defaultdict(lambda: {"applications": [], "cohort": [], "interviews": [], "rejections": []})
+    for (aid, day), count in application_counts.items():
+        own[aid]["applications"].append((day, count))
     for aid, _, day, group in data["applications"]:
-        own[aid]["applications"].append((day, group))
+        own[aid]["cohort"].append((day, group))
     for aid, stamp, event in data["interviews"]:
         own[aid]["interviews"].append((local_day(stamp), event))
     for aid, stamp in data["rejections"]:
@@ -264,18 +263,19 @@ def profile_series(conn, data: dict, start: date, end: date, now: datetime) -> d
         """Weekly and daily values for one account's records, or several accounts' merged."""
         first_application = min((day for day, _ in mine["applications"]), default=None)
         first_interview = min((day for day, _ in mine["interviews"]), default=None)
-        first_record = min(filter(None, (first_application, first_interview)), default=None)
+        first_receipt = min((day for day, _ in mine["cohort"]), default=None)
+        first_record = min(filter(None, (first_application, first_receipt, first_interview)), default=None)
         def values(periods) -> dict[str, list]:
             points: dict[str, list] = {k: [] for k in ("applications", "interviews", "rejections", "interview_rate", "rejection_rate")}
             for first, last in periods:
-                points["applications"].append(sum(1 for day, _ in mine["applications"] if first <= day <= last)
+                points["applications"].append(sum(count for day, count in mine["applications"] if first <= day <= last)
                                               if first_application and first_application <= last and first <= today else None)
                 points["interviews"].append(len({e for day, e in mine["interviews"] if first <= day <= last})
                                             if first_record and first_record <= last else None)
                 has_replies = reply_day is not None and reply_day <= last and first <= today and first_record is not None
                 points["rejections"].append(sum(1 for day in mine["rejections"] if first <= day <= last) if has_replies else None)
                 # Same cohort: applications of the period inside reply history that have had the follow-up window.
-                cohort = [g for day, g in mine["applications"] if first <= day <= last and reply_day and reply_day <= day <= mature_through]
+                cohort = [g for day, g in mine["cohort"] if first <= day <= last and reply_day and reply_day <= day <= mature_through]
                 for metric, outcome in (("interview_rate", "interview"), ("rejection_rate", "rejection")):
                     value = None
                     if availability[metric]["available"] and cohort:
@@ -287,7 +287,7 @@ def profile_series(conn, data: dict, start: date, end: date, now: datetime) -> d
         return {"points": values([(w, w + timedelta(days=6)) for w in weeks]),
                 "daily": values([(d, d) for d in days])}
 
-    empty = {"applications": [], "interviews": [], "rejections": []}
+    empty = {"applications": [], "cohort": [], "interviews": [], "rejections": []}
     series = [{"id": aid, "label": data["labels"][aid], "email": emails.get(aid, ""),
                "color": colors.get(aid, max(0, aid - 1) % 6), **both(own.get(aid, empty))}
               for aid in data["scope_ids"]]
@@ -308,7 +308,7 @@ def work_rows(conn, upper: datetime, *, account=None, bidder=None) -> list[dict]
     """Sourcing rows that hold a link and were created before ``upper`` (current sheets only).
 
     ``done_at`` follows the authoritative checked-application rule used for payments: the
-    matched confirmation time, otherwise the start of the row's sourcing day. ``spans`` are
+    matched confirmation time, recorded manual check time, or the row's sourcing day. ``spans`` are
     the intervals during which the bidder was assigned to the account and could work the row."""
     assignments = defaultdict(list)
     for row in conn.execute("SELECT bidder_id,account_id,start_date,end_date FROM bidder_assignments"):
@@ -317,7 +317,7 @@ def work_rows(conn, upper: datetime, *, account=None, bidder=None) -> list[dict]
     sql = """SELECT r.id, r.created_at, r.work_date, b.bidder_id, t.account_id,
         MAX(col.kind='check' AND c.value='true') AS done,
         MAX(col.kind='link' AND trim(c.value, char(9)||char(10)||char(13)||' ')!='') AS link,
-        a.detected_at, a.confirmed_at
+        a.detected_at, a.confirmed_at, a.source
         FROM native_rows r JOIN native_tabs t ON t.id=r.tab_id JOIN native_books b ON b.id=t.book_id
         JOIN bidders p ON p.id=b.bidder_id AND p.removed_at IS NULL
         JOIN native_cells c ON c.row_id=r.id JOIN native_columns col ON col.id=c.column_id
@@ -337,6 +337,8 @@ def work_rows(conn, upper: datetime, *, account=None, bidder=None) -> list[dict]
         done_at = None
         if row["done"]:
             done_at = _parse(row["confirmed_at"])
+            if done_at is None and row["source"] == "manual-edit":
+                done_at = _parse(row["detected_at"])
             if done_at is None:
                 try:
                     done_at = bound(date.fromisoformat(row["work_date"]))
@@ -389,18 +391,15 @@ def _buckets(start: date, end: date, today: date, grain: str) -> list[tuple[date
     return out
 
 
-def bidder_series(conn, rows: list[dict], start: date, end: date, now: datetime, *, account=None, bidder=None) -> dict:
+def bidder_series(conn, rows: list[dict], start: date, end: date, now: datetime, checked_counts, *, bidder=None) -> dict:
     """Daily and weekly workload per bidder, plus the combined supply and output series."""
     today = local_day(now)
     names = {r["id"]: r["name"] for r in conn.execute(
         "SELECT id,name FROM bidders WHERE removed_at IS NULL AND (? IS NULL OR id=?) ORDER BY name COLLATE NOCASE", (bidder, bidder))}
-    ids = {r["id"] for r in conn.execute("SELECT id FROM accounts WHERE label=?", (account,))} if account else None
     history = min((local_day(r["created"]) for r in rows), default=None)
-    checked = defaultdict(int)  # the authoritative checked-application counts used for payments
-    if start <= today:
-        for (who, aid, day), n in completed_account_counts(conn, start.isoformat(), min(end, today).isoformat()).items():
-            if who in names and (ids is None or aid in ids):
-                checked[who, date.fromisoformat(day)] += n
+    checked = defaultdict(int)
+    for (who, _, day), count in checked_counts.items():
+        checked[who, day] += count
     by_bidder = defaultdict(list)
     for row in rows:
         by_bidder[row["bidder_id"]].append(row)
@@ -440,68 +439,6 @@ def bidder_series(conn, rows: list[dict], start: date, end: date, now: datetime,
     return result
 
 
-# ---------------------------------------------------------------- attention
-
-def attention(conn, rows: list[dict], now: datetime, today: date, *, admin: bool, account=None, bidder=None) -> list[dict]:
-    """Only data-backed items with a count above zero, each with a destination."""
-    items = []
-    start, end = today - timedelta(days=ATTENTION_DAYS - 1), today
-    unconfirmed = [r for r in rows if r["done_at"] is not None and not r["confirmed"] and r["detected"] is not None
-                   and bound(start) <= r["detected"] < bound(end + timedelta(days=1)) and r["detected"] <= now - CONFIRMATION_GRACE]
-    if unconfirmed:
-        items.append({"id": "missing_confirmations", "severity": "warning", "count": len(unconfirmed), "href": "/sourcing",
-                      "label": "Unconfirmed links",
-                      "detail": f"Checked in the last {ATTENTION_DAYS} days, more than 24 hours ago, with no matching confirmation email."})
-    expiring = [r for r in rows if r["done_at"] is None and now < r["expires"] <= now + timedelta(seconds=WARNING_SECONDS)]
-    if expiring:
-        items.append({"id": "expiring_links", "severity": "warning", "count": len(expiring), "href": "/sourcing",
-                      "label": "Expiring within 48 hours", "detail": "Open links reach their 7-day limit soon."})
-    backlog = [r for r in rows if r["done_at"] is None and r["created"] < bound(today) and r["expires"] > now]
-    if backlog:
-        items.append({"id": "backlog", "severity": "info", "count": len(backlog), "href": "/sourcing",
-                      "label": "Carried-over links", "detail": "Open links created before today."})
-    from .payments import deduction_rule
-    minimum = deduction_rule(conn)["minimum_daily"]
-    if minimum > 0 and today.weekday() < 5:
-        day = today.isoformat()
-        assigned = {r["bidder_id"] for r in conn.execute("""SELECT DISTINCT a.bidder_id FROM bidder_assignments a
-            JOIN bidders b ON b.id=a.bidder_id AND b.removed_at IS NULL AND b.disabled_at IS NULL
-            WHERE a.start_date<=? AND (a.end_date IS NULL OR a.end_date>=?) AND (? IS NULL OR a.bidder_id=?)""", (day, day, bidder, bidder))}
-        short = []
-        for who in sorted(assigned):
-            today_window = productivity_window([r for r in rows if r["bidder_id"] == who], bound(today), now)
-            if today_window["available"] < minimum:
-                short.append(who)
-        if short:
-            items.append({"id": "insufficient_workload", "severity": "warning", "count": len(short), "href": "/sourcing",
-                          "label": "Bidders below the daily minimum workload",
-                          "detail": f"Fewer than {minimum} links available today (deduction policy minimum)."})
-    if admin:
-        try:
-            from .realtime import storage as realtime_storage
-            from .realtime.sync_status import failure_reason
-            enabled = {r["id"] for r in conn.execute("SELECT id FROM accounts WHERE enabled=1 AND (? IS NULL OR label=?)", (account, account))}
-            failing = [r for r in realtime_storage.status(conn) if r["account_id"] in enabled and failure_reason(r["last_error"])]
-        except Exception:  # realtime tables are optional in older databases
-            failing = []
-        if failing:
-            items.append({"id": "account_connectivity", "severity": "critical", "count": len(failing), "href": "/accounts",
-                          "label": "Accounts with sync failures", "detail": "Real-time mail sync reported an error."})
-        scope, params = "", [bound(start).isoformat(), bound(end + timedelta(days=1)).isoformat()]
-        if account:
-            scope = " AND m.account_id IN (SELECT id FROM accounts WHERE label=?)"
-            params.append(account)
-        unclassified = conn.execute("""SELECT COUNT(*) FROM messages m LEFT JOIN classifications c ON c.id=(SELECT id FROM classifications
-            WHERE message_pk=m.id ORDER BY created_at DESC, id DESC LIMIT 1)
-            WHERE (c.id IS NULL OR c.category='unclassified') AND m.handled_at IS NULL
-            AND julianday(COALESCE(m.date_utc, m.fetched_at))>=julianday(?) AND julianday(COALESCE(m.date_utc, m.fetched_at))<julianday(?)""" + scope,
-            params).fetchone()[0]
-        if unclassified:
-            items.append({"id": "unclassified", "severity": "info", "count": unclassified, "href": "/inbox?category=unclassified",
-                          "label": "Unclassified messages", "detail": f"Open messages from the last {ATTENTION_DAYS} days that could not be categorized."})
-    return items
-
-
 # ---------------------------------------------------------------- payments
 
 def payment_overview(conn, end: date, *, admin: bool, bidder=None) -> dict:
@@ -512,7 +449,7 @@ def payment_overview(conn, end: date, *, admin: bool, bidder=None) -> dict:
     report = payments.report(conn, end, admin=admin, bidder_id=bidder, read_only=True)
     bidders = report["bidders"]
     known = [b for b in bidders if b["gross_amount_cents"] is not None]
-    missing_rate = [b["name"] for b in bidders if b["gross_amount_cents"] is None and b["total"]]
+    missing_rate = [b["name"] for b in bidders if b["gross_amount_cents"] is None and b["payroll_application_count"]]
     recorded = sum(b["payment"]["amount_cents"] for b in bidders if b.get("payment"))
     payable = sum(b["payable_amount_cents"] or 0 for b in bidders)
     ended = date.fromisoformat(report["week_end"]) < payments.today()
@@ -523,7 +460,7 @@ def payment_overview(conn, end: date, *, admin: bool, bidder=None) -> dict:
             "net_payable_cents": payable, "recorded_cents": recorded,
             "outstanding_cents": max(0, payable - recorded) if reconciled else None,
             "reconciled": reconciled, "week_ended": ended, "missing_rates": missing_rate,
-            "checked": sum(b["total"] for b in bidders), "bidders": len(bidders)}
+            "checked": sum(b["payroll_application_count"] for b in bidders), "bidders": len(bidders)}
 
 
 # ---------------------------------------------------------------- report
@@ -534,14 +471,34 @@ def report(conn, *, weeks: int | None = None, start: date | None = None, end: da
     today = local_day(now)
     first, last = graph_range(today, weeks, start, end)
     data = outcome_data(conn, now, account=account, bidder=bidder)
+    accounts = set(data["scope_ids"])
+
+    def scoped_checks(first_day, last_day, **options):
+        return {(who, aid, date.fromisoformat(day)): count
+                for (who, aid, day), count in completed_account_counts(
+                    conn, first_day, last_day.isoformat(), dated_manual_checks=True, **options).items()
+                if aid in accounts and (bidder is None or who == bidder)}
+
+    checked = scoped_checks(None, today)
+    prior_cutoff = week_before(now)
+    from .teams import account_application_events
+    application_counts = defaultdict(int)
+    previous_comparable = 0
+    prior_start = monday(local_day(prior_cutoff))
+    scope = data['in_scope'] if bidder is not None else None
+    for aid, stamp, _ in account_application_events(conn, accounts, date(1970, 1, 1), today, through=now):
+        day = local_day(stamp)
+        if scope is not None and not scope(aid, day.isoformat()):
+            continue
+        application_counts[aid, day] += 1
+        previous_comparable += int(day >= prior_start and stamp <= prior_cutoff)
     rows = work_rows(conn, now, account=account, bidder=bidder)
     return {
         "version": 2, "as_of": now.isoformat(), "timezone": ZONE.key, "today": today.isoformat(),
         "range": {"weeks": None if start else (weeks or DEFAULT_WEEKS), "start": first.isoformat(), "end": last.isoformat()},
         "filters": {"account": account, "bidder": bidder},
-        "summaries": summaries(data, now),
-        "profiles": profile_series(conn, data, first, last, now),
-        "bidders": bidder_series(conn, rows, first, last, now, account=account, bidder=bidder),
-        "attention": attention(conn, rows, now, today, admin=admin, account=account, bidder=bidder),
+        "summaries": summaries(data, now, application_counts, previous_comparable),
+        "profiles": profile_series(conn, data, first, last, now, application_counts),
+        "bidders": bidder_series(conn, rows, first, last, now, checked, bidder=bidder),
         "payments": payment_overview(conn, today, admin=admin, bidder=bidder),
     }

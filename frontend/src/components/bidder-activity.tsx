@@ -11,10 +11,10 @@ import { BidderChartTooltip } from "./bidder-chart-tooltip"
 import { LocationTimeline } from "./bidder-location-timeline"
 
 type Check = { at: string; new_checks: number; checked_total: number | null }
-type Bidder = { id: number; name: string; hourly: number[]; daily: number[]; checked_daily?:number[]; without_time_daily?:number[]; heatmap: number[][]; new_checks: number; active_half_hours: number; last_detected: string | null; latest_check: Check | null; previous_check: Check | null }
+type Bidder = { id: number; name: string; hourly: number[]; daily: number[]; checked_daily?:number[]; workload_checked_daily?:number[]; heatmap: number[][]; workload_heatmap?: number[][]; new_checks: number; active_half_hours: number; last_detected: string | null; latest_check: Check | null; previous_check: Check | null }
 type TimelinePoint = { at: string; source: string; counts: Record<string, number> }
-type DayTotal = {checked:number;timed:number;without_time:number}
-type Workday = {totals?:Record<string,DayTotal>;account_totals?:Record<string,DayTotal>;date: string; start: string; end: string; confirmations: TimelinePoint[]; account_confirmations: TimelinePoint[]; runs: TimelinePoint[]; account_runs: TimelinePoint[]}
+type DayTotal = {checked:number;confirmed:number}
+type Workday = {totals?:Record<string,DayTotal>;account_totals?:Record<string,DayTotal>;workload_totals?:Record<string,number>;account_workload_totals?:Record<string,number>;checked_intervals?:TimelinePoint[];account_checked_intervals?:TimelinePoint[];untimed_checks?:Record<string,number>;account_untimed_checks?:Record<string,number>;date: string; start: string; end: string; confirmations: TimelinePoint[]; account_confirmations: TimelinePoint[]; runs: TimelinePoint[]; account_runs: TimelinePoint[]}
 type ActivityData = { workday?: Workday; dates: string[]; tracking_since: string | null; timezone: string; check_count?: number; bidders: Bidder[]; accounts?: Bidder[]; account_timeline?: TimelinePoint[]; confirmation_timeline?: TimelinePoint[]; account_confirmation_timeline?: TimelinePoint[]; timeline: TimelinePoint[] }
 const colors = Array.from({length:7},(_,index)=>`var(--activity-color-${index})`)
 function chartDate(value: unknown): Date | null {
@@ -62,42 +62,54 @@ export default function BidderActivity({ week, selected, onSelect,readOnly=false
   const choose = (id: string) => group === "accounts" ? setAccount(id) : onSelect(id)
   const bidders = entities.filter(b => !selection || b.id === Number(selection))
   const window = valid ? data.workday : undefined
+  const checkedPoints = group === "accounts" ? window?.account_checked_intervals : window?.checked_intervals
+  const workload = group === "accounts" ? window?.account_workload_totals : window?.workload_totals
+  const untimed = group === "accounts" ? window?.account_untimed_checks : window?.untimed_checks
+  const dailyChecks = (bidder: Bidder) => bidder.workload_checked_daily ?? bidder.checked_daily ?? bidder.daily
   const showNow = mode !== "days" && !!window && now >= Date.parse(window.start) && now < Date.parse(window.end)
   const points = window ? mode === "checks"
     ? group === "accounts" ? window.account_runs : window.runs
-    : group === "accounts" ? window.account_confirmations : window.confirmations : []
+    : checkedPoints ?? (group === "accounts" ? window.account_confirmations : window.confirmations) : []
   const moveDay = (offset: number) => {
     const value = new Date(`${window?.date || day}T12:00:00Z`)
     value.setUTCDate(value.getUTCDate() + offset)
     setDay(value.toISOString().slice(0,10))
   }
-  const total = bidders.reduce((sum, b) => sum + (mode==="days"?(b.checked_daily || b.daily).reduce((a,n)=>a+n,0):b.new_checks), 0)
+  const total = bidders.reduce((sum, b) => sum + (mode === "days"
+    ? dailyChecks(b).reduce((a,n)=>a+n,0)
+    : mode === "checks" ? points.reduce((count, point) => count + (point.counts[String(b.id)] ?? 0), 0) : b.new_checks), 0)
   const summaries = group==="accounts"?window?.account_totals:window?.totals
-  const selectedTotal = bidders.reduce((sum,b)=>{const item=summaries?.[String(b.id)];return {checked:sum.checked+(item?.checked || 0),timed:sum.timed+(item?.timed || 0),without_time:sum.without_time+(item?.without_time || 0)}},{checked:0,timed:0,without_time:0})
+  const selectedTotal = bidders.reduce((sum,b)=>{const item=summaries?.[String(b.id)];return {checked:sum.checked+(item?.checked || 0),confirmed:sum.confirmed+(item?.confirmed || 0)}},{checked:0,confirmed:0})
   const ids = bidders.map(b=>String(b.id))
   const zero = Object.fromEntries(ids.map(id => [id, 0]))
+  const opening = mode === "confirmed" && untimed ? Object.fromEntries(ids.map(id => [id, untimed[id] ?? 0])) : zero
+  const untimedTotal = Object.values(opening).reduce((sum, count) => sum + count, 0)
   const rawTimeline = valid ? points.filter(point => chartDate(point.at)).slice().sort((a,b) => Date.parse(a.at)-Date.parse(b.at)) : []
-  const plottedTimeline = (cumulative ? cumulativeActivity(rawTimeline, ids) : rawTimeline).map(point => ({at:point.at, stamp:Date.parse(point.at), source:point.source, ...point.counts}))
-  const timeline = cumulative && window ? [{at:window.start, stamp:Date.parse(window.start), source:"Period start", ...zero}, ...plottedTimeline] : plottedTimeline
-  const rawDaily = valid ? data.dates.map((day,i)=>({at:day,counts:Object.fromEntries(bidders.map(b=>[String(b.id),(b.checked_daily || b.daily)[i] || 0]))})) : []
+  const plottedTimeline = (cumulative ? cumulativeActivity(rawTimeline, ids) : rawTimeline).map(point => ({
+    at:point.at, stamp:Date.parse(point.at), source:point.source,
+    ...Object.fromEntries(ids.map(id => [id, (point.counts[id] ?? 0) + (cumulative ? opening[id] : 0)])),
+  }))
+  const timeline = cumulative && window ? [{at:window.start, stamp:Date.parse(window.start), source:untimedTotal ? "Checks without a recorded time" : "Period start", ...opening}, ...plottedTimeline] : plottedTimeline
+  const rawDaily = valid ? data.dates.map((day,i)=>({at:day,counts:Object.fromEntries(bidders.map(b=>[String(b.id),dailyChecks(b)[i] || 0]))})) : []
   const plottedDaily = (cumulative ? cumulativeActivity(rawDaily, ids) : rawDaily).map(point=>({at:point.at,...point.counts}))
   // Upcoming days have not happened: their values are left empty so lines end at today.
   const chicagoToday = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(now))
   const pastDaily = plottedDaily.map(point => point.at > chicagoToday ? { at: point.at, ...Object.fromEntries(ids.map(id => [id, null])) } : point)
   const daily = cumulative && pastDaily.length ? [{at:"start", ...zero}, ...pastDaily] : pastDaily
   const chartData = mode === "days" ? daily : timeline
-  const heatmap = valid ? data.dates.map((_, day) => Array.from({ length: 24 }, (_, hour) => bidders.reduce((sum, b) => sum + (b.heatmap[day]?.[hour] || 0), 0))) : []
+  const heatmap = valid ? data.dates.map((_, day) => Array.from({ length: 24 }, (_, hour) => bidders.reduce((sum, b) => sum + ((b.workload_heatmap ?? b.heatmap)[day]?.[hour] || 0), 0))) : []
   const maxHeat = Math.max(1, ...heatmap.flat())
   const tooltipLabel = (value: unknown, items: readonly {payload?: {at?: string; source?: string}}[]) => {
     const point = items?.[0]?.payload
     const stamp = point?.at ?? value
     const formatted = mode === "days" ? dayLabel(stamp) : exactTime(stamp)
     if (!formatted || mode === "days") return formatted
-    return `${formatted} · ${mode === "checks" ? point?.source || "check" : "15-minute interval"}`
+    return `${formatted} · ${mode === "checks" ? point?.source || "check" : point?.source === "Checks without a recorded time" ? point.source : "15-minute interval"}`
   }
   const zoneName = (() => { try { return new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", timeZoneName: "short" }).formatToParts(new Date(now)).find(part => part.type === "timeZoneName")?.value || "" } catch { return "" } })()
-  const kpi = mode === "confirmed" && summaries ? selectedTotal.checked : total
-  const kpiLabel = mode === "days" ? "Checked applications this week" : mode === "checks" ? "Links found by check runs" : "Checked applications"
+  const kpi = mode === "confirmed" ? workload ? ids.reduce((sum, id) => sum + (workload[id] ?? 0), 0)
+    : summaries ? selectedTotal.confirmed : total : total
+  const kpiLabel = mode === "days" ? "Verified links this week" : mode === "checks" ? "Links found by check runs" : workload ? "Verified links" : "Confirmed applications"
   // Cumulative lines hold their value until now, so the live edge reads as "so far today".
   // Nothing is drawn past the present: lines stop at "now" (holding their value up to it).
   const observed = mode !== "days" && showNow ? (chartData as Record<string, unknown>[]).filter(point => !(Number(point.stamp) > now)) : chartData as Record<string, unknown>[]
@@ -105,13 +117,22 @@ export default function BidderActivity({ week, selected, onSelect,readOnly=false
   const series = mode !== "days" && cumulative && showNow && lastPoint && Number(lastPoint.stamp) < now
     ? [...observed, { ...lastPoint, at: new Date(now).toISOString(), stamp: now, source: "Now" }]
     : observed
+  // With more than one line on the chart, add a combined "Total" line so the same number
+  // shown in the KPI above is also readable on the graph itself.
+  const showTotal = ids.length > 1
+  const chartSeries = showTotal ? (series as Record<string, unknown>[]).map(point => {
+    const values = ids.map(id => point[id])
+    const total = values.some(value => value === null || value === undefined) ? null : values.reduce((sum: number, value) => sum + Number(value || 0), 0)
+    return { ...point, total }
+  }) : series
   const colorOf = (id: number) => colors[Math.max(0, entities.findIndex(row => row.id === id)) % colors.length]
+  const totalColor = "var(--foreground)"
   // Each line's latest point gets a small marker and its name + value beside it ("Nifemi 38").
   // Markers register here while the chart draws; EndLabels then lays the names out together.
   const ends: Record<string, EndPoint> = {}
   const endpoint = (id: string, color: string, name: string) => (props: { cx?: number; cy?: number; index?: number }) => {
     const { cx, cy, index } = props
-    const rows = series as Record<string, unknown>[]
+    const rows = chartSeries as Record<string, unknown>[]
     let last = rows.length - 1
     while (last > 0 && rows[last]?.[id] == null) last--
     if (index !== last || cx === undefined || cy === undefined) return <g key={`${id}-${index}`} />
@@ -119,10 +140,11 @@ export default function BidderActivity({ week, selected, onSelect,readOnly=false
     return <circle key={`${id}-end`} className="bm-endpoint" cx={cx} cy={cy} r={3} fill={color} stroke="var(--card)" strokeWidth={1.5} />
   }
   const nowLabel = (props: { viewBox?: { x?: number } }) => <text className="bm-now-label" x={props.viewBox?.x ?? 0} y={12} textAnchor="middle" fontSize={11} fontWeight={600} fill="var(--primary)">{`Now · ${new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", hour: "numeric", minute: "2-digit" }).format(new Date(now))}`}</text>
-  const hasChart = valid && (mode === "days" ? total > 0 : (showNow || points.length > 0 && (mode === "checks" || points.some(p => bidders.some(b => p.counts[String(b.id)] > 0)))))
+  const hasChart = valid && (mode === "days" ? total > 0 : showNow || (cumulative && untimedTotal > 0) ||
+    points.length > 0 && (mode === "checks" || points.some(p => bidders.some(b => p.counts[String(b.id)] > 0))))
   return <section className="bidder-activity bm-analytics" aria-label="Bidder activity monitor">
     <header className="bm-analytics-head">
-      <div className="bm-analytics-title"><h2>Confirmation analytics</h2><p>Track application confirmations throughout the day</p></div>
+      <div className="bm-analytics-title"><h2>Confirmation analytics</h2><p>Track email-matched links and approved screenshots throughout the day</p></div>
       <div className="bm-analytics-filters">
         {allowAccounts && <span className="bm-select"><select aria-label="Activity grouping" value={group} onChange={e => setGroup(e.target.value as "bidders" | "accounts")}><option value="bidders">By bidder</option><option value="accounts">By account</option></select></span>}
         <span className="bm-select"><select aria-label={group === "accounts" ? "Activity account" : "Activity bidder"} value={selection} onChange={e => choose(e.target.value)}><option value="">All {group}</option>{entities.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}</select></span>
@@ -144,10 +166,10 @@ export default function BidderActivity({ week, selected, onSelect,readOnly=false
             <Button variant="ghost" size="sm" onClick={() => setDay("")}>Today</Button>
           </div>
         </div>
-        <LocationTimeline day={window?.date || day} now={now} confirmations={window?.confirmations || []}
+        <LocationTimeline day={window?.date || day} now={now} confirmations={window?.checked_intervals ?? window?.confirmations ?? []}
           bidders={(valid ? data.bidders : []).filter(b => !selected || b.id === Number(selected))} />
       </> : <>
-      {group === "accounts" && <p className="bm-note">Checked links across {selected ? "the selected bidder’s account tabs" : "all assigned bidders’ account tabs"}; shared-account counts may overlap.</p>}
+      {group === "accounts" && <p className="bm-note">Verified links across {selected ? "the selected bidder’s account tabs" : "all assigned bidders’ account tabs"}.</p>}
       <div className="bm-analytics-top">
         <div className="bm-analytics-summary">
           <div className="bm-segment" role="group" aria-label="Activity graph period">
@@ -159,7 +181,8 @@ export default function BidderActivity({ week, selected, onSelect,readOnly=false
           <div className="bm-kpi-row">
             <div className="bm-kpi">
               <strong>{kpi.toLocaleString()}</strong>
-              <div><span>{kpiLabel}</span>{mode === "confirmed" && summaries && <small role="status" aria-label="Receipt time reconciliation">{selectedTotal.timed.toLocaleString()} with receipt time · {selectedTotal.without_time.toLocaleString()} without{selectedTotal.without_time > 0 ? " (shown in By day; times are never guessed)" : ""}</small>}</div>
+              <div><span>{kpiLabel}</span>{mode === "confirmed" && !workload && summaries && <small role="status" aria-label="Checked application comparison">{selectedTotal.checked.toLocaleString()} checked applications</small>}
+                {mode === "confirmed" && untimedTotal > 0 && <small>{untimedTotal.toLocaleString()} without a recorded time{cumulative ? " · included in the starting total" : " · included in the daily total"}</small>}</div>
             </div>
             <div className="bm-analytics-nav">
               {mode !== "days" && <>
@@ -176,7 +199,7 @@ export default function BidderActivity({ week, selected, onSelect,readOnly=false
         <WeeklyHeatmap dates={valid ? data.dates : []} heatmap={heatmap} max={maxHeat} now={now} />
       </div>
       {showNow && <span className="sr-only">Now · {exactTime(now)}</span>}
-      {hasChart ? <div className="activity-chart-scroll"><div ref={chart} className="activity-chart" role="group" aria-label={`${cumulative ? "Cumulative" : "Per interval"} ${mode === "days" ? "daily checked applications" : mode === "checks" ? "check runs in Chicago calendar day" : "confirmations in 15-minute intervals"}`}><ResponsiveContainer width="100%" height={280}><ComposedChart key={`${mode}-${display}`} data={series} margin={{ top: 22, right: 120, bottom: 0, left: 0 }}>
+      {hasChart ? <div className="activity-chart-scroll"><div ref={chart} className="activity-chart" role="group" aria-label={`${cumulative ? "Cumulative" : "Per interval"} ${mode === "days" ? "daily checked applications" : mode === "checks" ? "check runs in Chicago calendar day" : "confirmations in 15-minute intervals"}`}><ResponsiveContainer width="100%" height={280}><ComposedChart key={`${mode}-${display}`} data={chartSeries} margin={{ top: 22, right: 120, bottom: 0, left: 0 }}>
         <defs>
           {bidders.map(b => <linearGradient key={b.id} id={`bm-fill-${b.id}`} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={colorOf(b.id)} stopOpacity={0.12} /><stop offset="100%" stopColor={colorOf(b.id)} stopOpacity={0} /></linearGradient>)}
         </defs>
@@ -186,10 +209,11 @@ export default function BidderActivity({ week, selected, onSelect,readOnly=false
         <Tooltip<number, string> labelFormatter={tooltipLabel} cursor={{ stroke: "var(--border)", strokeWidth: 1 }} content={props => <BidderChartTooltip {...props} chart={chart} title={tooltipLabel(props.label, props.payload ?? [])} />} />
         {showNow && <ReferenceLine x={now} stroke="color-mix(in srgb, var(--primary) 70%, transparent)" strokeWidth={1} strokeDasharray="3 4" ifOverflow="hidden" label={nowLabel} />}
         {bidders.map(b => <Area key={b.id} type="monotone" dataKey={String(b.id)} name={b.name} stroke={colorOf(b.id)} strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" fill={cumulative ? `url(#bm-fill-${b.id})` : "transparent"} dot={endpoint(String(b.id), colorOf(b.id), b.name)} activeDot={{ r: 4, strokeWidth: 2, stroke: "var(--card)" }} isAnimationActive={false} connectNulls={false} />)}
+        {showTotal && <Area type="monotone" dataKey="total" name="Total" stroke={totalColor} strokeWidth={2} strokeDasharray="5 4" strokeLinecap="round" strokeLinejoin="round" fill="none" dot={endpoint("total", totalColor, "Total")} activeDot={{ r: 4, strokeWidth: 2, stroke: "var(--card)" }} isAnimationActive={false} connectNulls={false} />}
         <Customized component={(props: { width?: number; offset?: { top?: number; height?: number } }) => <EndLabels ends={ends} width={props.width ?? 0} top={props.offset?.top ?? 0} bottom={(props.offset?.top ?? 0) + (props.offset?.height ?? 0)} />} />
       </ComposedChart></ResponsiveContainer></div></div> : <div className="activity-empty"><Activity size={26} /><strong>{mode === "checks" ? "No check runs in this day" : mode === "days" ? "No checked applications for this week" : "No confirmations in this day"}</strong><span>{mode === "checks" ? "No check runs yet." : "No matched confirmations for this day."}</span></div>}
       {mode === "checks" && points.length > 0 && <details className="activity-run-details"><summary>View all {points.length} check-run checkpoints</summary><div className="payment-table-scroll"><table className="activity-table"><thead><tr><th>Chicago time</th><th>Check source</th>{bidders.map(b => <th key={b.id}>{b.name}</th>)}</tr></thead><tbody>{points.map((point, i) => <tr key={i}><th>{exactTime(point.at)}</th><td>{point.source}</td>{bidders.map(b => <td key={b.id}>{point.counts[String(b.id)] || 0}</td>)}</tr>)}</tbody></table></div></details>}
-      <footer className="bm-analytics-foot"><span><Clock3 size={14} aria-hidden="true" />{mode === "days" ? "Checked applications per day" : mode === "checks" ? "Check run time" : "Confirmation receipt time"}</span><span><Globe size={14} aria-hidden="true" />America/Chicago{zoneName ? ` (${zoneName})` : ""}</span></footer>
+      <footer className="bm-analytics-foot"><span><Clock3 size={14} aria-hidden="true" />{mode === "days" ? "Verified links per day" : mode === "checks" ? "Check run time" : workload ? "Email receipt or screenshot approval time" : "Confirmation receipt time"}</span><span><Globe size={14} aria-hidden="true" />America/Chicago{zoneName ? ` (${zoneName})` : ""}</span></footer>
       </>}
     </>}
   </section>
@@ -220,7 +244,7 @@ function WeeklyHeatmap({ dates, heatmap, max, now }: { dates: string[]; heatmap:
   const range = dates.length ? new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" }).formatRange(new Date(dates[0] + "T12:00:00Z"), new Date(dates[dates.length - 1] + "T12:00:00Z")) : ""
   return <details className="bm-heatmap" open={wide || undefined}>
     <summary><strong>Weekly activity</strong><span>{range}</span><span className="bm-heat-key" aria-hidden="true">Low<i /><i /><i /><i />High</span></summary>
-    <div className="bm-heat-grid" role="group" aria-label="Hourly heatmap of confirmation receipt times">
+    <div className="bm-heat-grid" role="group" aria-label="Hourly activity heatmap">
       <span />{Array.from({ length: 24 }, (_, h) => <small key={h}>{h % 3 === 0 ? hourLabel(h) : ""}</small>)}
       {dates.map((day, d) => <div className="heatmap-row" key={day} style={{ display: "contents" }}>
         <span>{new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" })}</span>

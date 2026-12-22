@@ -76,6 +76,11 @@ CREATE TABLE IF NOT EXISTS native_operations (
  id TEXT PRIMARY KEY, tab_id INTEGER NOT NULL REFERENCES native_tabs(id) ON DELETE CASCADE,
  fingerprint TEXT NOT NULL, result TEXT NOT NULL, created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS sourcing_retained_completions (
+ row_id TEXT PRIMARY KEY, tab_id INTEGER NOT NULL REFERENCES native_tabs(id) ON DELETE CASCADE,
+ work_date TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_sourcing_retained_date ON sourcing_retained_completions(work_date);
 """
 
 
@@ -86,6 +91,8 @@ def new_id():
 # Work-queue lifecycle. Nothing is stored except when a row first held a job
 # (native_rows.created_at); status is derived from that and the check cell.
 LIFETIME_SECONDS = 7 * 24 * 3600
+LINK_RETENTION_SECONDS = 30 * 24 * 3600
+LINK_CLEANUP_INTERVAL = 3600
 WARNING_SECONDS = 48 * 3600
 QUEUE_ZONE = "America/Chicago"
 _HAS_JOB = """EXISTS (SELECT 1 FROM native_cells jc JOIN native_columns jcol ON jcol.id=jc.column_id
@@ -423,6 +430,15 @@ def _snapshot(conn, tab, *, compact=False):
     integrated_rows = row_statuses(conn, tab['id'])
     if integrated_rows:
         result['auto_bid_rows'] = integrated_rows
+    from . import application_confirmation
+    evidence = application_confirmation.statuses(conn, tab["id"])
+    if evidence:
+        result["screenshot_rows"] = evidence
+    if tab["account_id"] is not None and not tab["archived"]:
+        result["screenshot_review"] = True
+    if application_confirmation.enrolled(tab["account_id"]):
+        result["screenshot_pilot"] = True
+        result["screenshot_shadow"] = application_confirmation.shadow_totals(conn, tab["id"])
     if compact:
         row_positions = {key: i for i, key in enumerate(row_ids, start=1)}
         column_positions = {column['id']: i for i, column in enumerate(columns)}
@@ -561,7 +577,7 @@ def date_scope(value):
     return value
 
 
-def save(conn, tab, operation, changes, *, work_date="all", compact_rows=False, assign_date=None):
+def save(conn, tab, operation, changes, *, work_date="all", compact_rows=False, assign_date=None, screenshot_reviewer=None):
     scope = date_scope(work_date)
     # The work queue edits jobs from many days at once: only blank rows that
     # receive a job take this date; rows that already have a day keep it.
@@ -577,7 +593,8 @@ def save(conn, tab, operation, changes, *, work_date="all", compact_rows=False, 
         **({"work_date": work_date} if work_date != "all" else {}),
         **({"assign_date": assign_date} if assign_date is not None else {}),
     }
-    with atomic(conn):
+    # Screenshot review can reserve the writer before resolving its Check cell.
+    with nullcontext() if conn.in_transaction else atomic(conn):
         if not check_operation(conn, tab["id"], operation, payload):
             from . import sourcing_filters
             candidates=set()
@@ -668,6 +685,15 @@ def save(conn, tab, operation, changes, *, work_date="all", compact_rows=False, 
                     or style != (json.loads(cell["style"]) if cell else {})
                 ):
                     raise ValueError("Checked rows cannot be edited.")
+                evidence_id = change.get("screenshot_evidence_id")
+                if evidence_id or (kind == "check" and value == "true" and row_id not in protected):
+                    from . import application_confirmation
+                    if evidence_id and (not screenshot_reviewer or kind != "check" or value != "true" or row_id in protected):
+                        raise FileExistsError("Review the pending screenshot before checking Apply.")
+                    if evidence_id:
+                        application_confirmation.accept(conn, tab["id"], row_id, evidence_id.replace("-", ""), screenshot_reviewer)
+                    elif application_confirmation.pending_row(conn, tab["id"], row_id):
+                        raise FileExistsError("Open the pending screenshot before checking Apply.")
                 conn.execute(
                     "INSERT INTO native_cells(row_id,column_id,value,style,version) VALUES(?,?,?,?,1) ON CONFLICT(row_id,column_id) DO UPDATE SET value=excluded.value,style=excluded.style,version=native_cells.version+1",
                     (row_id, column_id, value, json.dumps(style)),

@@ -103,7 +103,7 @@ Every action has a stable id built from the profile, its type and the triggering
 |---|---|
 | Needs action | Not closed, tracked, not inactive, has an open action |
 | Upcoming | Has a non-cancelled event that is upcoming or in progress |
-| In progress | Condition is active |
+| In progress | Condition is active and the current stage is Technical or Final round |
 | Offers | Stage is offer and the outcome is not rejected, withdrawn or closed |
 | Closed | Terminal outcome |
 | All | Everything matching the filters |

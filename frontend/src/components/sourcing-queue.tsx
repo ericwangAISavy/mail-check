@@ -1,6 +1,6 @@
 import { ArrowDownUp, Clock3 } from "lucide-react"
 import type { ReactNode } from "react"
-import type { JobAgeOrder, QueueCounts, QueueFocus, QueueStatus } from "@/lib/sourcing"
+import type { JobAgeOrder, QueueCounts, QueueFocus, QueueLinkFilter, QueueStatus } from "@/lib/sourcing"
 
 const STATUSES: { id: QueueStatus; label: string; count: (c: QueueCounts) => number }[] = [
   { id: "todo", label: "To do", count: c => c.todo },
@@ -17,10 +17,10 @@ export function queueOrder(reverse = false, ageOrder?: JobAgeOrder) {
 
 /** Status tabs, the To do breakdown and the order toggle for one profile sheet. Shared by
  * the admin editor and the bidder viewer so both read the same queue. */
-export default function SourcingQueueBar({ counts, status, focus, onlyOnePage, onOnlyOnePage, reverse = false, ageOrder, onStatus, onFocus, onReverse, disabled = false, end, below }: {
+export default function SourcingQueueBar({ counts, status, focus, linkFilter, onLinkFilter, reverse = false, ageOrder, onStatus, onFocus, onReverse, disabled = false, end, below }: {
   counts: QueueCounts; status: QueueStatus; focus: QueueFocus | null; reverse?: boolean; ageOrder?: JobAgeOrder
   onStatus: (status: QueueStatus) => void; onFocus: (focus: QueueFocus | null) => void; onReverse?: (reverse: boolean) => void
-  onlyOnePage: boolean; onOnlyOnePage: (enabled: boolean) => void
+  linkFilter: QueueLinkFilter | null; onLinkFilter: (value: QueueLinkFilter | null) => void
   disabled?: boolean
   /** Table-level controls at the right end of the bar (Filter). */
   end?: ReactNode
@@ -28,9 +28,14 @@ export default function SourcingQueueBar({ counts, status, focus, onlyOnePage, o
   below?: ReactNode
 }) {
   const pill = (id: QueueFocus | null, label: string, value?: number) =>
-    <button type="button" className={`sourcing-queue-pill${id === "expiring" ? " is-expiring" : ""}`} aria-pressed={focus === id} disabled={disabled || (id != null && !value && focus !== id)}
-      onClick={() => onFocus(id)}>
+    <button type="button" className={`sourcing-queue-pill${id === "expiring" ? " is-expiring" : ""}`} aria-pressed={focus === id && (id !== null || linkFilter === null)} disabled={disabled || (id != null && !value && focus !== id)}
+      onClick={() => { onFocus(id); if (id === null) onLinkFilter(null) }}>
       {id === "expiring" && <Clock3 size={13} aria-hidden="true" />}{label}{value != null && <span>{value.toLocaleString()}</span>}
+    </button>
+  const linkPill = (id: QueueLinkFilter, label: string, title: string) =>
+    <button type="button" className="sourcing-queue-pill" aria-pressed={linkFilter === id} disabled={disabled}
+      title={title} onClick={() => onLinkFilter(linkFilter === id ? null : id)}>
+      {label}<span>{counts[id].toLocaleString()}</span>
     </button>
   // One bar: status, the To do breakdown (only meaningful there), then Filter and order.
   return <div className="sourcing-queue">
@@ -46,9 +51,8 @@ export default function SourcingQueueBar({ counts, status, focus, onlyOnePage, o
         {pill("new", "New today", counts.new_today)}
         {pill("carryover", "Carryover", counts.carryover)}
         {pill("expiring", "Expiring soon", counts.expiring)}
-        <button type="button" className="sourcing-queue-pill" aria-pressed={onlyOnePage} disabled={disabled}
-          title="Show only Greenhouse and Ashby applications within the selected To do view"
-          onClick={() => onOnlyOnePage(!onlyOnePage)}>One-page<span>{counts.one_page.toLocaleString()}</span></button>
+        {linkPill("one_page", "One-page", "Show only Greenhouse and Ashby applications within the selected To do view")}
+        {linkPill("linkedin", "LinkedIn", "Show only LinkedIn links within the selected To do view")}
       </div>}
       <div className="sourcing-queue-end">
         {end}

@@ -2,6 +2,19 @@
 
 Generated from releases.json. Use tools/release.py to add a release.
 
+## 4.25.5 — 2026-12-22
+
+One meeting shows once on the calendar
+
+- An interview sent by a company's scheduling system and also saved in your calendar by a recruiter now appears once when the time and meeting link match.
+- Existing duplicates are combined on screen; no saved records are deleted.
+
+## 4.25.4 — 2026-12-22
+
+Job Discovery removed
+
+- Removed the Job Discovery page, its sidebar entry and its separate service. Job Sourcing, Job links and everything else are unchanged.
+
 ## 4.25.3 — 2026-12-22
 
 Desktop downloads use the new GitHub address

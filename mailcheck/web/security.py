@@ -15,6 +15,8 @@ BODY_LIMIT = 4_000_000
 AUTH_BODY_LIMIT = 16_384
 BODY_IDLE_SECONDS = 15
 BODY_TOTAL_SECONDS = 30
+ATTACHMENT_BODY_LIMIT = 21 * 1024 * 1024
+ATTACHMENT_BODY_SECONDS = 180
 
 
 def policy_headers(*, secure_cookies=False, legacy_scripts=False):
@@ -111,6 +113,10 @@ class HTTPBoundary:
             limit = ENCODED_SIZE + 256  # Allow the fixed-size image and its JSON envelope.
         if scope['method'] == 'POST' and re.fullmatch(r'/api/accounts/[0-9]+/resume', scope['path']):
             limit = ENCODED_RESUME_SIZE + 1024  # Allow the base64 resume and its JSON envelope.
+        body_seconds = BODY_TOTAL_SECONDS
+        if scope['method'] == 'POST' and re.fullmatch(r'/api/messages/[0-9]+/reply/attachments', scope['path']):
+            limit = ATTACHMENT_BODY_LIMIT  # One file picked for a reply; the route enforces the real message limit.
+            body_seconds = ATTACHMENT_BODY_SECONDS
         if lengths:
             if len(lengths) != 1 or not lengths[0].isdigit():
                 return await deny(400, 'Invalid Content-Length header.')
@@ -120,7 +126,7 @@ class HTTPBoundary:
         # Bound streamed/chunked data too, before FastAPI JSON parsing allocates
         # an unbounded object. Existing routes can still read request.body().
         body = bytearray()
-        deadline = time.monotonic() + BODY_TOTAL_SECONDS
+        deadline = time.monotonic() + body_seconds
         while True:
             try:
                 message = await asyncio.wait_for(receive(), min(BODY_IDLE_SECONDS, max(0, deadline - time.monotonic())))

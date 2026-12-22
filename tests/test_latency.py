@@ -12,7 +12,7 @@ import httpx
 from mailcheck import db
 from mailcheck.diagnostics import PerformanceLog
 from mailcheck.llm.classify import classify
-from mailcheck.llm.client import Completion, LLMClient, OllamaBusy
+from mailcheck.llm.client import Completion, LLMClient, LLMError, OllamaBusy
 from mailcheck.models import Classification, NormalizedMessage
 
 
@@ -34,7 +34,7 @@ def _message(index: int) -> NormalizedMessage:
 class OllamaLatencyTests(unittest.TestCase):
     def _client(self, handler, *, max_retries: int = 4) -> LLMClient:
         return LLMClient(
-            base_url="http://ollama.test:11434",
+            base_url="http://vllm.test:11400",
             model="qwen3.5:35b-a3b",
             timeout_seconds=60,
             max_retries=max_retries,
@@ -83,15 +83,8 @@ class OllamaLatencyTests(unittest.TestCase):
             return httpx.Response(
                 200,
                 json={
-                    "message": {"content": "{}"},
-                    "done": True,
-                    "done_reason": "stop",
-                    "total_duration": 7_000_000_000,
-                    "load_duration": 100_000_000,
-                    "prompt_eval_count": 1376,
-                    "prompt_eval_duration": 500_000_000,
-                    "eval_count": 292,
-                    "eval_duration": 6_200_000_000,
+                    "choices": [{"message": {"content": "{}"}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 1376, "completion_tokens": 292},
                 },
             )
 
@@ -102,8 +95,6 @@ class OllamaLatencyTests(unittest.TestCase):
         self.assertEqual(completion.attempts, 2)
         self.assertEqual(completion.metrics.prompt_tokens, 1376)
         self.assertEqual(completion.metrics.output_tokens, 292)
-        self.assertAlmostEqual(completion.metrics.total_seconds, 7.0)
-        self.assertAlmostEqual(completion.metrics.load_seconds, 0.1)
 
     def test_deadline_expiry_does_not_submit_request(self) -> None:
         calls = 0
@@ -111,7 +102,7 @@ class OllamaLatencyTests(unittest.TestCase):
         def handler(request: httpx.Request) -> httpx.Response:
             nonlocal calls
             calls += 1
-            return httpx.Response(200, json={"message": {"content": "{}"}})
+            return httpx.Response(200, json={"choices": [{"message": {"content": "{}"}}]})
 
         with self._client(handler) as client:
             with self.assertRaises(OllamaBusy) as raised:
@@ -173,7 +164,7 @@ class ClassificationCircuitTests(unittest.TestCase):
             results = [{"id": str(i), "category": "rejection", "confidence": 0.95, "action_required": False, "summary": "Application declined."} for i in range(5)]
             return httpx.Response(
                 200,
-                json={"message": {"content": json.dumps({"results": results})}, "done": True},
+                json={"choices": [{"message": {"content": json.dumps({"results": results})}}]},
             )
 
         started = time.monotonic()
@@ -210,7 +201,7 @@ class ClassificationCircuitTests(unittest.TestCase):
     @staticmethod
     def _client_for_classification(handler) -> LLMClient:
         return LLMClient(
-            base_url="http://ollama.test:11434",
+            base_url="http://vllm.test:11400",
             model="qwen3.5:35b-a3b",
             timeout_seconds=60,
             transport=httpx.MockTransport(handler),
@@ -301,216 +292,34 @@ class PersistenceAndDiagnosticsTests(unittest.TestCase):
 
 
 
-def _ps(models):
-    return httpx.Response(200, json={"models": models})
-
-
-_LOADED = {"name": "qwen3.5:35b-a3b", "model": "qwen3.5:35b-a3b", "context_length": 32768}
-
-
 class ModelPreparationTests(unittest.TestCase):
-    """A shared server reloads the model whenever a client asks for another
-    context size; a large model takes minutes to come back, far longer than the
-    per-request timeout. ``prepare`` must avoid that or absorb it."""
+    """An OpenAI-compatible server runs one fixed model; prepare() is a no-op."""
 
     def _client(self, handler, **kwargs) -> LLMClient:
-        return LLMClient(base_url="http://ollama.test:11434", model="qwen3.5:35b-a3b",
-                         timeout_seconds=60, num_ctx=16384,
+        return LLMClient(base_url="http://vllm.test:11400", model="qwen3.5:35b-a3b",
+                         timeout_seconds=60,
                          transport=httpx.MockTransport(handler), **kwargs)
 
-    def test_adopts_a_larger_loaded_context_instead_of_forcing_a_reload(self) -> None:
+    def test_prepare_makes_no_request(self) -> None:
         seen: list[httpx.Request] = []
 
         def handler(request):
             seen.append(request)
-            return _ps([_LOADED])
+            return httpx.Response(200, json={"choices": [{"message": {"content": "{}"}}]})
 
         with self._client(handler) as client:
             client.prepare()
-        self.assertEqual(client.num_ctx, 32768)
-        self.assertEqual([r.url.path for r in seen], ["/api/ps"])
+            client.prepare(on_loading=lambda: self.fail("on_loading should never be called"))
+        self.assertEqual(seen, [])
 
-    def test_requests_use_the_adopted_context(self) -> None:
-        bodies: list[dict] = []
-
-        def handler(request):
-            if request.url.path == "/api/ps":
-                return _ps([_LOADED])
-            bodies.append(json.loads(request.content))
-            return httpx.Response(200, json={"message": {"content": "{}"}, "done": True})
-
-        with self._client(handler) as client:
-            client.prepare()
-            client.complete("s", "u")
-        self.assertEqual(bodies[0]["options"]["num_ctx"], 32768)
-
-    def test_loads_once_with_a_long_timeout_when_not_resident(self) -> None:
-        seen: list[httpx.Request] = []
-        loading: list[bool] = []
-
-        def handler(request):
-            seen.append(request)
-            if request.url.path == "/api/ps":
-                return _ps([])
-            return httpx.Response(200, json={"done": True, "done_reason": "load"})
-
-        with self._client(handler) as client:
-            client.prepare(on_loading=lambda: loading.append(True))
-        load = seen[1]
-        body = json.loads(load.content)
-        self.assertEqual(load.url.path, "/api/chat")
-        self.assertEqual(body["messages"], [])
-        self.assertEqual(body["options"], {"num_ctx": 16384})
-        self.assertEqual(load.extensions["timeout"]["read"], 180.0)
-        self.assertEqual(client.num_ctx, 16384)
-        self.assertEqual(loading, [True])
-
-    def test_reloads_when_resident_with_a_smaller_context(self) -> None:
-        paths: list[str] = []
-
-        def handler(request):
-            paths.append(request.url.path)
-            if request.url.path == "/api/ps":
-                return _ps([{**_LOADED, "context_length": 8192}])
-            return httpx.Response(200, json={"done": True})
-
-        with self._client(handler) as client:
-            client.prepare()
-        self.assertEqual(paths, ["/api/ps", "/api/chat"])
-
-    def test_unknown_server_state_changes_nothing(self) -> None:
-        paths: list[str] = []
-
-        def handler(request):
-            paths.append(request.url.path)
-            return httpx.Response(404, json={"error": "no such endpoint"})
-
-        with self._client(handler) as client:
-            client.prepare()
-        self.assertEqual(paths, ["/api/ps"])
-        self.assertEqual(client.num_ctx, 16384)
-
-    def test_load_timeout_is_busy_not_a_crash(self) -> None:
-        def handler(request):
-            if request.url.path == "/api/ps":
-                return _ps([])
-            raise httpx.ReadTimeout("still loading", request=request)
-
-        with self._client(handler) as client:
-            with self.assertRaises(OllamaBusy) as raised:
-                client.prepare()
-        self.assertEqual(raised.exception.category, "timeout")
-
-    def test_classify_defers_everything_without_requests_when_load_fails(self) -> None:
-        class Client:
-            calls = 0
-
-            def prepare(self, **_kwargs):
-                raise OllamaBusy("still loading", category="timeout")
-
-            def complete(self, *_args, **_kwargs):
-                self.calls += 1
-
-        client = Client()
-        results, errors = classify(client, [_message(i) for i in range(3)],
-                                   prepare=client.prepare)
-        self.assertEqual(client.calls, 0)
-        self.assertTrue(all(r.retryable and r.category == "unclassified" for r in results))
-        self.assertEqual(len(errors), 1)
-
-
-_EMBEDDER = {"name": "nomic-embed-text:latest", "model": "nomic-embed-text:latest",
-             "context_length": 2048}
+    def test_requires_model_before_completing(self) -> None:
+        with LLMClient(base_url="http://vllm.test:11400") as client:
+            with self.assertRaises(LLMError) as raised:
+                client.resolve_model()
+        self.assertEqual(raised.exception.category, "configuration")
 
 
 class ModelResolutionTests(unittest.TestCase):
-    """No model is configured: each run uses whatever the server has loaded."""
-
-    def _client(self, handler, **kwargs) -> LLMClient:
-        return LLMClient(base_url="http://ollama.test:11434", timeout_seconds=60,
-                         num_ctx=8192, transport=httpx.MockTransport(handler), **kwargs)
-
-    @staticmethod
-    def _handler(models, capabilities=None, seen=None):
-        capabilities = capabilities or {}
-
-        def handler(request):
-            if seen is not None:
-                seen.append(request.url.path)
-            if request.url.path == "/api/ps":
-                return _ps(models)
-            if request.url.path == "/api/show":
-                name = json.loads(request.content)["model"]
-                return httpx.Response(200, json={"capabilities": capabilities.get(name, ["completion"])})
-            return httpx.Response(200, json={"message": {"content": "{}"}, "done": True})
-        return handler
-
-    def test_uses_the_loaded_model(self) -> None:
-        with self._client(self._handler([_LOADED])) as client:
-            client.prepare()
-        self.assertEqual(client.model, "qwen3.5:35b-a3b")
-        self.assertTrue(client.model_loaded)
-        self.assertEqual(client.num_ctx, 32768)
-
-    def test_skips_embedding_models(self) -> None:
-        handler = self._handler([_EMBEDDER, _LOADED],
-                                {"nomic-embed-text:latest": ["embedding"]})
-        with self._client(handler) as client:
-            self.assertEqual(client.resolve_model(), "qwen3.5:35b-a3b")
-
-    def test_falls_back_to_the_last_model_and_loads_it(self) -> None:
-        seen: list[str] = []
-        handler = self._handler([], seen=seen)
-        with self._client(handler, fallback_model="gemma4:e4b") as client:
-            client.prepare()
-        self.assertEqual(client.model, "gemma4:e4b")
-        self.assertFalse(client.model_loaded)
-        self.assertEqual(seen, ["/api/ps", "/api/chat"])
-
-    def test_loaded_model_beats_the_fallback(self) -> None:
-        with self._client(self._handler([_LOADED]), fallback_model="gemma4:e4b") as client:
-            self.assertEqual(client.resolve_model(), "qwen3.5:35b-a3b")
-
-    def test_nothing_loaded_and_no_fallback_defers_the_run(self) -> None:
-        handler = self._handler([_EMBEDDER], {"nomic-embed-text:latest": ["embedding"]})
-        with self._client(handler) as client:
-            with self.assertRaises(OllamaBusy) as raised:
-                client.prepare()
-            self.assertEqual(raised.exception.category, "no_model")
-            results, errors = classify(client, [_message(0)], prepare=client.prepare)
-        self.assertTrue(results[0].retryable)
-        self.assertIn("no model loaded", results[0].summary)
-        self.assertEqual(len(errors), 1)
-
-    def test_unreachable_server_without_fallback_is_busy(self) -> None:
-        def handler(request):
-            raise httpx.ConnectError("refused", request=request)
-
-        with self._client(handler) as client:
-            with self.assertRaises(OllamaBusy) as raised:
-                client.resolve_model()
-        self.assertEqual(raised.exception.category, "connect")
-
-    def test_complete_resolves_without_prepare(self) -> None:
-        bodies: list[dict] = []
-        inner = self._handler([_LOADED])
-
-        def handler(request):
-            if request.url.path == "/api/chat":
-                bodies.append(json.loads(request.content))
-            return inner(request)
-
-        with self._client(handler) as client:
-            client.complete("s", "u")
-        self.assertEqual(bodies[0]["model"], "qwen3.5:35b-a3b")
-
-    def test_a_pinned_model_never_asks_for_capabilities(self) -> None:
-        seen: list[str] = []
-        with self._client(self._handler([_LOADED], seen=seen), model="pinned:1b") as client:
-            client.prepare()
-        self.assertEqual(client.model, "pinned:1b")
-        self.assertNotIn("/api/show", seen)
-
     def test_last_llm_model_ignores_rules_and_failures(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             conn = db.connect(Path(tmp) / "mail.db")

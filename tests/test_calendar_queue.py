@@ -80,7 +80,7 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(self.conn.total_changes,before)
 
     def collect(self, items, label='work'):
-        cfg=config.Config();cfg.llm.base_url='http://model.test'
+        cfg=config.Config();cfg.llm.base_url='http://model.test';cfg.llm.model='m'
         with patch.object(pipeline,'build_source',return_value=self.source(items)),patch('mailcheck.calendar_analysis.LLMClient.from_config',side_effect=AssertionError('Collection must not wait for inference')):
             result=interviews.collect_calendar_events(self.conn,cfg,account_label=label,defer_analysis=True)
         self.assertFalse(result['errors'])

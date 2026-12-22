@@ -17,7 +17,7 @@ def test_generation_is_explicit_scoped_and_never_sends():
     case=AssistantTests();case.setUp()
     try:
         pk=case.add_message('assistant')
-        cfg=config.Config();cfg.llm.base_url='http://model.test'
+        cfg=config.Config();cfg.llm.base_url='http://model.test';cfg.llm.model='m'
         client=model()
         with patch.object(assistant.LLMClient,'from_config',return_value=client),patch('mailcheck.replies.send') as send:
             result=assistant.generate(case.conn,pk,assistant.GenerateBody(case='thank_you'),cfg)
@@ -32,7 +32,7 @@ def test_generation_is_explicit_scoped_and_never_sends():
 def test_availability_cannot_be_invented_and_failures_do_not_generate():
     case=AssistantTests();case.setUp()
     try:
-        pk=case.add_message('availability');cfg=config.Config();cfg.llm.base_url='http://model.test';client=model()
+        pk=case.add_message('availability');cfg=config.Config();cfg.llm.base_url='http://model.test';cfg.llm.model='m';client=model()
         client.complete.return_value=json.dumps({'body':'Tomorrow at 2 AM guaranteed.'})
         free={'ranges':[{'label':'Fri, Oct 23: 10:00 AM–4:00 PM CDT'}],'timezone':'America/Chicago','checked_at':'now','calendar_labels':['work']}
         with patch.object(assistant.LLMClient,'from_config',return_value=client),patch.object(assistant.availability,'refresh',return_value=free):
@@ -68,7 +68,7 @@ def test_removed_reply_assistant_routes_are_unavailable():
 def test_saved_draft_recovery_identity_and_deleted_account_preferences():
     case=AssistantTests();case.setUp()
     try:
-        pk=case.add_message('saved');cfg=config.Config();cfg.llm.base_url='http://model.test'
+        pk=case.add_message('saved');cfg=config.Config();cfg.llm.base_url='http://model.test';cfg.llm.model='m'
         with patch.object(assistant.LLMClient,'from_config',return_value=model()):
             assistant.generate(case.conn,pk,assistant.GenerateBody(case='reschedule'),cfg)
         assert assistant.context(case.conn,pk,cfg)['saved_draft']['body']

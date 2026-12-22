@@ -1,7 +1,22 @@
 """Static files with consistent invalid-path handling across Windows and POSIX."""
 from starlette.exceptions import HTTPException
 from starlette.staticfiles import StaticFiles
-from starlette.responses import PlainTextResponse
+from starlette.responses import FileResponse, PlainTextResponse
+
+from .. import __version__
+
+CONFIRMATION_DOWNLOAD = "/downloads/offerpath-confirmation-chrome.zip"
+
+
+def install_confirmation_download(app, frontend_dist):
+    @app.get(CONFIRMATION_DOWNLOAD, include_in_schema=False)
+    def confirmation_download():
+        archive = frontend_dist / "offerpath-confirmation-chrome.zip"
+        if not archive.is_file():
+            raise HTTPException(404, "The Chrome extension package is unavailable in this build.")
+        return FileResponse(archive, media_type="application/zip",
+                            filename=f"offerpath-confirmation-chrome-{__version__}.zip",
+                            headers={"Cache-Control": "private, no-store"})
 
 
 _WINDOWS_DEVICES = {'CON','PRN','AUX','NUL','CONIN$','CONOUT$'} | {

@@ -34,6 +34,7 @@ AUTHORITY = "https://login.microsoftonline.com/consumers"
 #: Mail read/write access supports automatic read marking after collection.
 SCOPES = ["Mail.Read", "Mail.ReadWrite", "Calendars.Read"]
 CALENDAR_SCOPES = ["Calendars.Read"]
+CALENDAR_WRITE_SCOPES = ["Calendars.ReadWrite"]
 CONNECT_SCOPES = SCOPES + ["Mail.Send"]
 
 #: How long a pending device-code flow may sit in memory before it is dropped.
@@ -356,10 +357,10 @@ class PendingFlow:
         return time.time() - self.started_at > FLOW_TTL_SECONDS
 
 
-def begin_device_flow(label: str, client_id: str) -> PendingFlow:
+def begin_device_flow(label: str, client_id: str, *, calendar_write: bool = False) -> PendingFlow:
     cache = load_cache(label)
     app = _app(client_id, cache)
-    flow = app.initiate_device_flow(scopes=CONNECT_SCOPES)
+    flow = app.initiate_device_flow(scopes=CONNECT_SCOPES + (CALENDAR_WRITE_SCOPES if calendar_write else []))
     if "user_code" not in flow:
         raise OutlookAuthError(
             f"Could not start Microsoft sign-in: {flow.get('error_description') or flow}"

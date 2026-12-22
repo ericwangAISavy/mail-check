@@ -108,3 +108,83 @@ it("offers manual replies without assistant controls or assistant API requests",
  expect(vi.mocked(request).mock.calls.every(([url])=>!String(url).includes("/api/agent/"))).toBe(true)
  expect(screen.getByRole("textbox",{name:"Your reply"})).toBeTruthy()
 })
+
+const pdf=(name="cv.pdf",size=2048)=>new File([new Uint8Array(size)],name,{type:"application/pdf"})
+function stageApi(){
+ vi.mocked(request).mockImplementation(async(url:string,init?:RequestInit)=>{
+  if(String(url).includes("/reply?"))return context
+  if(init?.method==="POST"){const name=decodeURIComponent(String(url).split("name=")[1]);return {id:`staged-${name}`,name,size:(init.body as File).size,content_type:"application/pdf"}}
+  return {ok:true}
+ })
+}
+const chooseFiles=(...files:File[])=>fireEvent.change(screen.getByTestId("reply-file-input"),{target:{files}})
+
+it("attaches files like Outlook: tile with size, sent with the reply, removable",async()=>{
+ stageApi();vi.mocked(api.post).mockResolvedValue({ok:true})
+ mount();await screen.findByDisplayValue("recruiter@example.test")
+ chooseFiles(pdf("cv.pdf",2048),pdf("letter.pdf",3 * 1024 * 1024))
+ expect(await screen.findByText("2 KB")).toBeTruthy()
+ expect(screen.getByText("3.0 MB")).toBeTruthy()
+ expect(screen.getByRole("status").textContent).toContain("2 files")
+ expect(vi.mocked(request)).toHaveBeenCalledWith("/api/messages/1/reply/attachments?name=cv.pdf",expect.objectContaining({method:"POST",headers:{"Content-Type":"application/pdf"}}))
+ fireEvent.click(screen.getByRole("button",{name:"Remove letter.pdf"}))
+ await waitFor(()=>expect(vi.mocked(request)).toHaveBeenCalledWith("/api/messages/1/reply/attachments/staged-letter.pdf",{method:"DELETE"}))
+ expect(screen.queryByText("letter.pdf")).toBeNull()
+ const send=screen.getByRole("button",{name:"Send"}) as HTMLButtonElement
+ expect(send.disabled).toBe(false) // a message can be only its files
+ fireEvent.click(send)
+ await waitFor(()=>expect(api.post).toHaveBeenCalledWith("/api/messages/1/reply",expect.objectContaining({body:"",attachments:["staged-cv.pdf"]})))
+ await waitFor(()=>expect(screen.queryByText("cv.pdf")).toBeNull())
+})
+
+it("refuses files over the limit before uploading and says why",async()=>{
+ stageApi();mount();await screen.findByDisplayValue("recruiter@example.test")
+ const huge=pdf("big.pdf");Object.defineProperty(huge,"size",{value:21*1024*1024})
+ chooseFiles(huge,pdf("empty.pdf",0))
+ expect((await screen.findByRole("alert")).textContent).toMatch(/"big.pdf" is larger than the 20 MB limit.*"empty.pdf" is empty/)
+ expect(vi.mocked(request).mock.calls.some(([url])=>String(url).includes("/attachments"))).toBe(false)
+})
+
+it("shows a server refusal and drops the tile",async()=>{
+ stageApi();mount();await screen.findByDisplayValue("recruiter@example.test")
+ vi.mocked(request).mockImplementation(async(_url:string,init?:RequestInit)=>{if(init?.method==="POST")throw new ApiError('"cv.exe" was blocked because this file type can contain a virus.',400);return context})
+ chooseFiles(pdf("cv.exe"))
+ expect(await screen.findByText(/was blocked because this file type/)).toBeTruthy()
+ expect(screen.queryByRole("group",{name:"Attached files"})).toBeNull()
+})
+
+it("attaches dropped and pasted files and shows the drop hint while dragging",async()=>{
+ stageApi();mount();await screen.findByDisplayValue("recruiter@example.test")
+ const editor=document.querySelector(".reply-editor") as HTMLElement
+ fireEvent.dragEnter(editor,{dataTransfer:{types:["Files"],files:[]}})
+ expect(screen.getByText("Drop files here to attach")).toBeTruthy()
+ fireEvent.drop(editor,{dataTransfer:{types:["Files"],files:[pdf("dropped.pdf")]}})
+ expect(await screen.findByText("dropped.pdf")).toBeTruthy()
+ expect(screen.queryByText("Drop files here to attach")).toBeNull()
+ fireEvent.paste(screen.getByRole("textbox",{name:"Your reply"}),{clipboardData:{files:[new File([new Uint8Array(10)],"image.png",{type:"image/png"})]}})
+ expect(await screen.findByText("image001.png")).toBeTruthy()
+})
+
+it("reminds once when the message mentions an attachment but has none",async()=>{
+ stageApi();vi.mocked(api.post).mockResolvedValue({ok:true})
+ mount();await screen.findByDisplayValue("recruiter@example.test")
+ fireEvent.change(screen.getByRole("textbox",{name:"Your reply"}),{target:{value:"My resume is attached."}})
+ fireEvent.click(screen.getByRole("button",{name:"Send"}))
+ expect(await screen.findByText("Did you forget to attach a file?")).toBeTruthy()
+ expect(api.post).not.toHaveBeenCalled()
+ fireEvent.click(screen.getByRole("button",{name:"Don't send"}))
+ expect(api.post).not.toHaveBeenCalled()
+ fireEvent.click(screen.getByRole("button",{name:"Send"}))
+ fireEvent.click(await screen.findByRole("button",{name:"Send anyway"}))
+ await waitFor(()=>expect(api.post).toHaveBeenCalledTimes(1))
+})
+
+it("does not remind when a file is attached",async()=>{
+ stageApi();vi.mocked(api.post).mockResolvedValue({ok:true})
+ mount();await screen.findByDisplayValue("recruiter@example.test")
+ chooseFiles(pdf());await screen.findByText("cv.pdf")
+ fireEvent.change(screen.getByRole("textbox",{name:"Your reply"}),{target:{value:"See attached."}})
+ fireEvent.click(screen.getByRole("button",{name:"Send"}))
+ await waitFor(()=>expect(api.post).toHaveBeenCalledTimes(1))
+ expect(screen.queryByText("Did you forget to attach a file?")).toBeNull()
+})

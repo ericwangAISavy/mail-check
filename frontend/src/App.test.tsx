@@ -236,18 +236,17 @@ it("allows the owner to open Settings when bootstrap fails",async()=>{
  vi.mocked(api.session).mockResolvedValue({role:"admin",is_owner:true,workspace_id:"legacy"})
  vi.mocked(api.bootstrap).mockRejectedValue(new Error("Workspace data is unavailable"))
  vi.spyOn(api,"status").mockResolvedValue(idle)
- vi.spyOn(api,"settings").mockResolvedValue({settings:{llm:{base_url:"http://localhost:11434",batch_size:5,max_body_chars:1200,timeout_seconds:60,classification_deadline_seconds:300,concurrency:1,num_ctx:8192,think:false,keep_alive:"5m"},check:{lookback_days:7,retain_days:30},watch:{interval_minutes:10,auto_check:false},outlook:{client_id:""},privacy_ack:true},rules:[],categories:[],config_path:"config.toml",db_path:"mail.db"})
- vi.spyOn(api,"activeModel").mockResolvedValue({model:"test-model",loaded:true,message:"Ready"})
+ vi.spyOn(api,"settings").mockResolvedValue({settings:{llm:{base_url:"http://localhost:11434",model:"test-model",batch_size:5,max_body_chars:1200,timeout_seconds:60,classification_deadline_seconds:300,concurrency:1},check:{lookback_days:7,retain_days:30},watch:{interval_minutes:10,auto_check:false},outlook:{client_id:""},privacy_ack:true},rules:[],categories:[],config_path:"config.toml",db_path:"mail.db"})
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client)
  render(<QueryClientProvider client={client}><MemoryRouter><App/></MemoryRouter></QueryClientProvider>)
  fireEvent.click(await screen.findByRole("button",{name:"Try settings"}))
  await screen.findByRole("heading",{name:"Settings"})
  expect(screen.queryByText("Check your local settings")).toBeNull()
  expect(api.settings).toHaveBeenCalled()
- const input=screen.getByLabelText("Ollama server URL",{exact:false})
+ const input=screen.getByLabelText("Model server URL",{exact:false})
  fireEvent.change(input,{target:{value:"http://unsaved-server:11434"}})
  await act(async()=>{await client.refetchQueries({queryKey:["bootstrap"]})})
- expect(screen.getByLabelText("Ollama server URL",{exact:false})).toBe(input)
+ expect(screen.getByLabelText("Model server URL",{exact:false})).toBe(input)
  expect(input).toHaveProperty("value","http://unsaved-server:11434")
 })
 
@@ -256,7 +255,6 @@ it("keeps owner Settings available when background bootstrap fails",async()=>{
  vi.mocked(api.bootstrap).mockRejectedValue(new Error("Overview unavailable"))
  vi.spyOn(api,"status").mockResolvedValue(idle)
  vi.spyOn(api,"settings").mockRejectedValue(new Error("Settings service reached"))
- vi.spyOn(api,"activeModel").mockResolvedValue({model:null,loaded:false,message:"Not loaded"})
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client)
  render(<QueryClientProvider client={client}><MemoryRouter initialEntries={["/settings"]}><App/></MemoryRouter></QueryClientProvider>)
  await screen.findByText("Settings service reached")
@@ -304,6 +302,17 @@ it('gives bidders the restricted inbox navigation without admin triage or accoun
  expect(screen.queryByRole('link',{name:'Triage'})).toBeNull()
  expect(screen.queryByRole('link',{name:'Accounts'})).toBeNull()
  expect(await screen.findByText('All mail for your assigned accounts.')).toBeTruthy()
+})
+
+it("shows the workspace screenshot review count on the admin Job sourcing link", async () => {
+ vi.mocked(api.session).mockResolvedValue({role:"admin",workspace_id:"legacy"})
+ vi.spyOn(apiLib,"request").mockImplementation(async url => url === "/api/browser-confirmation/review-counts"
+  ? {total:5, books:{1:3, 2:2}, tabs:{1:3, 2:2}}
+  : Promise.reject(new Error(`Unexpected request: ${url}`)))
+ const client = new QueryClient({defaultOptions:{queries:{retry:false}}}); clients.push(client)
+ render(<QueryClientProvider client={client}><MemoryRouter initialEntries={["/settings"]}><App/></MemoryRouter></QueryClientProvider>)
+ const link = await screen.findByRole("link", {name:"Job sourcing, 5 screenshots awaiting review"})
+ expect(link.querySelector(".screenshot-review-count [aria-hidden]")?.textContent).toBe("5")
 })
 
 const mockLocation=(place:object)=>vi.spyOn(apiLib,"request").mockImplementation(async url=>

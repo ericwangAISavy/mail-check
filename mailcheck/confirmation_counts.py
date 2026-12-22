@@ -28,22 +28,33 @@ def receipt_references(value):
     return {ref.casefold() for ref in refs if isinstance(ref,str) and ref} if isinstance(refs,list) else set()
 
 
-def counts(conn,start,end):
+def groups(conn,start,end,*,include_message_ids=False,across_days=False):
+    """Distinct confirmed applications in range, each with its receipt timestamp.
+
+    The shared basis for both payment totals (counts, collapsed to per-day
+    totals) and activity timelines (which need the individual timestamps).
+    """
     from .payments import ZONE
     lower=datetime.combine(start,datetime.min.time(),ZONE).astimezone(timezone.utc)
     upper=datetime.combine(end+timedelta(days=1),datetime.min.time(),ZONE).astimezone(timezone.utc)
-    rows=conn.execute('''SELECT account_id,message_id,received_at,company,role,job_refs FROM application_receipts
-        WHERE category='application_ack' AND julianday(received_at)>=julianday(?)
-        AND julianday(received_at)<julianday(?) ORDER BY julianday(received_at),account_id,message_id''',
-        (lower.isoformat(),upper.isoformat()))
+    lower_filter = '' if across_days else 'AND julianday(received_at)>=julianday(?)'
+    params = [upper.isoformat()] if across_days else [upper.isoformat(),lower.isoformat()]
+    rows=conn.execute(f'''SELECT account_id,message_id,received_at,company,role,job_refs FROM application_receipts
+        WHERE category='application_ack' AND julianday(received_at)<julianday(?) {lower_filter}
+        ORDER BY julianday(received_at),account_id,message_id''',params)
+    grouped = applications(rows,ZONE,include_message_ids=include_message_ids,across_days=across_days)
+    return [group for group in grouped if start.isoformat() <= group['day'] <= end.isoformat()]
+
+
+def counts(conn,start,end,*,across_days=False):
     totals=defaultdict(int)
-    for group in applications(rows,ZONE):
+    for group in groups(conn,start,end,across_days=across_days):
         totals[group['account_id'],group['day']]+=1
     return dict(totals)
 
 
-def applications(rows,zone):
-    """Same-day confirmation identities shared by payment and outcome reports."""
+def applications(rows,zone,*,include_message_ids=False,across_days=False):
+    """Group confirmation evidence. Across dates, require an explicit posting reference."""
     from .sourcing_verification import company_key,role_key
     groups=defaultdict(list)
     for row in rows:
@@ -72,7 +83,32 @@ def applications(rows,zone):
             group['role']=group['role'] or role
             group['duplicates']+=1
             group['stamp']=min(group['stamp'],stamp)
+            if include_message_ids:
+                group['message_ids'].append(row['message_id'])
         else:
             candidates.append(dict(refs=refs,role=role,company=company,
                 account_id=row['account_id'],day=day,stamp=stamp,duplicates=0))
-    return [group for candidates in groups.values() for group in candidates]
+            if include_message_ids:
+                candidates[-1]['message_ids'] = [row['message_id']]
+    same_day = [group for candidates in groups.values() for group in candidates]
+    if not across_days:
+        return same_day
+
+    results, postings = [], {}
+    for group in sorted(same_day, key=lambda item: item['stamp']):
+        company = group['company']
+        if not company or company in {'unknown','unknown company','other','not provided'} or len(group['refs']) != 1:
+            results.append(group)
+            continue
+        reference, = group['refs']
+        key = (group['account_id'],company,reference)
+        previous = postings.get(key)
+        if previous is None:
+            postings[key] = group
+            results.append(group)
+            continue
+        previous['duplicates'] += 1 + group['duplicates']
+        previous['role'] = previous['role'] or group['role']
+        if include_message_ids:
+            previous['message_ids'].extend(group['message_ids'])
+    return results

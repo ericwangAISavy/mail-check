@@ -1,5 +1,22 @@
 [
   {
+    "version": "4.25.5",
+    "date": "2026-12-22",
+    "title": "One meeting shows once on the calendar",
+    "changes": [
+      "An interview sent by a company's scheduling system and also saved in your calendar by a recruiter now appears once when the time and meeting link match.",
+      "Existing duplicates are combined on screen; no saved records are deleted."
+    ]
+  },
+  {
+    "version": "4.25.4",
+    "date": "2026-12-22",
+    "title": "Job Discovery removed",
+    "changes": [
+      "Removed the Job Discovery page, its sidebar entry and its separate service. Job Sourcing, Job links and everything else are unchanged."
+    ]
+  },
+  {
     "version": "4.25.3",
     "date": "2026-12-22",
     "title": "Desktop downloads use the new GitHub address",

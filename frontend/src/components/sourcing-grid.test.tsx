@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { act, cleanup, createEvent, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { SheetGrid } from "./sourcing-grid";
 import { PageStateProvider } from "@/lib/page-state";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { SourcingJobAge } from "./sourcing-job-age";
-import type { Snapshot } from "@/lib/sourcing";
+import { defaultView, type Snapshot } from "@/lib/sourcing";
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -31,6 +32,113 @@ it("renders a compact Check checkbox and commits its state", () => {
   expect(check.checked).toBe(false);
   fireEvent.click(check);
   expect(change).toHaveBeenCalledWith([{row:1,col:3,value:"true",style:undefined}]);
+});
+
+it("puts pending evidence next to Check in its own column and keeps the employer link accessible", () => {
+  const data = snapshot();
+  data.screenshot_rows = {row1: {id:"evidence", decision:"pending"}};
+  data.row_ids.push("row2");
+  data.rows.push([cell("Other company"), cell("Engineer"), cell("https://jobs.test/2"), cell("false")]);
+  const view = {...defaultView, pendingScreenshotsOnly:true, find:"Other company"};
+  const client = new QueryClient();
+  const onChange = vi.fn();
+  render(<QueryClientProvider client={client}>
+    <SheetGrid snapshot={data} changes={[]} view={view} onChange={onChange} rowMode showAdded />
+  </QueryClientProvider>);
+  expect(screen.getByRole("columnheader", {name:"Screenshot"})).toBeTruthy();
+  expect(screen.getByRole("button", {name:"View screenshot"}).closest("[role=gridcell]")?.textContent)
+    .toContain("Pending review");
+  expect(screen.getByRole("link", {name:"https://jobs.test/1"})).toBeTruthy();
+  const check = screen.getByRole<HTMLInputElement>("checkbox", {name:"Check row 1"});
+  expect(check.disabled).toBe(false);
+  fireEvent.click(check);
+  expect(onChange).toHaveBeenCalledWith([expect.objectContaining({row:1, col:3, value:"true", screenshotEvidenceId:"evidence"})]);
+  expect(screen.getByRole("gridcell", {name:"Acme"}).closest("[role=row]")?.classList.contains("sheet-screenshot-pending")).toBe(true);
+  expect(screen.queryByRole("gridcell", {name:"Other company"})).toBeNull();
+});
+
+it("opens a focused image viewer and enables approval when the image loads", async () => {
+  const data = snapshot();
+  data.screenshot_rows = {row1: {id:"evidence", decision:"pending"}};
+  const fetchImage = vi.fn().mockResolvedValue(new Response("webp", {headers: {"content-type":"image/webp"}}));
+  vi.stubGlobal("fetch", fetchImage);
+  const objectUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:review");
+  const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  render(<QueryClientProvider client={new QueryClient()}>
+    <SheetGrid snapshot={data} changes={[]} onChange={vi.fn()} rowMode showAdded />
+  </QueryClientProvider>);
+  fireEvent.click(screen.getByRole("button", {name:"View screenshot"}));
+  const dialog = screen.getByRole("dialog", {name:"Application screenshot"});
+  const image = await within(dialog).findByRole("img");
+  expect(objectUrl).toHaveBeenCalledOnce();
+  expect(fetchImage).toHaveBeenCalledWith("/api/browser-confirmation/tabs/1/evidence/evidence?image=true", expect.anything());
+  expect(within(dialog).queryByText(/OfferPath saves the check automatically/)).toBeNull();
+  const approve = within(dialog).getByRole<HTMLButtonElement>("button", {name:"Approve screenshot"});
+  expect(approve.disabled).toBe(true);
+  fireEvent.load(image);
+  expect(approve.disabled).toBe(false);
+  fireEvent.click(within(dialog).getByRole("button", {name:"Zoom in"}));
+  const region = within(dialog).getByRole("region", {name:"Screenshot preview"});
+  expect(region.getAttribute("data-zoomed")).toBe("true");
+  fireEvent.click(within(dialog).getByRole("button", {name:"Fit screenshot"}));
+  expect(region.getAttribute("data-zoomed")).toBe("false");
+  fireEvent.click(within(dialog).getByRole("button", {name:"Close"}));
+  expect(screen.getByRole<HTMLInputElement>("checkbox", {name:"Check row 1"}).disabled).toBe(false);
+  expect(revoke).toHaveBeenCalledWith("blob:review");
+});
+
+it("keeps the verified badge next to a compact review action", () => {
+  const data = snapshot();
+  data.screenshot_rows = {row1: {id:"evidence", decision:"accepted"}};
+  render(<QueryClientProvider client={new QueryClient()}>
+    <SheetGrid snapshot={data} changes={[]} onChange={vi.fn()} rowMode showAdded />
+  </QueryClientProvider>);
+  const action = screen.getByRole("button", {name:"View screenshot"});
+  expect(action.textContent).toBe("View");
+  expect(action.closest(".sheet-screenshot-review")?.textContent).toBe("Screenshot verifiedView");
+});
+
+it("approves a viewed screenshot in one request for an unchecked link", async () => {
+  const data = snapshot();
+  data.rows[1][3] = cell("false");
+  data.screenshot_rows = {row1: {id:"evidence", decision:"pending"}};
+  const fetch = vi.fn(async (url: string) => url.endsWith("/accept")
+    ? new Response('{"ok":true}', {headers:{"content-type":"application/json"}})
+    : new Response("image", {headers:{"content-type":"image/webp"}}));
+  vi.stubGlobal("fetch", fetch);
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:review");
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  const onChange = vi.fn();
+  const onEvidenceChanged = vi.fn();
+  render(<QueryClientProvider client={new QueryClient()}>
+    <SheetGrid snapshot={data} changes={[]} onChange={onChange} onEvidenceChanged={onEvidenceChanged} rowMode showAdded />
+  </QueryClientProvider>);
+  fireEvent.click(screen.getByRole("button", {name:"View screenshot"}));
+  const approve = screen.getByRole<HTMLButtonElement>("button", {name:"Approve screenshot"});
+  expect(approve.disabled).toBe(true);
+  fireEvent.load(await screen.findByRole("img"));
+  expect(approve.disabled).toBe(false);
+  fireEvent.click(approve);
+  await waitFor(() => expect(onEvidenceChanged).toHaveBeenCalledOnce());
+  expect(fetch).toHaveBeenLastCalledWith("/api/browser-confirmation/tabs/1/evidence/evidence/accept",
+    expect.objectContaining({method:"POST"}));
+  expect(onChange).not.toHaveBeenCalled();
+});
+it("keeps the screenshot visible after platform verification without review actions", async () => {
+  const data = snapshot();
+  data.rows[1][3] = cell("true");
+  data.screenshot_rows = {row1: {id:"evidence", decision:"on_file"}};
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("image", {headers:{"content-type":"image/webp"}})));
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:review");
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  render(<QueryClientProvider client={new QueryClient()}>
+    <SheetGrid snapshot={data} changes={[]} onChange={vi.fn()} rowMode showAdded />
+  </QueryClientProvider>);
+  expect(screen.getByText("Screenshot on file")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", {name:"View screenshot"}));
+  expect(await screen.findByRole("img")).toBeTruthy();
+  expect(screen.queryByRole("button", {name:"Approve screenshot"})).toBeNull();
+  expect(screen.queryByRole("button", {name:"Reject screenshot"})).toBeNull();
 });
 it('uses row selection without formula bar or cell editors in row mode',()=>{
  const change=vi.fn()
@@ -161,6 +269,8 @@ it("uses elapsed time across daylight saving and exposes exact Chicago timestamp
   const {rerender} = render(<SourcingJobAge added={added} now={now} expiring={false} />);
   expect(screen.getByText("1d").getAttribute("datetime")).toBe("2026-10-31T14:00:00.000Z");
   expect(screen.getByText(/Added Oct 31, 2026/).textContent).toContain("CDT");
+  rerender(<SourcingJobAge added={now - 67 * 60_000} now={now} expiring={false} />);
+  expect(screen.getByText("1h")).toBeTruthy();
   rerender(<SourcingJobAge added={now - 30 * 60_000} now={now} expiring={false} />);
   expect(screen.getByText("30m")).toBeTruthy();
   rerender(<SourcingJobAge added={now - 30_000} now={now} expiring={false} />);
@@ -260,6 +370,19 @@ it("ignores page-level pastes into text fields and on days that already have row
   fireEvent.paste(screen.getByRole("textbox", {name: "Search"}), {clipboardData: {getData: () => "x"}});
   expect(append).not.toHaveBeenCalled();
   expect(screen.queryByRole("gridcell", {name: "Paste copied job rows here"})).toBeNull();
+});
+
+it("appends only job rows from a populated sheet's page-level paste and retains hidden hyperlink URLs", () => {
+  const append = vi.fn();
+  render(<><input aria-label="Search"/><SheetGrid snapshot={snapshot()} changes={[]} rowMode onChange={vi.fn()} onAppendRows={append}/></>);
+  const html = '<table><tr><th>Company</th><th>Role</th><th>Job link</th><th>Check</th></tr><tr><td>Beta</td><td>Engineer</td><td><a href="https://jobs.test/2">Open</a></td><td>true</td></tr></table>';
+  fireEvent.paste(document.body, {clipboardData:{getData:(type:string) => type === "text/html" ? html : ""}});
+  expect(append).toHaveBeenLastCalledWith([["Beta","Engineer","https://jobs.test/2",""]]);
+  const urls = "https://jobs.test/3\nhttps://jobs.test/4";
+  fireEvent.paste(document.body, {clipboardData:{getData:(type:string) => type === "text/plain" ? urls : ""}});
+  expect(append).toHaveBeenLastCalledWith([["","","https://jobs.test/3"],["","","https://jobs.test/4"]]);
+  fireEvent.paste(screen.getByRole("textbox", {name:"Search"}), {clipboardData:{getData:() => urls}});
+  expect(append).toHaveBeenCalledTimes(2);
 });
 
 it("prevents clearing an already checked job", () => {

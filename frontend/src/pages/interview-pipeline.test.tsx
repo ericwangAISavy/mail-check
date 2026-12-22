@@ -16,11 +16,11 @@ const opp = (over: Partial<Opportunity>): Opportunity => ({
   condition: "active", tracked: true, started_at: null, last_activity_at: "2026-12-01T10:00:00Z", next_interview: null, interviews: [],
   actions: [action()], all_actions: [action()], suppressed_actions: 0, next_action: action(), conflict: null,
   timeline: [{ key: "message:1:41", kind: "interview_invite", label: "Interview invitation", at: "2026-12-01T10:00:00Z", discovered_at: null, title: "Let's talk", summary: "", source_id: 41, source: "email" }],
-  evidence_count: 1, views: ["all", "needs_action", "in_progress"], ...over })
+  evidence_count: 1, views: ["all", "needs_action"], ...over })
 const meeting = { id: 9, company: "Postman", role: "", stage: "Technical", stage_known: true, start_at: soon, end_at: null, state: "upcoming", meeting_url: "https://zoom.us/j/9", location: "" }
 const board = () => ({
   opportunities: [opp({}), opp({ id: "op_2", company: "Postman", role: "Fullstack", stage: "technical", stage_label: "Technical", actions: [], all_actions: [], next_action: null, next_interview: meeting, interviews: [meeting], views: ["all", "upcoming", "in_progress"] })],
-  counts: { needs_action: 1, upcoming: 1, in_progress: 2, offers: 0, closed: 0, all: 2 }, company_counts: { tracked: 2, excluded: 3, all: 5 },
+  counts: { needs_action: 1, upcoming: 1, in_progress: 1, offers: 0, closed: 0, all: 2 }, company_counts: { tracked: 2, excluded: 3, all: 5 },
   exceptions: [{ key: "event:1:7", reason: "Several open roles at this company; which one is it?", candidates: ["op_1"], kind: "event", source_id: 7, candidate: "thomas@x.test", company: "Aurelius", role: "", title: "Aurelius", at: null }],
   accounts: [{ id: 1, label: "thomas@x.test", email: "thomas@x.test" }], system: [{ kind: "sync_failure", text: "Mail sync is failing for tim; recent evidence may be missing." }],
 })
@@ -104,8 +104,8 @@ it("highlights what needs attention: imminent interviews, reply countdowns and s
   vi.mocked(request).mockImplementation(async (url: string) => {
     if (url.includes("/extras")) return { notes: [], history: [] } as never
     return { ...board(), opportunities: [
-      opp({ id: "op_3", company: "Vestas", actions: [], all_actions: [], next_action: null, next_interview: live, interviews: [live], views: ["all", "upcoming", "in_progress"] }),
-      opp({ id: "op_4", company: "Nascent", actions: [], all_actions: [], next_action: null, awaiting_reply_until: new Date(Date.now() + 2.5 * 86400000).toISOString(), views: ["all", "in_progress"] }),
+      opp({ id: "op_3", company: "Vestas", actions: [], all_actions: [], next_action: null, next_interview: live, interviews: [live], views: ["all", "upcoming"] }),
+      opp({ id: "op_4", company: "Nascent", stage: "technical", stage_label: "Technical", actions: [], all_actions: [], next_action: null, awaiting_reply_until: new Date(Date.now() + 2.5 * 86400000).toISOString(), views: ["all", "in_progress"] }),
       opp({ id: "op_5", company: "Slalom", actions: [], all_actions: [], next_action: null, outcome: "no_response", outcome_label: "No response", condition: "closed", views: ["all", "closed"] }),
     ] } as never
   })
@@ -116,6 +116,7 @@ it("highlights what needs attention: imminent interviews, reply countdowns and s
   expect(within(upcoming).getByText("Zoom")).toBeTruthy()               // not the invitation text or raw link
   fireEvent.click(screen.getByRole("tab", { name: /In progress/ }))
   expect(await screen.findByText("Reply due in 3d")).toBeTruthy()
+  expect(screen.queryByText("Vestas")).toBeNull()
   fireEvent.click(screen.getByRole("tab", { name: /Closed/ }))
   expect(await screen.findByText("No reply after the last interview")).toBeTruthy()
 })

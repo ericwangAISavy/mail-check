@@ -10,7 +10,7 @@ from .sourcing_verification import company_key,role_key
 HORIZONS=(7,14,30)
 
 
-def match(conn,*,as_of=None,account=None,bidder=None):
+def match(conn,*,as_of=None,account=None,bidder=None,include_message_ids=False,across_days=False):
     """Distinct confirmed applications with their first matched interview and rejection.
 
     Returns the application groups (each with ``outcomes``), the in-scope test, account
@@ -31,7 +31,8 @@ def match(conn,*,as_of=None,account=None,bidder=None):
     def in_scope(aid,day):
         return (not account or labels.get(aid)==account) and (bidder is None or any(
             r['account_id']==aid and r['start_date']<=day and (not r['end_date'] or r['end_date']>=day) for r in assignments))
-    groups=applications((r for r in rows if r['category']=='application_ack'),ZONE)
+    groups=applications((r for r in rows if r['category']=='application_ack'),ZONE,
+                        include_message_ids=include_message_ids,across_days=across_days)
     index=defaultdict(list)
     for group in groups:
         group['outcomes']=dict(interview=None,rejection=None)

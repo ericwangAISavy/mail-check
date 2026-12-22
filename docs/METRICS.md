@@ -18,9 +18,10 @@ This is the specification for every number and graph on the Dashboard. The imple
 
 ## Weekly summaries
 
-### Applications this week
+### Checked applications this week
 
-- Distinct confirmed applications (`application_receipts`, category `application_ack`, de-duplicated by account, company, role and job reference), from Monday to now.
+- Count each saved, assigned job link once when its Check cell is set, whether an admin checked it manually, approved a screenshot, or the platform checked it automatically. The Dashboard and Weekly Work Progress use the same Chicago completion dates. Email confirmations without a checked job do not increase these workload totals.
+- Use the recorded confirmation time for platform checks, the recorded check time for manual approvals, and the sourcing date for older checks with no recorded completion time.
 - **Comparison:** against last week up to the same weekday and local time. Shown as the absolute change and the percentage; the percentage is omitted when the previous count is 0.
 - **Last week:** the full previous week.
 
@@ -31,6 +32,11 @@ This is the specification for every number and graph on the Dashboard. The imple
 - **Started so far:** events that have started by now.
 - **Comparison:** this week's scheduled total against last week's full total.
 - The calendar's *Work week* view hides weekends, and the calendar can display another time zone; the dashboard always uses the full Chicago week.
+
+### Team Channel applications
+
+- Sum distinct application confirmation emails from every account in the member’s workspace. The platform groups duplicate confirmations within each account.
+- Include approved screenshots on checked jobs. If stored evidence links a screenshot and an email to the same job, count the application on the Chicago date of its first proof.
 
 ### Weekly average and trend
 
@@ -45,7 +51,7 @@ One line per account in scope, per week (default) or per day, colored with the a
 | Metric | Definition |
 |---|---|
 | Interviews | Calendar events (rules above) by scheduled week. |
-| Applications | Distinct confirmed applications by confirmation week. |
+| Applications | Checked job links by Chicago completion week, using the weekly summary rules. |
 | Rejections | Unique rejections by the week the email arrived: the first rejection matched to an application, plus unmatched rejection emails de-duplicated by account, company, role and job reference. Emails naming no company count individually. Expired links and unanswered applications are never rejections. |
 | Interview conversion | Applications of that week with an invitation matched within 14 days ÷ eligible applications of that week. |
 | Rejection rate | Applications of that week rejected within 14 days ÷ the same cohort. An application can count in both rates. A low rejection rate does not by itself mean a better profile. |
@@ -56,13 +62,13 @@ One line per account in scope, per week (default) or per day, colored with the a
 2. **Follow-up.** An application is eligible once it is at least 15 days old.
 3. **Attribution gate.** A rate is shown only if at least **80 %** of that outcome's emails (since reply history began, in scope) match exactly one application on the same account and company (with role and job reference when known, within 180 days). Otherwise the metric is **N/A** and shows the matched and total counts.
 
-Calendar events cannot be traced to the application they came from, so interview conversion relies on invitation emails.
+The conversion and rejection rates use the email-confirmed cohort with a recorded reply history. Calendar events cannot be traced to the application they came from, so interview conversion relies on invitation emails.
 
 **Audit, 27 November 2026.** The earlier dashboard showed 0.4 % (14 of 3,759). Reply emails were recorded only from 10 November while applications went back to 10 October, so most "eligible" applications could never have a recorded reply; recent applications were excluded by the 14-day window; and only about 38 % of invitation emails (89 of 235) and 58 % of rejection emails (673 of 1,164) matched one application. The rate was not reliable.
 
 ### Individual and total views
 
-In the individual view a selector (or a click on a line's name) narrows the graph to one profile or bidder; only that line and its values are shown. It changes the graph only, not the weekly summaries, payments or attention counts.
+In the individual view a selector (or a click on a line's name) narrows the graph to one profile or bidder; only that line and its values are shown. It changes the graph only, not the weekly summaries or payments.
 
 Profile quality and Bidder productivity can show one combined **Total** line (default) or one line per contributor, within the current filters.
 
@@ -90,19 +96,6 @@ One line per active bidder, per day or week, from links on current sourcing shee
 ## Payments
 
 The current payment week from `payments.report`, to the cent: gross, deductions, net payable (recorded payment, else manual override, else gross − deductions) and recorded. **Outstanding** appears only once the week has ended and every bidder with work has a pay rate.
-
-## Needs attention
-
-Only items with a count above zero, each linking to its page.
-
-| Item | Definition |
-|---|---|
-| Unconfirmed links | Checked in the last 30 days, more than 24 hours ago, with no matched confirmation. |
-| Expiring within 48 hours | Open links reaching the 7-day limit. |
-| Carried-over links | Open, unexpired links created before today. |
-| Bidders below the daily minimum | Weekdays only, when the deduction policy sets a minimum and an assigned bidder has fewer links available today. |
-| Accounts with sync failures | Enabled accounts whose real-time sync last failed (admins). |
-| Unclassified messages | Open, unclassified messages from the last 30 days (admins). |
 
 ## Known limitations
 

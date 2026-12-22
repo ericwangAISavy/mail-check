@@ -153,6 +153,23 @@
   color: var(--primary);
   background: var(--sidebar-selection);
 }
+.screenshot-review-count {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  min-inline-size:20px;
+  block-size:18px;
+  padding-inline:5px;
+  border:1px solid color-mix(in srgb,var(--destructive) 30%,transparent);
+  border-radius:5px;
+  background:color-mix(in srgb,var(--destructive) 12%,transparent);
+  color:color-mix(in srgb,var(--destructive) 74%,var(--foreground));
+  font-size:11px;
+  font-weight:650;
+  font-variant-numeric:tabular-nums;
+  line-height:1;
+  white-space:nowrap;
+}
 
 /* A destination the bidder's own location currently locks (Inbox, Job sourcing): the
    link still opens, to the full explanation, so it only dims rather than disables. */
@@ -230,6 +247,7 @@
   background: var(--muted-foreground);
 }
 :root body [data-navigation-mode="rail"] .nav-badges[data-fresh="true"] { background: var(--primary); }
+:root body [data-navigation-mode="rail"] .nav-badges[data-review-count] { background:var(--destructive); }
 [data-navigation-mode="rail"] .nav-badges > span { display: none; }
 /* The rail's hover tooltip already says "Locked…"; a second lock icon beside the nav
    icon would crowd a rail this narrow. */

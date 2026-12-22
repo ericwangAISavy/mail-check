@@ -1,5 +1,5 @@
-import { expect, it } from "vitest"
-import { chicagoDayStart, defaultView, nextQueueBoundary, queueCounts, visibleRows, QUEUE_LIFETIME_MS, QUEUE_WARNING_MS, type Snapshot } from "./sourcing"
+import { expect, it, vi } from "vitest"
+import { chicagoDayStart, defaultView, nextQueueBoundary, queueCounts, readSourcingSheet, visibleRows, QUEUE_LIFETIME_MS, QUEUE_WARNING_MS, type QueueLinkFilter, type Snapshot } from "./sourcing"
 
 const HOUR = 3600_000
 const NOW = Date.UTC(2026, 10, 26, 18) // 12:00 in Chicago
@@ -21,7 +21,7 @@ function sheet(rows: [string | null, boolean, number | null][]): Snapshot {
     properties: { gridProperties: { rowCount: rows.length + 1, columnCount: 3 } },
   }
 }
-const queue = (status: "todo" | "completed" | "expired" | "all", focus: "new" | "carryover" | "expiring" | null = null, onlyOnePage = false) => ({ ...defaultView, queue: { status, focus, onlyOnePage, now: NOW, dayStart: DAY_START } })
+const queue = (status: "todo" | "completed" | "expired" | "all", focus: "new" | "carryover" | "expiring" | null = null, linkFilter: QueueLinkFilter | null = null) => ({ ...defaultView, queue: { status, focus, linkFilter, now: NOW, dayStart: DAY_START } })
 const names = (snapshot: Snapshot, rows: number[]) => rows.filter(r => r > 0).map(r => String(snapshot.rows[r][0].value)).filter(Boolean)
 
 const fixture = sheet([
@@ -54,10 +54,27 @@ it("separates completed, expired and all history", () => {
 
 it("counts To do as New today plus Carryover, with Expiring soon inside To do", () => {
   const counts = queueCounts(fixture, [], NOW, DAY_START)
-  expect(counts).toEqual({ todo: 3, new_today: 1, carryover: 2, expiring: 1, one_page: 0, completed: 1, expired: 1, all: 5 })
+  expect(counts).toEqual({ todo: 3, new_today: 1, carryover: 2, expiring: 1, one_page: 0, linkedin: 0, completed: 1, expired: 1, all: 5 })
   expect(names(fixture, visibleRows(fixture, [], queue("todo", "new")))).toEqual(["Today"])
   expect(names(fixture, visibleRows(fixture, [], queue("todo", "carryover")))).toEqual(["Yesterday", "Expiring"])
   expect(names(fixture, visibleRows(fixture, [], queue("todo", "expiring")))).toEqual(["Expiring"])
+})
+
+it.each(["full", "compact"])("omits already checked jobs from review even when the %s response still marks them pending", async format => {
+  const data = sheet([["Waiting", false, NOW], ["Platform checked", true, NOW]])
+  data.screenshot_rows = { r0: {id:"waiting", decision:"pending"}, r1: {id:"checked", decision:"pending"} }
+  const { rows, ...metadata } = data
+  const response = format === "full" ? data : {...metadata, confirmation_times: [], cell_entries: rows.slice(1).flatMap(
+    (cells, row) => cells.map((entry, column) => [row + 1, column, entry.value, entry.version, entry.style]),
+  )}
+  vi.stubGlobal("fetch", async () => new Response(JSON.stringify(response), {headers: {"content-type": "application/json"}}))
+  try {
+    const saved = await readSourcingSheet(1, new AbortController().signal)
+    expect(names(saved, visibleRows(saved, [], {...queue("all"), pendingScreenshotsOnly:true}))).toEqual(["Waiting"])
+    expect(saved.screenshot_rows?.r1).toEqual({id: "checked", decision: "on_file"})
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })
 
 it("counts and shows only pending one-page links, including draft edits", () => {
@@ -69,15 +86,31 @@ it("counts and shows only pending one-page links, including draft edits", () => 
     { row: 5, col: 1, value: "https://ashbyhq.com/example/5" },
   ]
   expect(queueCounts(fixture, changes, NOW, DAY_START).one_page).toBe(2)
-  expect(visibleRows(fixture, changes, queue("todo", null, true))).toEqual([0, 1, 2])
-  expect(visibleRows(fixture, changes, queue("todo", "new", true))).toEqual([0, 1])
-  expect(visibleRows(fixture, changes, queue("todo", "carryover", true))).toEqual([0, 2])
-  expect(visibleRows(fixture, changes, queue("todo", "expiring", true))).toEqual([0])
+  expect(visibleRows(fixture, changes, queue("todo", null, "one_page"))).toEqual([0, 1, 2])
+  expect(visibleRows(fixture, changes, queue("todo", "new", "one_page"))).toEqual([0, 1])
+  expect(visibleRows(fixture, changes, queue("todo", "carryover", "one_page"))).toEqual([0, 2])
+  expect(visibleRows(fixture, changes, queue("todo", "expiring", "one_page"))).toEqual([0])
 })
 
 it("moves a job to Completed the moment it is checked, before saving", () => {
   const counts = queueCounts(fixture, [{ row: 2, col: 2, value: "true" }], NOW, DAY_START)
   expect([counts.todo, counts.carryover, counts.completed]).toEqual([2, 1, 2])
+})
+
+it("filters pending LinkedIn links by hostname and updates the count after a check", () => {
+  const changes = [
+    { row: 1, col: 1, value: "https://www.linkedin.com/jobs/view/123" },
+    { row: 2, col: 1, value: "https://uk.linkedin.com/jobs/view/456" },
+    { row: 3, col: 1, value: "https://linkedin.com.example.test/jobs/view/789" },
+    { row: 4, col: 1, value: "https://linkedin.com/jobs/view/101" },
+    { row: 5, col: 1, value: "https://linkedin.com/jobs/view/102" },
+  ]
+  const linkedin = queue("todo", null, "linkedin")
+  expect(queueCounts(fixture, changes, NOW, DAY_START).linkedin).toBe(2)
+  expect(visibleRows(fixture, changes, linkedin)).toEqual([0, 1, 2])
+  const checked = [...changes, { row: 1, col: 2, value: "true" }]
+  expect(queueCounts(fixture, checked, NOW, DAY_START).linkedin).toBe(1)
+  expect(visibleRows(fixture, checked, linkedin)).toEqual([0, 2])
 })
 
 it("keeps a just-checked job visible in To do when asked, so rows do not jump", () => {

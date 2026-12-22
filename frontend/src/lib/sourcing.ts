@@ -21,7 +21,8 @@ export interface SheetColumn {
   kind: "company" | "role" | "link" | "check" | null;
   width: number;
 }
-export type AutoBidRow = {queueItemId: string; status: 'queued' | 'claimed' | 'exposed' | 'submitting' | 'needs_verification' | 'submitted' | 'cancelled'; mode?: string; attemptId?: string; reason?: string}
+export type AutoBidRow = {queueItemId: string; status: 'queued' | 'claimed' | 'exposed' | 'submitting' | 'needs_verification' | 'submitted' | 'cancelled'; category?: string; mode?: string; attemptId?: string; reason?: string}
+export type ScreenshotEvidence = {id: string; decision: "pending" | "accepted" | "rejected" | "on_file"}
 
 export interface Snapshot {
   filtered?: {duplicates: number; blocked_companies: number; blocked_roles?:number};
@@ -31,6 +32,10 @@ export interface Snapshot {
   row_ids: string[];
   opened_row_ids?: string[];
   auto_bid_rows?: Record<string, AutoBidRow>;
+  screenshot_rows?: Record<string, ScreenshotEvidence>;
+  screenshot_review?: boolean;
+  screenshot_pilot?: boolean;
+  screenshot_shadow?: {email: number; screenshot_only: number; confirmed: number};
   row_dates?: (string | null)[];
   /** Seconds since the epoch when each row first held a job; null for blank rows. */
   row_created?: (number | null)[];
@@ -49,10 +54,25 @@ type CompactSnapshot = Omit<Snapshot, "rows"> & {
   confirmation_times: [row: number, timestamp: string][];
 };
 
+export function reconcileScreenshotReview(snapshot: Snapshot): Snapshot {
+  const evidence = snapshot.screenshot_rows;
+  const checkColumn = snapshot.columns.findIndex(column => column.kind === "check");
+  if (!evidence || checkColumn === -1) return snapshot;
+  let updated: Snapshot["screenshot_rows"];
+  snapshot.row_ids.forEach((id, row) => {
+    const screenshot = evidence[id];
+    if (screenshot?.decision === "pending" && String(snapshot.rows[row]?.[checkColumn]?.value) === "true") {
+      updated ??= { ...evidence };
+      updated[id] = { ...screenshot, decision: "on_file" };
+    }
+  });
+  return updated ? { ...snapshot, screenshot_rows: updated } : snapshot;
+}
+
 export async function readSourcingSheet(tabId: number, signal: AbortSignal): Promise<Snapshot> {
   const data = await request<Snapshot | CompactSnapshot>(`/api/sourcing/tabs/${tabId}?compact=true`, { signal });
   // Existing servers return the full snapshot when the parameter is unknown.
-  if ("rows" in data) return data;
+  if ("rows" in data) return reconcileScreenshotReview(data);
   const { cell_entries, confirmation_times, ...snapshot } = data;
   const confirmed = new Map(confirmation_times);
   const rows: Cell[][] = snapshot.row_ids.map((_, row) => snapshot.columns.map(column => {
@@ -70,7 +90,7 @@ export async function readSourcingSheet(tabId: number, signal: AbortSignal): Pro
     cell.style = style;
     if (snapshot.columns[column].kind === "link" && /^https?:\/\//i.test(value)) cell.link = value;
   }
-  return { ...snapshot, rows };
+  return reconcileScreenshotReview({ ...snapshot, rows });
 }
 export interface Tab {
   id: number;
@@ -81,7 +101,7 @@ export interface Tab {
   refreshed_at: number;
   archived?: boolean;
   /** Server counts for this sheet's work queue. */
-  queue?: Omit<QueueCounts, "one_page"> | null;
+  queue?: Omit<QueueCounts, "one_page" | "linkedin"> | null;
 }
 export interface Book {
   removed_at?: string | null;
@@ -100,6 +120,7 @@ export interface Index {
   assignments?: { bidder_id: number; account_id: number }[];
 }
 export interface Change {
+  screenshotEvidenceId?: string;
   row: number;
   col: number;
   value?: string;
@@ -111,6 +132,7 @@ export interface Selection {
 }
 export interface SheetView {
   day?: string;
+  pendingScreenshotsOnly?: boolean;
   queue?: QueueView;
   find: string;
   filterColumn: number;
@@ -169,18 +191,21 @@ export const QUEUE_LIFETIME_MS = 7 * 24 * 3600_000
 export const QUEUE_WARNING_MS = 48 * 3600_000
 export type QueueStatus = "todo" | "completed" | "expired" | "all"
 export type QueueFocus = "new" | "carryover" | "expiring"
-export interface QueueView { status: QueueStatus; focus: QueueFocus | null; onlyOnePage?: boolean; now: number; dayStart: number; keep?: ReadonlySet<string>; ageOrder?: JobAgeOrder; /** Flip the default newest-updated-first order. */ reverse?: boolean }
-export interface RowLifecycle { job: boolean; done: boolean; expired: boolean; expiring: boolean; isNew: boolean; onePage: boolean; created: number }
-export interface QueueCounts { todo: number; new_today: number; carryover: number; expiring: number; one_page: number; completed: number; expired: number; all: number }
+export type QueueLinkFilter = "one_page" | "linkedin"
+export interface QueueView { status: QueueStatus; focus: QueueFocus | null; linkFilter?: QueueLinkFilter | null; now: number; dayStart: number; keep?: ReadonlySet<string>; ageOrder?: JobAgeOrder; /** Flip the default newest-updated-first order. */ reverse?: boolean }
+export interface RowLifecycle { job: boolean; done: boolean; expired: boolean; expiring: boolean; isNew: boolean; linkFilters: ReadonlySet<QueueLinkFilter>; created: number }
+export interface QueueCounts { todo: number; new_today: number; carryover: number; expiring: number; one_page: number; linkedin: number; completed: number; expired: number; all: number }
 
 // Keep the supported hosts aligned with mailcheck/job_links.py.
-function isOnePageLink(value: string) {
-  if (!value) return false
+function classifyQueueLink(value: string): QueueLinkFilter | undefined {
+  if (!value) return
   try {
-    const host = new URL(value).hostname
-    return ["greenhouse.io", "ashbyhq.com"].some(domain => host === domain || host.endsWith(`.${domain}`))
+    const {hostname, protocol} = new URL(value)
+    const matches = (domain: string) => hostname === domain || hostname.endsWith(`.${domain}`)
+    if (["greenhouse.io", "ashbyhq.com"].some(matches)) return "one_page"
+    if ((protocol === "https:" || protocol === "http:") && matches("linkedin.com")) return "linkedin"
   } catch {
-    return false
+    return
   }
 }
 
@@ -190,8 +215,15 @@ export function rowLifecycle(snapshot: Snapshot, row: number, value: (row: numbe
   const created = createdAt(snapshot, row, now)
   const left = created + QUEUE_LIFETIME_MS - now
   const expired = !done && left <= 0
-  const onePage = job && !done && !expired && snapshot.columns.some((column, col) => column.kind === "link" && isOnePageLink(value(row, col).trim()))
-  return { job, done, expired, expiring: !done && !expired && left <= QUEUE_WARNING_MS, isNew: created >= dayStart, onePage, created }
+  const linkFilters = new Set<QueueLinkFilter>()
+  if (job && !done && !expired) {
+    snapshot.columns.forEach((column, col) => {
+      if (column.kind !== "link") return
+      const filter = classifyQueueLink(value(row, col).trim())
+      if (filter) linkFilters.add(filter)
+    })
+  }
+  return { job, done, expired, expiring: !done && !expired && left <= QUEUE_WARNING_MS, isNew: created >= dayStart, linkFilters, created }
 }
 
 /** When a job started its seven days. When the server sends no stamps at all (an
@@ -216,8 +248,8 @@ function draftValues(snapshot: Snapshot, changes: Change[]) {
   return (r: number, c: number) => draft.get(`${r}:${c}`) ?? String(snapshot.rows[r]?.[c]?.value ?? "")
 }
 
-export function inQueue(life: RowLifecycle, {status, focus, onlyOnePage}: Pick<QueueView, "status" | "focus" | "onlyOnePage">) {
-  if (onlyOnePage && status === "todo" && !life.onePage) return false
+export function inQueue(life: RowLifecycle, {status, focus, linkFilter}: Pick<QueueView, "status" | "focus" | "linkFilter">) {
+  if (linkFilter && status === "todo" && !life.linkFilters.has(linkFilter)) return false
   if (!life.job) return status === "todo" || status === "all" // blank input rows
   const todo = !life.done && !life.expired
   const matchesStatus = status === "all" || (status === "todo" ? todo : status === "completed" ? life.done : life.expired)
@@ -226,14 +258,20 @@ export function inQueue(life: RowLifecycle, {status, focus, onlyOnePage}: Pick<Q
 }
 
 export function queueCounts(snapshot: Snapshot, changes: Change[], now: number, dayStart: number): QueueCounts {
-  const value = draftValues(snapshot, changes), counts: QueueCounts = { todo: 0, new_today: 0, carryover: 0, expiring: 0, one_page: 0, completed: 0, expired: 0, all: 0 }
+  const value = draftValues(snapshot, changes), counts: QueueCounts = { todo: 0, new_today: 0, carryover: 0, expiring: 0, one_page: 0, linkedin: 0, completed: 0, expired: 0, all: 0 }
   for (let row = 1; row < snapshot.rows.length; row++) {
     const life = rowLifecycle(snapshot, row, value, now, dayStart)
     if (!life.job) continue
     counts.all++
     if (life.done) counts.completed++
     else if (life.expired) counts.expired++
-    else { counts.todo++; if (life.isNew) counts.new_today++; else counts.carryover++; if (life.expiring) counts.expiring++; if (life.onePage) counts.one_page++ }
+    else {
+      counts.todo++
+      if (life.isNew) counts.new_today++
+      else counts.carryover++
+      if (life.expiring) counts.expiring++
+      for (const filter of life.linkFilters) counts[filter]++
+    }
   }
   return counts
 }
@@ -340,7 +378,7 @@ function singleLineClipboardCell(value: string) {
 }
 const singleLineClipboardRows = (rows: string[][]) => rows.map(row => row.map(singleLineClipboardCell));
 /** Prefer copied table cell boundaries over ambiguous rendered plain text. */
-export function parseClipboardRows(text: string, html = ""): string[][] {
+export function parseClipboardRows(text: string, html = "", linkColumns: ReadonlySet<number> = new Set()): string[][] {
   if (text.length > 4 * 1024 * 1024 || html.length > 4 * 1024 * 1024)
     throw new Error("Clipboard data is too large. Paste a smaller selection.");
   if (!/<table(?:\s|>)/i.test(html)) return singleLineClipboardRows(parseDelimited(text, "\t", true));
@@ -368,7 +406,9 @@ export function parseClipboardRows(text: string, html = ""): string[][] {
       const width = cell.colSpan;
       if (col + width > 10000 || cells + height * width > 10000)
         throw new Error("Paste up to 10,000 cells at a time.");
-      const value = cellText(cell);
+      const links = cell.querySelectorAll<HTMLAnchorElement>("a[href]");
+      const href = links.length === 1 ? links[0].getAttribute("href")?.trim() : undefined;
+      const value = linkColumns.has(col) && href && /^https?:\/\//i.test(href) ? href : cellText(cell);
       for (let dr = 0; dr < height; dr++) {
         const target = matrix[r + dr] ||= [];
         for (let dc = 0; dc < width; dc++) {
@@ -427,6 +467,7 @@ export function nativeChanges(snapshot: Snapshot, changes: Change[]) {
       expected_version: snapshot.rows[change.row]?.[change.col]?.version || 0,
       ...(change.value !== undefined ? { value: change.value } : {}),
       ...(change.style ? { style: change.style } : {}),
+      ...(change.screenshotEvidenceId ? {screenshot_evidence_id: change.screenshotEvidenceId} : {}),
     };
   });
 }
@@ -456,7 +497,8 @@ export function visibleRows(
     .map((_, i) => i + 1)
     .filter(
       (r) =>
-        (!queue || inQueue(lifecycle(r), queue) || (!(queue.onlyOnePage && queue.status === "todo") && !!queue.keep?.has(snapshot.row_ids[r]))) &&
+        view.pendingScreenshotsOnly ? snapshot.screenshot_rows?.[snapshot.row_ids[r]]?.decision === "pending" :
+        (!queue || inQueue(lifecycle(r), queue) || (!(queue.linkFilter && queue.status === "todo") && !!queue.keep?.has(snapshot.row_ids[r]))) &&
         (!view.day ||
           !snapshot.row_dates ||
           snapshot.row_dates[r] ===

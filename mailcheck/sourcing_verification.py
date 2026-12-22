@@ -461,13 +461,9 @@ def _verify_all_rows(conn, refresh_since, refresh_until, sample, week_only, *, a
 
 def checked_account_counts(conn, start, end):
     """Count job links once per saved row, attributed to its dated account assignment."""
-    return {(row["bidder_id"], row["account_id"], row["work_date"]): row["count"] for row in conn.execute("""
-        SELECT b.bidder_id,t.account_id,r.work_date,COUNT(*) AS count FROM native_rows r
+    return {(row["bidder_id"], row["account_id"], row["work_date"]): row["count"] for row in conn.execute(f"""WITH {_CHECKED_LINKS}
+        SELECT b.bidder_id,t.account_id,r.work_date,COUNT(*) AS count FROM checked_links r
         JOIN native_tabs t ON t.id=r.tab_id JOIN native_books b ON b.id=t.book_id
-        JOIN native_columns check_col ON check_col.tab_id=t.id AND check_col.kind='check'
-        JOIN native_cells checked ON checked.row_id=r.id AND checked.column_id=check_col.id AND checked.value='true'
-        JOIN native_columns link_col ON link_col.tab_id=t.id AND link_col.kind='link'
-        JOIN native_cells link ON link.row_id=r.id AND link.column_id=link_col.id AND trim(link.value)!=''
         WHERE r.work_date>=? AND r.work_date<=? AND EXISTS (
             SELECT 1 FROM bidder_assignments a WHERE a.bidder_id=b.bidder_id AND a.account_id=t.account_id
             AND a.start_date<=r.work_date AND (a.end_date IS NULL OR a.end_date>=r.work_date))
@@ -481,75 +477,117 @@ def checked_counts(conn, start, end):
     return counts
 
 
-def completed_account_counts(conn, start, end):
-    """Count checked links on their confirmation's Chicago day, across source dates.
+def completed_account_counts(conn, start, end, *, dated_manual_checks=False, intervals=None, through=None):
+    """Count completed links by Chicago day. Use start=None for all history.
 
-    Manual/legacy checks without a known receipt time keep their sourcing date.
-    The same completion-day weights feed both payment totals and receipt estimates.
+    Workload reports opt into recorded manual check dates. Undated checks use
+    their sourcing day. An optional through instant cuts off timed checks.
     """
-    lower = datetime.combine(date.fromisoformat(start),datetime.min.time(),ZONE).astimezone(timezone.utc).isoformat()
-    upper = datetime.combine(date.fromisoformat(end)+timedelta(days=1),datetime.min.time(),ZONE).astimezone(timezone.utc).isoformat()
-    day_sql, day_params = payments.accounting_day_case('confirmed_at', date.fromisoformat(start), date.fromisoformat(end))
-    # Aggregate inside SQLite rather than allocating one Python event object per
-    # checked row, then scanning assignments for each object a second time.
     counts = {}
-    matched_sql = """WITH completions AS MATERIALIZED (
-        SELECT row_id,""" + day_sql + """ AS day FROM sourcing_check_activity
-        WHERE julianday(confirmed_at)>=julianday(?) AND julianday(confirmed_at)<julianday(?))
-        SELECT b.bidder_id,t.account_id,e.day,COUNT(*) AS n FROM completions e
-        JOIN native_rows r ON r.id=e.row_id JOIN native_tabs t ON t.id=r.tab_id
-        JOIN native_books b ON b.id=t.book_id JOIN bidders p ON p.id=b.bidder_id AND p.removed_at IS NULL
-        JOIN native_columns cc ON cc.tab_id=t.id AND cc.kind='check'
-        JOIN native_cells c ON c.row_id=r.id AND c.column_id=cc.id AND c.value='true'
-        JOIN native_columns lc ON lc.tab_id=t.id AND lc.kind='link'
-        JOIN native_cells l ON l.row_id=r.id AND l.column_id=lc.id AND trim(l.value)!=''
-        WHERE EXISTS (SELECT 1 FROM bidder_assignments a WHERE a.bidder_id=b.bidder_id AND a.account_id=t.account_id
-          AND a.start_date<=e.day AND (a.end_date IS NULL OR a.end_date>=e.day))
-        GROUP BY b.bidder_id,t.account_id,e.day"""
-    for row in conn.execute(matched_sql, (*day_params, lower, upper)):
-        counts[row['bidder_id'],row['account_id'],row['day']] = row['n']
-    manual_sql = """SELECT b.bidder_id,t.account_id,r.work_date AS day,COUNT(*) AS n
-        FROM native_rows r JOIN native_tabs t ON t.id=r.tab_id JOIN native_books b ON b.id=t.book_id
-        JOIN bidders p ON p.id=b.bidder_id AND p.removed_at IS NULL
-        JOIN native_columns cc ON cc.tab_id=t.id AND cc.kind='check'
-        JOIN native_cells c ON c.row_id=r.id AND c.column_id=cc.id AND c.value='true'
-        JOIN native_columns lc ON lc.tab_id=t.id AND lc.kind='link'
-        JOIN native_cells l ON l.row_id=r.id AND l.column_id=lc.id AND trim(l.value)!=''
-        LEFT JOIN sourcing_check_activity e ON e.row_id=r.id
-        WHERE (e.confirmed_at IS NULL OR julianday(e.confirmed_at) IS NULL) AND r.work_date>=? AND r.work_date<=?
-        AND EXISTS (SELECT 1 FROM bidder_assignments a WHERE a.bidder_id=b.bidder_id AND a.account_id=t.account_id
-          AND a.start_date<=r.work_date AND (a.end_date IS NULL OR a.end_date>=r.work_date))
-        GROUP BY b.bidder_id,t.account_id,r.work_date"""
-    for row in conn.execute(manual_sql, (start, end)):
-        key = (row['bidder_id'],row['account_id'],row['day'])
-        counts[key] = counts.get(key,0)+row['n']
+    for row in _completed_account_rows(conn, start, end, dated_manual_checks=dated_manual_checks,
+                                       timed=intervals is not None, through=through):
+        key = (row['bidder_id'], row['account_id'], row['day'])
+        counts[key] = counts.get(key, 0) + row['n']
+        if intervals is not None and row['interval'] is not None:
+            intervals[(*key, row['interval'])] = row['n']
     return counts
 
 
-def confirmation_events(conn, lower, upper, bidder_id=None):
-    """The shared source of matched completions for payments and activity graphs."""
-    assignments = {}
-    for a in conn.execute('SELECT bidder_id,account_id,start_date,end_date FROM bidder_assignments'):
-        assignments.setdefault((a['bidder_id'],a['account_id']),[]).append((a['start_date'],a['end_date']))
-    events = []
-    for row in conn.execute("""SELECT r.id AS row_id,b.bidder_id,t.account_id,r.work_date,
-        e.confirmed_at,e.confirmed_at AS activity_at,e.message_id,e.detected_at,e.source
-        FROM sourcing_check_activity e JOIN native_rows r ON r.id=e.row_id
-        JOIN native_tabs t ON t.id=r.tab_id JOIN native_books b ON b.id=t.book_id
+_CHECKED_LINKS = """checked_links AS NOT MATERIALIZED (
+    SELECT r.id AS row_id,r.tab_id,r.work_date FROM native_rows r
+    JOIN native_columns cc ON cc.tab_id=r.tab_id AND cc.kind='check'
+    JOIN native_cells c ON c.row_id=r.id AND c.column_id=cc.id AND c.value='true'
+    JOIN native_columns lc ON lc.tab_id=r.tab_id AND lc.kind='link'
+    JOIN native_cells l ON l.row_id=r.id AND l.column_id=lc.id AND trim(l.value)!=''
+    UNION ALL SELECT row_id,tab_id,work_date FROM sourcing_retained_completions
+)"""
+
+
+def verified_link_counts(conn, start, end, *, intervals=None):
+    """Return email-matched counts and combined verified counts by bidder, account and day."""
+    from .application_confirmation import approved_checked_applications
+
+    lower = datetime.combine(start, datetime.min.time(), ZONE).isoformat()
+    upper = datetime.combine(end + timedelta(days=1), datetime.min.time(), ZONE).isoformat()
+    approvals = {row['row_id']: row for row in approved_checked_applications(conn)}
+    matched, screenshots = {}, {}
+
+    def record(counts, row, stamp):
+        key = (row['bidder_id'], row['account_id'], stamp.astimezone(ZONE).date().isoformat())
+        counts[key] = counts.get(key, 0) + 1
+        if intervals is not None:
+            bucket = int(stamp.timestamp()) // 900 * 900
+            interval = (*key, bucket)
+            intervals[interval] = intervals.get(interval, 0) + 1
+
+    for row in conn.execute(f"""WITH {_CHECKED_LINKS}
+        SELECT e.row_id,e.bidder_id,e.account_id,e.confirmed_at FROM sourcing_check_activity e
+        JOIN checked_links l ON l.row_id=e.row_id
+        WHERE e.message_id IS NOT NULL AND julianday(e.confirmed_at)>=julianday(?)
+          AND julianday(e.confirmed_at)<julianday(?)""", (lower, upper)):
+        if row['row_id'] not in approvals and (stamp := receipt_stamp(row['confirmed_at'])):
+            record(matched, row, stamp)
+    for row in approvals.values():
+        stamp = datetime.fromtimestamp(row['decided_at'], ZONE)
+        if start <= stamp.date() <= end:
+            record(screenshots, row, stamp)
+    verified = dict(matched)
+    for key, count in screenshots.items():
+        verified[key] = verified.get(key, 0) + count
+    return matched, verified
+
+
+def _completed_account_rows(conn, start, end, *, dated_manual_checks, timed=False, through=None):
+    last = date.fromisoformat(end)
+    if through is not None:
+        last = min(last, through.astimezone(ZONE).date())
+    if start is not None and date.fromisoformat(start) > last:
+        return
+    upper = datetime.combine(last+timedelta(days=1),datetime.min.time(),ZONE).astimezone(timezone.utc).isoformat()
+    # The workload chart can date a manual check when the action was recorded.
+    # Accounting keeps its existing attribution for manual and baseline rows.
+    completion = ("CASE WHEN julianday(e.confirmed_at) IS NOT NULL THEN e.confirmed_at "
+                  "WHEN e.source='manual-edit' THEN e.detected_at END"
+                  if dated_manual_checks else "e.confirmed_at")
+    time_filters = [f"julianday({completion})<julianday(?)"]
+    time_params = [upper]
+    if start is None:
+        def chicago_day(value):
+            stamp = receipt_stamp(value)
+            return stamp.astimezone(ZONE).date().isoformat() if stamp else None
+
+        conn.create_function("check_chicago_day", 1, chicago_day, deterministic=True)
+        day_sql, day_params = f"check_chicago_day({completion})", []
+    else:
+        first = date.fromisoformat(start)
+        day_sql, day_params = payments.accounting_day_case(completion, first, last)
+        time_filters.append(f"julianday({completion})>=julianday(?)")
+        time_params.append(datetime.combine(first, datetime.min.time(), ZONE).astimezone(timezone.utc).isoformat())
+    if through is not None:
+        time_filters.append(f"julianday({completion})<=julianday(?)")
+        time_params.append(through.isoformat())
+    # Aggregate inside SQLite rather than allocating one Python event object per
+    # checked row, then scanning assignments for each object a second time.
+    interval_sql = "CAST(strftime('%s', " + completion + ") AS INTEGER) / 900 * 900" if timed else "NULL"
+    matched_sql = f"""WITH {_CHECKED_LINKS}, completions AS MATERIALIZED (
+        SELECT row_id,{day_sql} AS day,{interval_sql} AS interval FROM sourcing_check_activity e
+        WHERE {" AND ".join(time_filters)})
+        SELECT b.bidder_id,t.account_id,e.day,e.interval,COUNT(*) AS n FROM completions e
+        JOIN checked_links r ON r.row_id=e.row_id JOIN native_tabs t ON t.id=r.tab_id
+        JOIN native_books b ON b.id=t.book_id JOIN bidders p ON p.id=b.bidder_id AND p.removed_at IS NULL
+        WHERE e.day IS NOT NULL AND EXISTS (SELECT 1 FROM bidder_assignments a WHERE a.bidder_id=b.bidder_id AND a.account_id=t.account_id
+          AND a.start_date<=e.day AND (a.end_date IS NULL OR a.end_date>=e.day))
+        GROUP BY b.bidder_id,t.account_id,e.day,e.interval"""
+    yield from conn.execute(matched_sql, (*day_params, *time_params))
+    source_filter = "r.work_date<=?" if start is None else "r.work_date BETWEEN ? AND ?"
+    source_params = [last.isoformat()] if start is None else [start, last.isoformat()]
+    manual_sql = f"""WITH {_CHECKED_LINKS}
+        SELECT b.bidder_id,t.account_id,r.work_date AS day,NULL AS interval,COUNT(*) AS n
+        FROM checked_links r JOIN native_tabs t ON t.id=r.tab_id JOIN native_books b ON b.id=t.book_id
         JOIN bidders p ON p.id=b.bidder_id AND p.removed_at IS NULL
-        JOIN native_columns col ON col.tab_id=t.id AND col.kind='check'
-        JOIN native_cells c ON c.row_id=r.id AND c.column_id=col.id AND c.value='true'
-        JOIN native_columns link ON link.tab_id=t.id AND link.kind='link'
-        JOIN native_cells l ON l.row_id=r.id AND l.column_id=link.id AND trim(l.value)!=''
-        WHERE julianday(e.confirmed_at)>=julianday(?) AND julianday(e.confirmed_at)<julianday(?)
-        AND (? IS NULL OR b.bidder_id=?) ORDER BY julianday(e.confirmed_at),r.id""",(lower,upper,bidder_id,bidder_id)):
-        event = dict(row)
-        received = datetime.fromisoformat(event['confirmed_at'].replace('Z','+00:00'))
-        received = received.replace(tzinfo=received.tzinfo or timezone.utc).astimezone(timezone.utc)
-        day = received.astimezone(ZONE).date().isoformat()
-        if any(first<=day and (last is None or last>=day)
-               for first,last in assignments.get((event['bidder_id'],event['account_id']),[])):
-            event['completion_day'] = day
-            event['confirmed_at'] = event['activity_at'] = received.isoformat()
-            events.append(event)
-    return events
+        LEFT JOIN sourcing_check_activity e ON e.row_id=r.row_id
+        WHERE julianday({completion}) IS NULL AND {source_filter}
+        AND EXISTS (SELECT 1 FROM bidder_assignments a WHERE a.bidder_id=b.bidder_id AND a.account_id=t.account_id
+          AND a.start_date<=r.work_date AND (a.end_date IS NULL OR a.end_date>=r.work_date))
+        GROUP BY b.bidder_id,t.account_id,r.work_date"""
+    yield from conn.execute(manual_sql, source_params)

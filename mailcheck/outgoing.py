@@ -111,7 +111,7 @@ def metadata(row):
             'replyTo':recipients('reply-to'),'toRecipients':recipients('to'),'ccRecipients':recipients('cc'),
             'references':values('references'),'internetMessageId':mid}
 
-def message(row,item,envelope,body,operation):
+def message(row,item,envelope,body,operation,attachments=()):
     msg=EmailMessage()
     msg['From']=row['account_email']
     msg['To']=', '.join(envelope['to'])
@@ -126,4 +126,7 @@ def message(row,item,envelope,body,operation):
         references=' '.join(' '.join(item.get('references') or []).split())
         msg['References']=(references+' '+original).strip()
     msg.set_content(body)
+    for name,kind,data in attachments:
+        maintype,_,subtype=kind.partition('/')
+        msg.add_attachment(data,maintype=maintype or 'application',subtype=subtype or 'octet-stream',filename=name)
     return msg

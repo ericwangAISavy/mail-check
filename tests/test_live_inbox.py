@@ -25,7 +25,7 @@ def test_active_demand_is_shared_throttled_and_expires():
 
 def test_fast_job_revalidates_assignments_and_respects_auto_check(workspace,monkeypatch):
     conn,account=workspace
-    cfg=Config();cfg.watch.auto_check=True;cfg.llm.base_url='http://model.test'
+    cfg=Config();cfg.watch.auto_check=True;cfg.llm.base_url='http://model.test';cfg.llm.model='m'
     tracker=LiveInbox();tracker.heartbeat(1)
     monkeypatch.setattr(web,'_live_inbox',tracker)
     jobs=[]
@@ -52,7 +52,7 @@ def test_live_api_heartbeat_is_explicit_and_preserves_inbox_visibility(workspace
     from tests.web_client import TestClient,sign_in_bidder
     from mailcheck.web.app import create_app
     conn,account=workspace
-    cfg=Config();cfg.watch.auto_check=True;cfg.llm.base_url='http://model.test'
+    cfg=Config();cfg.watch.auto_check=True;cfg.llm.base_url='http://model.test';cfg.llm.model='m'
     tracker=LiveInbox()
     monkeypatch.setattr(web,'_live_inbox',tracker)
     monkeypatch.setattr(web,'_resume_live_inbox',lambda cfg:False)
@@ -74,7 +74,7 @@ def test_fast_job_only_fetches_current_assigned_accounts(workspace,monkeypatch):
     from mailcheck.models import RunResult
     from datetime import datetime,timezone
     conn,account=workspace
-    cfg=Config();cfg.watch.auto_check=True;cfg.llm.base_url='http://model.test'
+    cfg=Config();cfg.watch.auto_check=True;cfg.llm.base_url='http://model.test';cfg.llm.model='m'
     tracker=LiveInbox();tracker.heartbeat(1)
     monkeypatch.setattr(web,'_live_inbox',tracker)
     jobs=[]
@@ -102,7 +102,7 @@ def test_read_update_problems_do_not_fail_live_checks(workspace,monkeypatch,erro
     from mailcheck.models import RunResult
     from datetime import datetime,timezone
     conn,account=workspace
-    cfg=Config();cfg.watch.auto_check=True;cfg.llm.base_url='http://model.test'
+    cfg=Config();cfg.watch.auto_check=True;cfg.llm.base_url='http://model.test';cfg.llm.model='m'
     tracker=LiveInbox();tracker.heartbeat(1)
     monkeypatch.setattr(web,'_live_inbox',tracker)
     jobs=[]
@@ -133,7 +133,7 @@ def test_live_status_reports_failed_attempt_then_success():
 def test_disabled_live_status_explains_missing_assignments(workspace,monkeypatch):
     from tests.web_client import TestClient,sign_in_bidder
     conn,account=workspace
-    cfg=Config();cfg.watch.auto_check=True;cfg.llm.base_url='http://model.test'
+    cfg=Config();cfg.watch.auto_check=True;cfg.llm.base_url='http://model.test';cfg.llm.model='m'
     monkeypatch.setattr(web,'_live_inbox',LiveInbox())
     monkeypatch.setattr(web,'_resume_live_inbox',lambda cfg:False)
     with TestClient(web.create_app()) as client,patch.object(web.cfgmod,'load',return_value=cfg):

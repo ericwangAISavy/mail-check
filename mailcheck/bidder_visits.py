@@ -84,7 +84,7 @@ def describe(host: str | None, headers) -> dict:
 def place(host: str | None, headers) -> dict:
     """Only the location of the current connection, for showing a bidder their own."""
     visit = describe(host, headers)
-    return {key: visit[key] for key in ("country", "region", "city", "local")}
+    return {key: visit[key] for key in ("country", "region", "city", "local", "vpn")}
 
 
 def due(workspace: str, bidder_id: int, host: str | None, agent: str) -> bool:

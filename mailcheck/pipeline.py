@@ -29,18 +29,13 @@ RULE_MODEL = "prefilter"
 
 
 def _prepare(client, status: StatusFn, action: str, count: int) -> Callable[..., None]:
-    """Pick and warm the model before classifying, then say which one it is.
-
-    The model is whatever Ollama has loaded at the time, so its name is only
-    known once ``prepare`` has asked the server.
-    """
+    """Report which model classification will use before running it."""
     prepare = getattr(client, "prepare", None)
 
     def run(**kwargs) -> None:
         if prepare:
             prepare(**kwargs)
-        model = getattr(client, "model", "") or "the loaded model"
-        status(f"{action} {count} email(s) with {model}...")
+        status(f"{count} email(s) · {action.lower()}")
     return run
 
 
@@ -168,7 +163,7 @@ def check_once(
         if recent_since is None and cfg.check.mode == "since_last" and since_days is None:
             mail_checkpoints.begin(conn, account, windows[account.id])
             conn.commit()
-        status(f"Fetching {account.label} ({account.email}) since {windows[account.id].isoformat()}...")
+        status(f"{account.email} · email")
         try:
             with collection_scope(lambda message: status(f"[{account.label}] {message}")):
                 msgs = fetch_account(account, windows[account.id], cfg)
@@ -311,7 +306,7 @@ def reclassify(
     only existing escape was ``--no-cache``, which re-bills every message in the
     window to rescue a handful. This retries exactly the ones that failed.
 
-    Mail that failed because Ollama was busy or unreachable (``retryable``) goes
+    Mail that failed because the model server was busy or unreachable (``retryable``) goes
     back in normal batches: nothing was wrong with it, and one request per
     message would make a large backlog take five times as many round trips.
     Everything else goes one per request, deliberately: a batch reply that

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -14,7 +15,7 @@ from urllib.parse import quote, urlparse
 import httpx
 from fastapi import FastAPI, Request, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
-from .static_files import CompressedStaticFiles, PortableStaticFiles
+from .static_files import CompressedStaticFiles, PortableStaticFiles, install_confirmation_download
 from starlette.requests import ClientDisconnect
 from pydantic import BaseModel, Field
 
@@ -263,6 +264,7 @@ def create_gateway(*,allowed_hosts=None,secure_cookies=False,max_workspaces=4,st
 
     app=FastAPI(title='OfferPath',docs_url=None,redoc_url=None,openapi_url=None,lifespan=lifespan)
     app.include_router(avatar_routes(store,bidder_access,COOKIE))
+    install_confirmation_download(app, HERE / "frontend_dist")
     from .request_diagnostics import RequestDiagnostics
     from ..shared.health_evidence import failure
     @app.exception_handler(ClientDisconnect)
@@ -715,11 +717,32 @@ def create_gateway(*,allowed_hosts=None,secure_cookies=False,max_workspaces=4,st
             raise HTTPException(404, 'Not found.')
         if normalized.startswith('api/v1/applicants/') and identity['role'] != 'companion':
             raise HTTPException(401, 'A companion credential is required.')
+        if identity['role'] == 'bidder' and (
+            normalized == 'api/browser-confirmation/todo' or
+            re.fullmatch(r'api/browser-confirmation/tabs/[0-9]+/launch', normalized)
+        ):
+            place = bidder_visits.place(request.client.host if request.client else None, request.headers)
+            if place['country'] and place['country'] != 'US':
+                return JSONResponse({
+                    'error': 'To do is paused outside the United States.',
+                    'location': {'country': place['country'], 'vpn': place['vpn']},
+                }, status_code=403, headers={'Cache-Control': 'no-store'})
         global_settings=path.startswith(('api/settings','api/rules')) or path.rstrip('/')=='api/autocheck'
         if global_settings and not identity['is_owner']:raise HTTPException(403,'Settings are managed by the owner.')
         target='legacy' if global_settings else identity['workspace_id']
-        body=await request.body()
+        if normalized.startswith('api/browser-confirmation/attempts/'):
+            limit = 1_410_000
+            buffered = bytearray()
+            async for chunk in request.stream():
+                if len(buffered) + len(chunk) > limit:
+                    raise HTTPException(413, 'Screenshot exceeds the upload limit.')
+                buffered.extend(chunk)
+            body = bytes(buffered)
+        else:
+            body=await request.body()
         limit = 512_000 if identity['role'] == 'companion' else 4_000_000
+        if request.method=='POST' and re.fullmatch(r'api/messages/[0-9]+/reply/attachments',path.rstrip('/')):
+            limit = 21 * 1024 * 1024  # One file attached to a reply; mailcheck.reply_attachments enforces the message limit.
         if len(body)>limit:raise HTTPException(413,'Request is too large.')
         try:worker=await ready_workspace(target)
         except (RuntimeError,OSError,ValueError):raise HTTPException(503,'This workspace worker is unavailable. Contact the owner or retry later.')
@@ -769,7 +792,7 @@ def create_gateway(*,allowed_hosts=None,secure_cookies=False,max_workspaces=4,st
                 'x-offerpath-auto-bid-generation': identity['accountGeneration'],
                 'x-offerpath-auto-bid-bidder': str(identity['bidderId']),
             })
-        elif identity['role'] == 'admin' and path.startswith('api/sourcing/'):
+        elif identity['role'] == 'admin' and path.startswith(('api/sourcing/', 'api/browser-confirmation/')):
             headers['x-offerpath-auto-bid-operator'] = 'admin:' + str(identity['user_id'])
         if auto_bid_admin:
             headers['x-offerpath-auto-bid-admin'] = 'owner'
@@ -817,7 +840,6 @@ def create_gateway(*,allowed_hosts=None,secure_cookies=False,max_workspaces=4,st
                     advice='Try again shortly.' if safe_read else 'Check whether your action completed before retrying.'
                     raise HTTPException(503,f'Workspace connection interrupted. {advice}',headers={'Retry-After':'1'}) from exc
         if identity['role']=='admin' and result.is_success and request.method=='POST':
-            import re
             match=re.fullmatch(r'api/payments/bidders/([0-9]+)(/remove|/disable|/enable)?',path)
             if match:
                 who=int(match[1])
@@ -871,13 +893,8 @@ def create_gateway(*,allowed_hosts=None,secure_cookies=False,max_workspaces=4,st
         from .realtime_routes import install as install_realtime
         install_realtime(app, store, identity_for, COOKIE)
 
-    # Job Discovery is a separate service; register its signed proxy before the worker catch-all.
-    from .discovery_proxy import install as install_discovery
-    install_discovery(app)
-
     @app.api_route('/{path:path}',methods=['GET','HEAD','POST','PUT','PATCH','DELETE','OPTIONS'])
     async def proxy(path:str,request:Request):
-        import re
         from urllib.parse import unquote
         canonical=path
         for _ in range(4):canonical=unquote(canonical)

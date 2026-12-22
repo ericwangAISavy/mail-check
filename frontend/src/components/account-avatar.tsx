@@ -78,6 +78,6 @@ export function AccountAvatar({name, src, size = 28, className = ""}: {name: str
   return <span aria-hidden="true" className={`account-avatar ${className}`} style={{width:size,height:size}}>
     {src && failed !== src
       ? <img src={src} alt="" width={size} height={size} onError={() => setFailed(src)} />
-      : <span className="account-avatar-initial" style={{backgroundColor: `color-mix(in oklab, var(--surface-raised) 78%, hsl(${hue} 45% 52%))`}}>{letter}</span>}
+      : <span className="account-avatar-initial" style={{backgroundColor: `var(--avatar-initial-background, color-mix(in oklab, var(--surface-raised) 78%, hsl(${hue} 45% 52%)))`}}>{letter}</span>}
   </span>
 }

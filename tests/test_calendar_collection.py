@@ -278,6 +278,39 @@ class CalendarDuplicateTests(unittest.TestCase):
         self.collect(self.source([one,two,three]))
         self.assertEqual(len(interviews.list_events(self.conn)),3)
 
+    def room(self, identity, organizer, link='https://bain.zoom.us/j/12345', **values):
+        item=event(identity,organizer={'emailAddress':{'address':organizer}},onlineMeeting={'joinUrl':link});item.update(values)
+        return item
+
+    def test_scheduling_system_and_recruiter_copies_of_one_room_are_one_meeting(self):
+        pk,_=fixtures.InterviewTests.message(self,calendar_data=[ics(uid='1601342@avature')])
+        interviews.process_message(self.conn,pk,{},calendar_only=True)
+        self.collect(self.source([self.room('native','someone.else@bain.test','https://zoom.us/j/12345')]))
+        events=interviews.list_events(self.conn)
+        self.assertEqual(len(events),1)
+        self.assertEqual(self.conn.execute('SELECT COUNT(*) FROM interview_events').fetchone()[0],1)
+        self.assertEqual(len(interviews.event_sources(self.conn,events[0]['id'])),2)
+
+    def test_copies_already_saved_under_different_organizers_display_once(self):
+        self.collect(self.source([self.room('one','one@test'),self.room('two','two@test','https://bain.zoom.us/j/999')]))
+        self.assertEqual(len(interviews.list_events(self.conn)),2)
+        self.conn.execute("UPDATE interview_events SET meeting_url='https://bain.zoom.us/j/12345'")
+        events=interviews.list_events(self.conn)
+        self.assertEqual(len(events),1)
+        self.assertEqual(self.conn.execute('SELECT COUNT(*) FROM interview_events').fetchone()[0],2)
+        self.assertEqual(len(interviews.event_sources_many(self.conn,[events[0]['id']])[events[0]['id']]),2)
+
+    def test_different_organizers_need_the_same_room_end_and_active_state(self):
+        self.collect(self.source([self.room('one','one@test')]))
+        saved=dict(self.conn.execute('SELECT * FROM interview_events').fetchone())
+        copy={**saved,'calendar_uid':'other','organizer_email':'two@test'}
+        self.assertTrue(interviews._same_booking(saved,copy))
+        for change in ({'meeting_url':'https://bain.zoom.us/j/999'},{'meeting_url':None},{'end_at':None},
+                       {'end_at':'2026-10-18T17:00:00+00:00'},{'status':'Cancelled'}):
+            with self.subTest(change):
+                self.assertFalse(interviews._same_booking(saved,{**copy,**change}))
+                self.assertFalse(interviews._same_booking({**copy,**change},saved))
+
     def test_incomplete_review_copy_is_hidden_behind_confirmed_booking(self):
         one=event('confirmed',organizer={'emailAddress':{'address':'recruiter@test'}})
         two=event('incomplete',organizer=one['organizer']);two['subject']='Temporary interview title'
@@ -695,7 +728,7 @@ class CalendarAnalysisTests(unittest.TestCase):
     def test_configured_client_is_prepared_once_closed_and_skipped_for_cached_events(self):
         from unittest.mock import Mock
         model=self.Model();model.prepare=Mock();model.close=Mock()
-        cfg=config.Config();cfg.llm.base_url='http://ollama.test'
+        cfg=config.Config();cfg.llm.base_url='http://ollama.test';cfg.llm.model='m'
         source=self.source([event('one'),event('two')])
         with patch.object(pipeline,'build_source',return_value=source),patch('mailcheck.calendar_analysis.LLMClient.from_config',return_value=model) as create:
             first=interviews.collect_calendar_events(self.conn,cfg,account_label='work')

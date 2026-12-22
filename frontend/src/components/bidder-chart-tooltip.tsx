@@ -1,14 +1,16 @@
 import { useLayoutEffect, useRef, type RefObject } from "react"
 import { createPortal } from "react-dom"
 import type { TooltipProps } from "recharts"
+import "./bidder-chart-tooltip.css"
 
 type Props = Pick<TooltipProps<number, string>, "active" | "payload" | "coordinate"> & {
   title: string
-  chart: RefObject<HTMLDivElement | null>
+  chart: RefObject<HTMLElement | null>
+  passive?: boolean
 }
 
 /** Escape chart/card overflow while keeping long lists inside the viewport. */
-export function BidderChartTooltip({ active, payload, coordinate, title, chart }: Props) {
+export function BidderChartTooltip({ active, payload, coordinate, title, chart, passive }: Props) {
   const popup = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     if (!active || !payload?.length) return
@@ -32,10 +34,10 @@ export function BidderChartTooltip({ active, payload, coordinate, title, chart }
     }
   }, [active, payload, coordinate?.x, coordinate?.y, title, chart])
   if (!active || !payload?.length) return null
-  return createPortal(<div ref={popup} role="tooltip" className="bidder-chart-tooltip"
+  return createPortal(<div ref={popup} role="tooltip" className="bidder-chart-tooltip" data-passive={passive || undefined}
     onMouseMove={event => event.stopPropagation()}>
     <div className="bidder-chart-tooltip-title">{title}</div>
-    <div className="bidder-chart-tooltip-list" tabIndex={0} aria-label="Activity counts">
+    <div className="bidder-chart-tooltip-list" tabIndex={passive ? undefined : 0} aria-label="Activity counts">
       {payload.map((item, index) => <div className="bidder-chart-tooltip-item" key={String(item.dataKey ?? index)} style={{ color: item.color }}>
         <span>{item.name}</span><strong>{item.value ?? 0}</strong>
       </div>)}

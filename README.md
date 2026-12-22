@@ -147,47 +147,37 @@ as an added admin and verify their workspace is empty and owner-management APIs 
 The React/Vite development server is for local development; share the Python app
 and its bundled console through the HTTPS proxy.
 
-**1. Point it at your Ollama server.** There is no model to configure: each check uses
-whichever model the server has loaded:
+**1. Point it at your model server.** The server runs one fixed model, so name it explicitly:
 
 ```bash
 mail-check init
-# Ollama server URL: http://192.168.2.230:11440
+# Model server URL: http://192.168.2.230:11400
+# Model name: gemma4-26b
 ```
 
-Use the server root with no `/v1` or API path. mail-check uses Ollama's native
-`POST /api/chat` API without an auth token. `init` sends a JSON health request to test it
-and reports which model answered.
+Use the server root with no `/v1` or API path. mail-check speaks the OpenAI-compatible
+`POST /v1/chat/completions` API (vLLM, or anything else exposing that endpoint) without
+an auth token. `init` sends a JSON health request to test it and reports which model answered.
 
-**How the model is chosen.** Before classifying, mail-check asks `GET /api/ps` what is
-loaded and uses the most recently used chat model, skipping embedding-only models
-(checked with `POST /api/show`). Load or switch models on the server (`ollama run <model>`)
-and the next check follows. If nothing is loaded, typically because keep-alive expired
-between checks, it reloads the model that last classified your mail. On a brand-new
-install with nothing loaded, the check defers its mail to the next run and says why.
-Settings → Model shows which model the next check will use.
+Settings → Model shows the configured model and lets you change the server URL or model name.
 
 For this LAN server, start with these settings:
 
 ```bash
-mail-check config set llm.num_ctx 8192
-mail-check config set llm.think false
 mail-check config set llm.batch_size 5
 mail-check config set llm.concurrency 1
 mail-check config set llm.timeout_seconds 60
 mail-check config set llm.classification_deadline_seconds 300
-mail-check config set llm.keep_alive 5m
 ```
 
 When migrating an existing installation, stop `watch` and pause automatic checks.
 An old `/v1` endpoint prevents Settings from loading; recover it from the terminal:
 
 ```bash
-mail-check init --base-url http://192.168.2.230:11440
+mail-check init --base-url http://192.168.2.230:11400 --model gemma4-26b
 ```
 
-This backs up the existing configuration, replaces the endpoint, drops any old `model`
-setting (no longer used), and tests
+This backs up the existing configuration, replaces the endpoint, and tests
 the connection. Apply the runtime settings above before restoring your schedule. Mailboxes,
 local rules, privacy acknowledgement, stored messages, and Done states are preserved.
 Old router credentials can remain in the OS keyring; mail-check no longer reads them.
@@ -242,8 +232,7 @@ Three pages, all of it local:
 - **Completed** — what you've marked Done, with Restore.
 - **Accounts** — connect an IMAP mailbox with an app password, or sign in to a personal
   Outlook account with Microsoft. Test, pause, or remove any of them.
-- **Settings** — Ollama server (the model in use is shown, not chosen); thinking, context, keep-alive, request timeout,
-  and classification deadline;
+- **Settings** — model server URL and model name; request timeout and classification deadline;
   automatic checks; batch size, concurrency, body length,
   lookback, retention and interval; and local sender rules that label mail before it
   ever reaches the model.
@@ -301,17 +290,15 @@ is validated on its own; missing ones are retried singly with more room and a st
 prompt, and only then does it fall back to `unclassified`. One malformed entry cannot cost
 you the other results.
 
-Thinking starts disabled and can be enabled for a supporting model in Settings or with
-`mail-check config set llm.think true`. Larger batches, contexts, and thinking can increase
-memory use and response time. Output budgets map to Ollama's `num_predict`; truncated
-responses retain their completion reason for recovery. If results hit the token limit,
-send fewer at a time:
+Larger batches can increase response time. Output budgets map to the OpenAI-compatible
+`max_tokens` field; truncated responses retain their completion reason for recovery. If
+results hit the token limit, send fewer at a time:
 
 ```bash
 mail-check config set llm.batch_size 2
 ```
 
-A single Ollama request defaults to 60 seconds, and the complete classification stage
+A single model request defaults to 60 seconds, and the complete classification stage
 defaults to five minutes. A read timeout, HTTP 429, or HTTP 503 opens the busy-server
 circuit: unresolved mail stays visible as `unclassified` and is retried by the next
 scheduled check. Successful and permanently malformed results remain cached.
@@ -323,7 +310,7 @@ bodies, prompts, credentials, or model output.
 
 ## Privacy
 
-**Sender, subject, and truncated email bodies are sent to your configured Ollama server.**
+**Sender, subject, and truncated email bodies are sent to your configured model server.**
 With the LAN configuration above, inference runs on `192.168.2.230`; mailbox connections
 still contact your email provider. Job-application mail can contain names, phone numbers,
 and salary discussion. Local prefilter rules keep matching messages off the model server.
@@ -491,7 +478,7 @@ Interview opportunity tracking and migration: [Interview pipeline](docs/INTERVIE
 
 ### Per-account bidder work breakdown
 
-In **Bidder management → Daily breakdown**, click the arrow beside a bidder’s name to show each email account separately. Account rows show daily checked applications / received replies and the account’s weekly checked total. Shared-account received replies use that bidder’s allocated share; checked counts belong to each bidder’s own job-link rows. Calculated pay uses checked applications × pay per bid × (1 + editable adjustment / 100), not received replies. Payments remain recorded for the bidder. Bidders viewing their own report only see their own account breakdown.
+In **Bidder management → Daily breakdown**, expand a bidder to see their accounts. Daily and weekly figures show **verified links / allocated email applications**. Verified links include links matched to confirmation emails and links with approved screenshots. The email figure groups repeated confirmations across weeks by posting reference, credits the earliest receipt, and divides shared-account totals by email-matched link counts. Calculated pay uses verified links × pay per bid × (1 + adjustment / 100), then applies any daily minimum deductions. The recorded payment stores the payday amount and verified count.
 
 
 ### Account-specific blocked roles

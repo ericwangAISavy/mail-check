@@ -11,11 +11,11 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator
 
-from . import config
+from . import config, mail_search
 from .models import Classification, NormalizedMessage
 
 # Version 39 was used by a later-reverted release; do not reuse it.
-SCHEMA_VERSION = 71
+SCHEMA_VERSION = 76
 SHARED_SCHEMA_MIN_VERSION = 50
 
 #: ``INSERT ... RETURNING`` needs SQLite 3.35 (2021). Python 3.11 bundles far
@@ -255,6 +255,7 @@ _MIGRATIONS: list[tuple[str, str, str]] = [
     ("application_receipts", "job_refs", "TEXT NOT NULL DEFAULT '[]'"),
     ("interview_events", "interviewers", "TEXT NOT NULL DEFAULT '[]'"),
     ("interview_calendar_state", "interview_related", "INTEGER NOT NULL DEFAULT 0"),
+    ("interview_calendar_state", "created_in_offerpath", "INTEGER NOT NULL DEFAULT 0"),
     # When a sourcing row first held a job; the 7-day work queue is measured from it.
     ("native_rows", "created_at", "REAL"),
     ("native_rows", "link_updated_at", "REAL"),
@@ -365,10 +366,14 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
                         conn.execute("ALTER TABLE auto_bid_jobs ADD COLUMN category TEXT NOT NULL DEFAULT 'one-page'")
                 # executescript commits an existing transaction, so execute
                 # these simple DDL statements individually to retain the lock.
-                for statement in (SCHEMA + READ_SCHEMA + CHECKPOINT_SCHEMA + ASSISTANT_SCHEMA + FOLLOWUP_SCHEMA + PAYMENT_SCHEMA + REPLY_SCHEMA + OUTGOING_SCHEMA + SOURCING_SCHEMA + NATIVE_SCHEMA + PROCESS_SCHEMA + PIPELINE_SCHEMA + ENGINE_SCHEMA + ACTIVITY_SCHEMA + POSTING_SCHEMA + MATCH_EVIDENCE_SCHEMA + ACCOUNT_PROFILE_SCHEMA + AUTO_BID_SCHEMA).split(";"):
+                from .application_confirmation import SCHEMA as BROWSER_CONFIRMATION_SCHEMA
+                for statement in (SCHEMA + READ_SCHEMA + CHECKPOINT_SCHEMA + ASSISTANT_SCHEMA + FOLLOWUP_SCHEMA + PAYMENT_SCHEMA + REPLY_SCHEMA + OUTGOING_SCHEMA + SOURCING_SCHEMA + NATIVE_SCHEMA + PROCESS_SCHEMA + PIPELINE_SCHEMA + ENGINE_SCHEMA + ACTIVITY_SCHEMA + POSTING_SCHEMA + MATCH_EVIDENCE_SCHEMA + ACCOUNT_PROFILE_SCHEMA + AUTO_BID_SCHEMA + BROWSER_CONFIRMATION_SCHEMA).split(";"):
                     if statement.strip():
                         conn.execute(statement)
                 _migrate(conn)
+                if version < 74:
+                    from . import mail_threads
+                    mail_threads.install(conn)
                 for statement in INDEXES.split(";"):
                     if statement.strip():
                         conn.execute(statement)
@@ -381,6 +386,7 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_check_activity_confirmed_day ON sourcing_check_activity(julianday(confirmed_at),bidder_id)")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_check_activity_message ON sourcing_check_activity(message_id)")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_native_rows_date ON native_rows(work_date,tab_id)")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_native_link_age ON native_rows(COALESCE(link_updated_at,created_at))")
                 if version < 56:
                     from .confirmation_counts import job_references
                     conn.create_function('receipt_job_references',3,job_references,deterministic=True)
@@ -575,7 +581,7 @@ _UPSERT_MESSAGE = """
             uid = excluded.uid,
             calendar_data = excluded.calendar_data,
             thread_id = COALESCE(excluded.thread_id, messages.thread_id),
-            references_json = excluded.references_json,
+            references_json = CASE WHEN excluded.references_json='[]' THEN messages.references_json ELSE excluded.references_json END,
             interview_text = excluded.interview_text,
             original_html = COALESCE(excluded.original_html, messages.original_html),
             body_text = excluded.body_text,
@@ -852,6 +858,12 @@ def save_classification(
     from .payments import sync_receipts
     sync_receipts(conn, message_pk)
     if result.category == 'application_ack':
+        from .application_confirmation import enrolled, match_email
+        message = conn.execute("""SELECT account_id,message_id,subject,substr(body_text,1,16000) AS body,
+            substr(original_html,1,64000) AS html FROM messages WHERE id=?""", (message_pk,)).fetchone()
+        if message and enrolled(message["account_id"]):
+            match_email(conn, message["account_id"], message["message_id"],
+                        " ".join(message[field] or "" for field in ("subject", "body", "html")))
         conn.execute("""INSERT INTO sourcing_pending_verification(account_id, generation)
             SELECT account_id, 1 FROM messages WHERE id=?
             ON CONFLICT(account_id) DO UPDATE SET generation=generation+1""", (message_pk,))
@@ -938,18 +950,6 @@ LATEST_CLASSIFICATION = """
 """
 
 
-def _text_search(search: str | None) -> tuple[str, list[str]]:
-    """Literal substring matching; user input never becomes SQL or LIKE syntax."""
-    term = (search or "").strip()
-    if not term:
-        return "", []
-    fields = ("m.subject", "m.from_addr", "m.from_name", "m.body_text",
-              "c.company", "c.role", "c.summary")
-    return " AND (" + " OR ".join(
-        f"instr(lower(COALESCE({field},'')), lower(?)) > 0" for field in fields
-    ) + ")", [term] * len(fields)
-
-
 def bidder_info_scope(bidder_id):
     """Bidder inbox access follows current account assignments, never client filters."""
     from .payments import today
@@ -995,7 +995,7 @@ def category_counts(
         scope, values = bidder_info_scope(bidder_id)
         sql += scope
         params.extend(values)
-    search_sql, search_params = _text_search(search)
+    search_sql, search_params = mail_search.predicate(conn, search)
     sql += search_sql
     params.extend(search_params)
     if since_iso:
@@ -1065,7 +1065,7 @@ def query_triaged(
         scope, values = bidder_info_scope(bidder_id)
         sql += scope
         params.extend(values)
-    search_sql, search_params = _text_search(search)
+    search_sql, search_params = mail_search.predicate(conn, search)
     sql += search_sql
     params.extend(search_params)
     if categories:
@@ -1083,7 +1083,7 @@ def query_triaged(
         sql += " AND m.handled_at IS NULL"
     # Completed reads best most-recently-finished first; everything else by date.
     # The bidder Inbox is one timeline: always newest received first.
-    sql += f" ORDER BY m.handled_at DESC, {RECEIVED} DESC LIMIT ?" if handled and bidder_id is None else \
+    sql += f" ORDER BY m.handled_at DESC, {RECEIVED} DESC LIMIT ?" if handled and bidder_id is None and not search else \
            f" ORDER BY {RECEIVED} DESC, m.id DESC LIMIT ?"
     params.append(limit)
     return list(conn.execute(sql, params))
@@ -1117,7 +1117,7 @@ def get_triaged(conn: sqlite3.Connection, pk: int) -> sqlite3.Row | None:
     """
     return conn.execute(
         """
-        SELECT m.id AS pk, m.message_id, m.subject, m.from_addr, m.from_name,
+        SELECT m.id AS pk, m.account_id, m.message_id, m.subject, m.from_addr, m.from_name,
                m.date_utc, m.fetched_at, m.snippet, m.body_text, m.original_html, m.provider_url, m.handled_at,
                a.label AS account_label, a.email AS account_email, a.provider, a.imap_host,
                c.category, c.confidence, c.company, c.role, c.deadline,
@@ -1168,7 +1168,7 @@ def triage_counts(
         scope, values = bidder_info_scope(bidder_id)
         sql += scope
         params.extend(values)
-    search_sql, search_params = _text_search(search)
+    search_sql, search_params = mail_search.predicate(conn, search)
     sql += search_sql
     params.extend(search_params)
     if since_iso:

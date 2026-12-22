@@ -1,0 +1,29 @@
+{
+  "manifest_version": 3,
+  "name": "OfferPath",
+  "description": "Capture application confirmation evidence for OfferPath.",
+  "version": "4.25.5",
+  "minimum_chrome_version": "116",
+  "action": {
+    "default_icon": "offerpath-icon.png",
+    "default_title": "Connect OfferPath or capture this tab"
+  },
+  "icons": {
+    "256": "offerpath-icon.png"
+  },
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "side_panel": {
+    "default_path": "index.html"
+  },
+  "permissions": [
+    "activeTab",
+    "offscreen",
+    "scripting",
+    "sidePanel",
+    "storage",
+    "tabCapture",
+    "webNavigation"
+  ]
+}

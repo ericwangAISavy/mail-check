@@ -89,7 +89,7 @@ def test_scheduled_check_skips_covered_accounts_but_check_now_does_not(workspace
 
 def test_live_inbox_polls_only_accounts_real_time_is_not_covering(workspace, background_service, monkeypatch):
     conn, inbox = workspace
-    cfg = Config(); cfg.watch.auto_check = True; cfg.llm.base_url = "http://model.test"
+    cfg = Config(); cfg.watch.auto_check = True; cfg.llm.base_url = "http://model.test"; cfg.llm.model = "m"
     tracker = LiveInbox(); tracker.heartbeat(1)
     monkeypatch.setattr(web, "_live_inbox", tracker)
     started = []
@@ -164,7 +164,7 @@ def test_scheduler_still_starts_a_due_check_on_a_coverage_refresh_tick(monkeypat
 
 def test_an_account_becoming_covered_mid_check_is_not_a_failed_live_check(workspace, background_service, monkeypatch):
     conn, inbox = workspace
-    cfg = Config(); cfg.watch.auto_check = True; cfg.llm.base_url = "http://model.test"
+    cfg = Config(); cfg.watch.auto_check = True; cfg.llm.base_url = "http://model.test"; cfg.llm.model = "m"
     tracker = LiveInbox(); tracker.heartbeat(1)
     monkeypatch.setattr(web, "_live_inbox", tracker)
     jobs = []

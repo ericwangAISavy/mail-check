@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from "react"
 import { useSearchParams } from "react-router-dom"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { RefreshCw, RotateCcw } from "lucide-react"
+import { Plus, RefreshCw, RotateCcw } from "lucide-react"
 import { api, request } from "@/lib/api"
 import type { Bootstrap, CalendarAnalysisProgress, InterviewData } from "@/lib/types"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Dialog } from "@/components/ui/dialog"
 import { Loading, useToast } from "@/components/common"
-import { calendarTimezone } from "@/lib/calendar-timezone"
+import { calendarParts, calendarTimezone } from "@/lib/calendar-timezone"
 import { InterviewDetails } from "@/components/interview-details"
+import { CalendarCreateDialog } from "@/components/calendar-create-dialog"
 import {SharedInterviewCalendar as InterviewCalendar} from '@/components/interview-feedback'
 import "./interviews.css"
 
@@ -20,6 +21,7 @@ export default function InterviewsPage({ bootstrap }: {bootstrap: Bootstrap}) {
   const toast = useToast(), client = useQueryClient()
   const [params, setParams] = useSearchParams()
   const [selected, setSelected] = useState<number | null>(() => Number(params.get("event")) || null)
+  const [creating, setCreating] = useState(false)
   const account = params.get("account") || "", status = params.get("status") || "", company = params.get("company") || ""
   const queryParams = new URLSearchParams()
   if (account) queryParams.set("account",account)
@@ -45,7 +47,8 @@ export default function InterviewsPage({ bootstrap }: {bootstrap: Bootstrap}) {
   const analysis = analysisQuery.data?.pending !== undefined ? analysisQuery.data : query.data?.analysis
   const filterControls = <Card className="interview-filters"><label>Account<select aria-label="Account" value={account} onChange={e=>setFilter("account",e.target.value)}><option value="">All accounts</option>{query.data?.accounts.map(a=><option key={a.id} value={a.label}>{a.label}</option>)}</select></label><label>Status<select aria-label="Status" value={status} onChange={e=>setFilter("status",e.target.value)}><option value="">All statuses</option>{query.data?.statuses.map(s=><option key={s}>{s}</option>)}</select></label><label>Company<select aria-label="Company" value={company} onChange={e=>setFilter("company",e.target.value)}><option value="">All companies</option>{query.data?.companies.map(c=><option key={c}>{c}</option>)}</select></label></Card>
   const busy = check.isPending || job.isPending || job.isError || job.data?.running || !bootstrap.readiness.accounts
-  const actions = <div className="interview-actions">{SHOW_CALENDAR_REFRESH && <Button variant="outline" size="sm" onClick={()=>void refresh()} disabled={busy}><RefreshCw size={16}/>Refresh</Button>}<Button variant="ghost" size="icon" className="oc-check" aria-label="Check now" title="Check calendars now" onClick={()=>check.mutate()} disabled={busy}><RefreshCw size={16} className={job.data?.running?"is-spinning":undefined}/></Button></div>
+  const zone = calendarTimezone(params)
+  const actions = <div className="interview-actions"><Button size="sm" onClick={() => setCreating(true)}><Plus size={15} aria-hidden="true" />New event</Button>{SHOW_CALENDAR_REFRESH && <Button variant="outline" size="sm" onClick={()=>void refresh()} disabled={busy}><RefreshCw size={16}/>Refresh</Button>}<Button variant="ghost" size="icon" className="oc-check" aria-label="Check now" title="Check calendars now" onClick={()=>check.mutate()} disabled={busy}><RefreshCw size={16} className={job.data?.running?"is-spinning":undefined}/></Button></div>
   // Once analysis has finished, items that need review collapse into a header chip.
   const reviewOnly = !!analysis && analysis.pending===0 && (analysis.needs_review || 0)>0
   // Retrying stays one click away in the calendar's "More" menu, without a toolbar chip.
@@ -65,6 +68,21 @@ export default function InterviewsPage({ bootstrap }: {bootstrap: Bootstrap}) {
     </div>}
     {query.isPending ? <Loading/> : query.error ? <div role="alert" className="inline-error">{query.error.message}<Button variant="outline" disabled={query.isFetching} onClick={()=>void query.refetch()}>Try again</Button></div> : <>
     <InterviewCalendar actions={actions} events={events} accounts={query.data?.accounts||[]} account={account} filterCount={[account,status,company].filter(Boolean).length} filters={filterControls} menuItems={menuItems} onSelect={select}/></>}
-    <Dialog open={selected!==null} onOpenChange={open=>{if(!open)select(null)}}>{selected!==null && <InterviewDetails displayTimezone={calendarTimezone(params)} key={selected} id={selected} onRemoved={()=>select(null)} stages={query.data?.stages||[]} statuses={query.data?.statuses||[]}/>}</Dialog>
+    <Dialog open={selected!==null} onOpenChange={open=>{if(!open)select(null)}}>{selected!==null && <InterviewDetails displayTimezone={zone} key={selected} id={selected} onRemoved={()=>select(null)} stages={query.data?.stages||[]} statuses={query.data?.statuses||[]}/>}</Dialog>
+    {creating && <CalendarCreateDialog accounts={query.data?.accounts.filter(item => item.provider === "outlook") || []}
+      account={account} day={params.get("calendar_date") || ""} zone={zone} onClose={() => setCreating(false)}
+      onSaved={(event, calendar) => {
+        setCreating(false)
+        const next = new URLSearchParams(params)
+        next.set("calendar_date", calendarParts(new Date(event.start_at), zone).key)
+        next.set("calendar_view", "day")
+        if (account && account !== calendar.label) next.set("account", calendar.label)
+        next.delete("status")
+        next.delete("company")
+        next.delete("event")
+        setParams(next)
+        void client.invalidateQueries({ queryKey: ["interviews", "list"] })
+        toast(event.invited ? "Event saved and invitations sent." : "Event saved.", "success")
+      }} />}
   </div>
 }

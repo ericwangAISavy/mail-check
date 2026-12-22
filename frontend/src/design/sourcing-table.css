@@ -75,11 +75,13 @@
 .sourcing-table-foot strong { font-weight:600; }
 
 :root body .app-frame .sourcing-viewer-table { table-layout:fixed; min-width:520px; }
+:root body .app-frame .sourcing-viewer-table[data-screenshots] { min-width:700px; }
 .sourcing-viewer-table col.sheet-number-col { width:44px; }
 .sourcing-viewer-table col.sheet-company-col { width:30%; }
 .sourcing-viewer-table col.sheet-added-col { width:64px; }
 .sourcing-viewer-table col.sheet-link-col { width:76px; }
 .sourcing-viewer-table col.sheet-check-col { width:54px; }
+.sourcing-viewer-table col.sheet-screenshot-col { width:166px; }
 :root body .app-frame.app-frame.app-frame .sourcing-viewer-table :is(th,td) { height:36px; padding:0 10px; vertical-align:middle; }
 :root body .app-frame.app-frame.app-frame .sourcing-viewer-table thead th { height:36px; background:var(--sourcing-header-background,var(--card)); }
 :root body .app-frame.app-frame.app-frame .sourcing-viewer-table :is(.sheet-added-col,.sheet-link-col,.sheet-check-col) { padding-inline:3px; text-align:center; }
@@ -88,6 +90,12 @@
 .sheet-age-sort { width:100%; height:100%; color:inherit; font:inherit; cursor:pointer; }
 .sheet-age-sort:focus-visible { outline:2px solid var(--ring); outline-offset:-2px; }
 .sourcing-viewer-link { align-items:center; justify-content:center; gap:2px; }
+.sourcing-viewer-table td.sheet-screenshot-col > .sourcing-screenshot-actions {
+  display:flex;
+  flex-wrap:wrap;
+  gap:4px;
+  margin-block:3px;
+}
 :root body .app-frame .sourcing-viewer-link :is(a.sheet-link-site,.btn) { display:inline-grid; place-items:center; width:28px; min-width:28px; height:28px; min-height:28px; padding:0; border-radius:5px; color:var(--muted-foreground); }
 :root body .app-frame .sourcing-viewer-link a.sheet-link-site:hover { background:var(--ui-row-hover,var(--muted)); color:var(--foreground); }
 :root body .app-frame .sourcing-viewer-link a.sheet-link-site:focus-visible { outline:2px solid var(--ring); outline-offset:-1px; }
@@ -101,4 +109,113 @@
 :root body .app-frame .sourcing-grid.is-row-mode .rdg-row.sheet-active-job > .rdg-cell:first-child,
 :root body .app-frame .sourcing-page .sourcing-viewer-table tbody tr[data-active-job="true"] > th {
   box-shadow:inset 3px 0 var(--primary);
+}
+.sourcing-screenshot-actions { display:inline-flex; align-items:center; gap:6px; }
+.sheet-screenshot-review {
+  display:flex;
+  width:100%;
+  min-width:0;
+}
+.sheet-screenshot-review > .sourcing-screenshot-badge {
+  display:block;
+  min-width:0;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.sheet-screenshot-review > .sourcing-screenshot-actions { flex:none; }
+:root body .app-frame .sourcing-grid .sourcing-screenshot-view {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:5px;
+  height:26px;
+  min-height:26px;
+  padding:0 8px;
+  white-space:nowrap;
+}
+.sourcing-screenshot-view svg { flex:none; }
+.sourcing-screenshot-badge {
+  display:inline-flex;
+  padding:2px 7px;
+  border:1px solid var(--ui-selected-edge);
+  border-radius:var(--ui-control-radius);
+  background:var(--ui-selected);
+  color:var(--foreground);
+  white-space:nowrap;
+  font-size:12px;
+}
+.sourcing-screenshot-badge[data-decision="rejected"] { border-color:var(--destructive); }
+:root body .app-frame .sourcing-page .sourcing-viewer-table tbody tr[data-screenshot-decision="pending"] > th {
+  box-shadow:inset 3px 0 var(--primary);
+}
+.sheet-screenshot-pending > [role="gridcell"] { background:var(--ui-selected); }
+:root body .app-frame .sourcing-grid.is-row-mode .rdg-row.sheet-screenshot-pending > .rdg-cell {
+  background:var(--ui-selected);
+}
+:root body .app-frame .sourcing-grid.is-row-mode .rdg-row.sheet-screenshot-pending > .rdg-cell:first-child {
+  box-shadow:inset 3px 0 var(--primary);
+}
+:root body .dialog-content.sourcing-screenshot-dialog {
+  display:grid;
+  grid-template-rows:auto minmax(0,1fr);
+  gap:8px;
+  width:min(1440px, calc(100vw - 24px));
+  height:calc(100dvh - 24px);
+  max-height:none;
+  padding:10px;
+  overflow:hidden;
+}
+:root body .sourcing-screenshot-dialog > .dialog-close {
+  position:absolute;
+  inset:10px 10px auto auto;
+  width:32px;
+  height:32px;
+  margin:0;
+  box-shadow:none;
+}
+.sourcing-screenshot-toolbar {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  justify-content:flex-end;
+  gap:6px;
+  min-height:32px;
+  padding-inline-end:40px;
+}
+.sourcing-screenshot-image {
+  position:relative;
+  container-type:size;
+  min-width:0;
+  min-height:0;
+  overflow:auto;
+  overscroll-behavior:contain;
+  border:1px solid var(--border);
+  border-radius:var(--ui-control-radius);
+  background:var(--background);
+}
+.sourcing-screenshot-image img {
+  position:absolute;
+  inset:0;
+  display:block;
+  width:100%;
+  height:100%;
+  object-fit:contain;
+}
+.sourcing-screenshot-image[data-zoomed="true"] img {
+  position:static;
+  width:min(160cqw, calc(160cqh * var(--screenshot-aspect)));
+  max-width:none;
+  height:auto;
+  margin-inline:auto;
+}
+.sourcing-screenshot-image:focus-visible { outline:2px solid var(--ring); outline-offset:-2px; }
+.sourcing-screenshot-feedback {
+  position:relative;
+  z-index:1;
+  width:fit-content;
+  margin:12px auto;
+  padding:6px 12px;
+  border-radius:var(--ui-control-radius);
+  background:var(--surface-raised);
+  color:var(--foreground);
 }

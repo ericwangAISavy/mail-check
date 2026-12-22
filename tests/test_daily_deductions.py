@@ -24,7 +24,9 @@ def workspace(tmp_path,monkeypatch):
 
 def report(conn,account,counts,*,today=date(2026,11,9)):
     checks={(1,account,f'2026-11-{day:02d}'):count for day,count in counts.items()}
-    with patch.object(payments,'today',return_value=today),patch.object(sourcing_verification,'completed_account_counts',return_value=checks):
+    with patch.object(payments,'today',return_value=today),\
+         patch.object(sourcing_verification,'completed_account_counts',return_value=checks),\
+         patch.object(sourcing_verification,'verified_link_counts',return_value=(checks,checks)):
         return payments.report(conn,date(2026,11,2),admin=True)
 
 
@@ -147,7 +149,9 @@ def test_payment_writes_reject_changed_deductions_with_same_rule_and_weekly_tota
     conn.execute("UPDATE bidder_assignments SET end_date='2026-11-03'")
     conn.commit()
     counts={(1,account,'2026-11-02'):49,(1,account,'2026-11-03'):51}
-    with TestClient(create_app()) as client,patch.object(payments,'today',return_value=date(2026,11,9)),patch.object(sourcing_verification,'completed_account_counts',return_value=counts):
+    with TestClient(create_app()) as client,patch.object(payments,'today',return_value=date(2026,11,9)),\
+         patch.object(sourcing_verification,'completed_account_counts',return_value=counts),\
+         patch.object(sourcing_verification,'verified_link_counts',return_value=(counts,counts)):
         body={'week':'2026-11-02','expected_count':100,'amount':'6','expected_rule':{'minimum_daily':50,'amount_cents':125},'expected_calculated_amount_cents':600}
         for suffix in ('amount','paid','paid/edit'):
             response=client.post(f'/api/payments/bidders/1/{suffix}',json={**body,**({'expected_revision':0} if suffix=='paid/edit' else {})})

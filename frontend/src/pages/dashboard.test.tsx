@@ -11,8 +11,10 @@ vi.mock("recharts", () => ({
   ResponsiveContainer: ({ children }: any) => <div>{children}</div>,
   ComposedChart: ({ children, data }: any) => <div data-testid="chart" data-rows={JSON.stringify(data)}>{children}</div>,
   Line: ({ dataKey, name }: any) => <span data-testid={`line-${dataKey}`}>{name}</span>,
+  Area: ({ dataKey }: any) => <span data-testid={`area-${dataKey}`} />,
   Bar: ({ dataKey, children }: any) => <div data-testid={`bar-${dataKey}`}>{children}</div>,
   Cell: ({ fill }: any) => <span data-fill={fill} />,
+  LabelList: () => null,
   CartesianGrid: () => null, XAxis: () => null, YAxis: () => null, Tooltip: () => null, Customized: () => null,
 }))
 
@@ -38,25 +40,25 @@ const metrics = (over: Partial<DashboardMetrics> = {}): DashboardMetrics => ({
       rejection_rate: [{ value: 0.25, hits: 1, base: 4 }, null] }, daily: { interviews: [2, 3], applications: [40, 50], rejections: [1, 0], ...empty } },
     { id: 2, label: "eric.wang@example.test", email: "eric.wang@example.test", color: 4, points: { interviews: [6, 4], applications: [100, 90], rejections: [3, 1], ...empty }, daily: { interviews: [1, 0], applications: [10, 12], rejections: [0, 0], ...empty } }] },
   bidders: { daily: work, weekly: work, history_since: "2026-10-19" },
-  attention: [{ id: "missing_confirmations", severity: "warning", count: 233, href: "/sourcing", label: "Unconfirmed links", detail: "Checked." },
-    { id: "expiring_links", severity: "warning", count: 272, href: "/sourcing", label: "Expiring within 48 hours", detail: "Soon." }],
   payments: { week_start: "2026-12-07", week_end: "2026-12-13", currency: "USD", gross_cents: 3505, deductions_cents: 0, net_payable_cents: 3505, recorded_cents: 0,
     outstanding_cents: null, reconciled: false, week_ended: false, missing_rates: [], checked: 907, bidders: 6 },
   ...over,
 })
 const clients: QueryClient[] = []
+// Forces reduced motion so the metric strip's CountUp (components/count-up.tsx) lands on its
+// final value in the same tick it changes, instead of racing an in-flight tween.
 beforeEach(() => {
   vi.spyOn(api, "dashboardMetrics").mockImplementation(async () => metrics())
   vi.spyOn(api, "dashboardAccounts").mockResolvedValue({ accounts: [{ label: "thomas.dan@example.test" }, { label: "Beta" }], bidders: [{ id: 1, name: "Alex" }] })
+  vi.stubGlobal("matchMedia", () => Object.assign(new EventTarget(), { matches: true }))
 })
-afterEach(() => { cleanup(); clients.splice(0).forEach(client => client.clear()); vi.restoreAllMocks() })
+afterEach(() => { cleanup(); clients.splice(0).forEach(client => client.clear()); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 function mount(path = "/dashboard", readOnly = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   clients.push(client)
   return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}><ToastProvider><DashboardPage readOnly={readOnly} /></ToastProvider></MemoryRouter></QueryClientProvider>)
 }
 const lastParams = () => { const calls = vi.mocked(api.dashboardMetrics).mock.calls; return calls[calls.length - 1][0] }
-const individual = async () => fireEvent.click(await screen.findByRole("button", { name: "Individual" }))
 const rows = async (): Promise<Record<string, string | number | null>[]> => JSON.parse((await screen.findByTestId("chart")).getAttribute("data-rows")!)
 
 it("formats changes, cents and short account names", () => {
@@ -69,104 +71,115 @@ it("formats changes, cents and short account names", () => {
     .toEqual({ 1: "Eric 2", 2: "Eric", 3: "Tim", 4: "Personal" })
 })
 
-it("shows two weekly summaries with labelled comparisons and no data table", async () => {
+it("shows a compact weekly metric strip with detail tucked into a hover tooltip", async () => {
   mount()
-  const apps = (await screen.findByRole("heading", { name: /Applications this week/ })).closest("section")!
+  const apps = (await screen.findByText("Applications this week")).closest<HTMLElement>(".od-metric")!
   expect(within(apps).getByText("1,123")).toBeTruthy()
-  expect(within(apps).getByText("+460 (+69.4%)")).toBeTruthy()
-  expect(within(apps).getByText("vs 663 by this time last week")).toBeTruthy()
-  expect(within(apps).getByText("4-week average 1,454")).toBeTruthy()
-  const meetings = screen.getByRole("heading", { name: /Interviews this week/ }).closest("section")!
+  expect(within(apps).getByText("+69.4%")).toBeTruthy()
+  expect(within(apps).getByText("vs same time last week")).toBeTruthy()
+  // The week-over-week breakdown is a hover detail now, not a line painted under the number.
+  expect(within(apps).queryByText(/4-week average/)).toBeNull()
+  expect(apps.getAttribute("title")).toBe("Last week 977 · 4-week average 1,454")
+
+  const meetings = screen.getByText("Interviews this week").closest<HTMLElement>(".od-metric")!
   expect(within(meetings).getByText("15")).toBeTruthy()
-  expect(within(meetings).getByText("9 started so far")).toBeTruthy()
+  expect(within(meetings).getByText("No comparable history")).toBeTruthy()
   expect(within(meetings).getByText("vs last week’s full schedule")).toBeTruthy()
+  expect(within(meetings).queryByText(/started so far/)).toBeNull()
+  expect(meetings.getAttribute("title")).toBe("9 started so far · Last week 0 · 4-week average 22")
+
+  const pay = screen.getByText("Net payable this week").closest<HTMLElement>(".od-metric")!
+  expect(within(pay).getByText("$35.05")).toBeTruthy()
+  expect(within(pay).queryByText(/Gross/)).toBeNull()
+  expect(pay.getAttribute("title")).toContain("Gross $35.05")
+  expect(pay.getAttribute("title")).not.toContain("Outstanding")
+  expect(within(pay).getByRole("link", { name: /Breakdown/ }).getAttribute("href")).toBe("/payments")
+  expect(within(pay).getByText("Dec 7 – Dec 13")).toBeTruthy()
   expect(screen.queryByRole("table")).toBeNull()
+  expect(screen.queryByText("Needs attention")).toBeNull()
+  expect(screen.queryByText(/Unconfirmed links/)).toBeNull()
 })
 
-it("charts calendar interviews per profile with the unfinished week dashed", async () => {
+it("charts calendar interviews per profile with the unfinished week striped, every profile shown as bars", async () => {
   mount()
-  await individual()
   expect(await screen.findByRole("heading", { name: "Weekly interview performance" })).toBeTruthy()
   const data = await rows()
-  expect([data[0]["s:p1"], data[1]["s:p1"]]).toEqual([9, null])
-  expect([data[0]["d:p1"], data[1]["d:p1"]]).toEqual([9, 7])
-  expect(screen.getByTestId("line-s:p2").textContent).toBe("Eric")
+  expect([data[0].p1, data[1].p1]).toEqual([9, 7])
+  expect([data[0].p2, data[1].p2]).toEqual([6, 4])
+  expect(screen.getByTestId("bar-p1")).toBeTruthy()
+  const legend = screen.getByRole("list", { name: "Series" })
+  expect(within(legend).getByText("Thomas")).toBeTruthy()
+  expect(within(legend).getByText("Eric")).toBeTruthy()
+  expect(screen.getByText(/Striped bars/)).toBeTruthy()
+  // The in-progress week's hatch pattern must stay keyed per series, or every profile's bar
+  // would render in the same shared color during exactly the week users check most.
+  const cellsP1 = screen.getByTestId("bar-p1").querySelectorAll("span[data-fill]")
+  const cellsP2 = screen.getByTestId("bar-p2").querySelectorAll("span[data-fill]")
+  expect(cellsP1[1].getAttribute("data-fill")).toMatch(/^url\(#/)
+  expect(cellsP2[1].getAttribute("data-fill")).toMatch(/^url\(#/)
+  expect(cellsP1[1].getAttribute("data-fill")).not.toBe(cellsP2[1].getAttribute("data-fill"))
+  // No Individual/Total toggle anymore: every contributor is always charted.
+  expect(screen.queryByRole("button", { name: "Total" })).toBeNull()
+  expect(screen.queryByRole("button", { name: "Individual" })).toBeNull()
 })
 
 it("offers a daily view of the profile graph", async () => {
   mount()
-  await individual()
-  fireEvent.click(await screen.findByRole("button", { name: "Daily" }))
-  expect(screen.getByRole("heading", { name: "Daily interview performance" })).toBeTruthy()
-  // Daily counts: one strip per profile on a shared scale instead of crossing lines.
-  const strip = await screen.findByRole("region", { name: "thomas.dan@example.test" })
-  expect(within(strip).getByText("5")).toBeTruthy()
-  expect(screen.getByRole("region", { name: "eric.wang@example.test" })).toBeTruthy()
-  const data = JSON.parse(within(strip).getByTestId("chart").getAttribute("data-rows")!)
-  expect([data[0].start, data[0].value, data[1].open]).toEqual(["2026-12-08", 2, 3])
+  await screen.findByRole("heading", { name: "Weekly interview performance" })
+  fireEvent.click(screen.getByRole("button", { name: "Daily" }))
+  expect(await screen.findByRole("heading", { name: "Daily interview performance" })).toBeTruthy()
+  const data = await rows()
+  expect([data[0].p1, data[1].p1]).toEqual([2, 3])
+  expect([data[0].p2, data[1].p2]).toEqual([1, 0])
   fireEvent.click(screen.getByRole("button", { name: "Weekly" }))
-  expect(screen.getByRole("heading", { name: "Weekly interview performance" })).toBeTruthy()
+  expect(await screen.findByRole("heading", { name: "Weekly interview performance" })).toBeTruthy()
 })
 
-it("shows the combined total by default and individual lines on request", async () => {
+it("shows only the chosen profile or bidder when one is picked", async () => {
   mount()
-  expect((await screen.findByRole("button", { name: "Total" })).getAttribute("aria-pressed")).toBe("true")
-  expect((await rows()).map(row => row.total)).toEqual([14, 11])
-  expect(screen.getByTestId("bar-total").lastElementChild?.getAttribute("data-fill")).toMatch(/^url\(#/)
-  expect(screen.queryByTestId("line-s:p1")).toBeNull()
-  fireEvent.click(screen.getByRole("tab", { name: "Bidder productivity" }))
-  fireEvent.click(screen.getByRole("button", { name: "Checked" }))
-  expect((await rows())[0].total).toBe(40)
-  fireEvent.click(screen.getByRole("button", { name: "Individual" }))
-  expect(await screen.findByTestId("line-s:b1")).toBeTruthy()
-  fireEvent.click(screen.getByRole("tab", { name: "Workload" }))
-  expect(screen.queryByRole("button", { name: "Total" })).toBeNull()
-})
-
-it("shows only the chosen profile or bidder in the individual view", async () => {
-  mount()
-  await individual()
+  await screen.findByRole("heading", { name: "Weekly interview performance" })
   const choose = screen.getByLabelText("Choose profile") as HTMLSelectElement
   fireEvent.change(choose, { target: { value: "p2" } })
-  expect(await screen.findByTestId("line-s:p2")).toBeTruthy()
-  expect(screen.queryByTestId("line-s:p1")).toBeNull()
+  expect((await rows())[0].p2).toBe(6)
+  expect((await rows())[0].p1).toBeUndefined()
+  expect(screen.getByText(/eric\.wang@example\.test only/)).toBeTruthy()
   fireEvent.click(screen.getByRole("button", { name: "Applications" }))  // the choice holds across metrics
-  expect((await rows())[0]["s:p2"]).toBe(100)
-  expect(screen.queryByTestId("line-s:p1")).toBeNull()
+  expect((await rows())[0].p2).toBe(100)
   fireEvent.change(screen.getByLabelText("Choose profile"), { target: { value: "" } })
-  expect(await screen.findByTestId("line-s:p1")).toBeTruthy()
+  expect((await rows())[0].p1).toBe(300)
   fireEvent.click(screen.getByRole("tab", { name: "Bidder productivity" }))
   fireEvent.change(screen.getByLabelText("Choose bidder"), { target: { value: "b1" } })
   expect(screen.getByText(/Alex only/)).toBeTruthy()
-  fireEvent.click(screen.getByRole("button", { name: "Total" }))
-  expect(screen.queryByLabelText("Choose bidder")).toBeNull()
 })
 
 it("switches profile metrics and explains an unreliable rate instead of charting it", async () => {
   mount()
-  await individual()
-  fireEvent.click(await screen.findByRole("button", { name: "Applications" }))
-  expect((await rows())[0]["s:p1"]).toBe(300)
+  await screen.findByRole("heading", { name: "Weekly interview performance" })
+  fireEvent.click(screen.getByRole("button", { name: "Applications" }))
+  expect((await rows())[0].p1).toBe(300)
   fireEvent.click(screen.getByRole("button", { name: "Interview conversion" }))
   expect(await screen.findByText("Only 89 of 235 emails can be matched.")).toBeTruthy()
   expect(screen.queryByTestId("chart")).toBeNull()
   fireEvent.click(screen.getByRole("button", { name: "Rejection rate" }))
-  expect((await rows())[0]["s:p1"]).toBe(0.25)
+  expect((await rows())[0].p1).toBe(0.25)
 })
 
-it("replaces the graph per tab, with bidder metrics and workload series toggles", async () => {
+it("picks stacked bars for additive metrics and grouped bars for rate metrics, per tab", async () => {
   mount()
-  await individual()
-  fireEvent.click(await screen.findByRole("tab", { name: "Bidder productivity" }))
-  expect((await rows())[0]["s:b1"]).toBe(0.7)
-  fireEvent.click(screen.getByRole("button", { name: "Checked" }))
-  expect((await rows())[1]["d:b1"]).toBe(3)
+  await screen.findByRole("heading", { name: "Weekly interview performance" })
+  fireEvent.click(screen.getByRole("tab", { name: "Bidder productivity" }))
+  expect((await rows())[0].b1).toBe(0.7)  // completion rate: grouped, not stacked
+  fireEvent.click(screen.getByRole("button", { name: "Checked" }))  // additive: stacked
+  expect((await rows())[1].b1).toBe(3)
   fireEvent.click(screen.getByRole("tab", { name: "Workload" }))
   expect((await rows())[0]).toMatchObject({ "s:new": 20, "s:checked": 25 })
   expect(screen.queryByTestId("line-s:backlog")).toBeNull()
   fireEvent.click(screen.getByRole("button", { name: "Backlog" }))
   expect(await screen.findByTestId("line-s:backlog")).toBeTruthy()
   expect(screen.getAllByTestId("chart").length).toBe(1)
+  // Workload keeps the line/spline view; it has no entity picker.
+  expect(screen.queryByLabelText("Choose profile")).toBeNull()
+  expect(screen.queryByLabelText("Choose bidder")).toBeNull()
 })
 
 it("reveals the numbers only on request", async () => {
@@ -178,18 +191,9 @@ it("reveals the numbers only on request", async () => {
   expect(screen.queryByRole("table")).toBeNull()
 })
 
-it("keeps payments exact and links attention items to their pages", async () => {
-  mount()
-  const pay = (await screen.findByRole("heading", { name: "Payments" })).closest("section")!
-  expect(within(pay).getAllByText("$35.05").length).toBe(2)
-  expect(within(pay).queryByText("Outstanding")).toBeNull()
-  expect(within(pay).getByRole("link", { name: /View breakdown/ }).getAttribute("href")).toBe("/payments")
-  expect(screen.getByRole("link", { name: /233\s*Unconfirmed links/ }).getAttribute("href")).toBe("/sourcing")
-})
-
 it("sends range and entity filters and resets them", async () => {
   mount()
-  await screen.findByRole("heading", { name: "Payments" })
+  await screen.findByText("Net payable this week")
   expect(lastParams().get("weeks")).toBe("8")
   fireEvent.change(screen.getByLabelText("Graph range"), { target: { value: "12" } })
   await waitFor(() => expect(lastParams().get("weeks")).toBe("12"))
@@ -211,7 +215,7 @@ it("custom ranges wait for both dates", async () => {
 
 it("never sends a bidder filter for bidder sign-ins and shows load errors with a retry", async () => {
   mount("/dashboard?bidder=7", true)
-  await screen.findByRole("heading", { name: "Payments" })
+  await screen.findByText("Net payable this week")
   expect(screen.queryByLabelText("Bidder")).toBeNull()
   expect(lastParams().get("bidder")).toBeNull()
   cleanup()

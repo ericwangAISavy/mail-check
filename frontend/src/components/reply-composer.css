@@ -18,3 +18,30 @@
 @media(max-width:600px) { .reply-editor footer { padding: 10px; gap: 6px; }.reply-editor footer > span { flex-basis: 100%; order: 2; }.reply-editor header { padding: 10px; }.reply-envelope { padding: 8px 10px; } }
 
 .reply-delivery-check { padding: 12px 16px; border-top: 1px solid var(--border); font-size: 13px; color: var(--muted-foreground); }.reply-delivery-check p { margin-top: 0; }.reply-delivery-check button { margin: 0 8px 8px 0; }
+
+/* Attachments, laid out the way Outlook shows them: an "Attached" row under the
+   subject line, each file a tile with its type icon, name, size and remove. */
+.reply-editor { position: relative; }
+.reply-attachments { display: flex; align-items: flex-start; gap: 12px; padding: 8px 16px; border-bottom: 1px solid var(--border); font-size: 12px; }
+.reply-attachments-label { flex: none; padding-top: 6px; color: var(--muted-foreground); }
+.reply-attachments ul { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; min-width: 0; margin: 0; padding: 0; list-style: none; }
+.reply-attachments-total { align-self: center; flex: none; color: var(--muted-foreground); font-size: 11px; }
+.attachment-chip { display: inline-flex; align-items: center; gap: 8px; max-width: 280px; min-height: 32px; padding: 3px 4px 3px 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); color: var(--foreground); }
+.attachment-chip:hover, .attachment-chip:focus-within { background: var(--muted); border-color: color-mix(in srgb, var(--foreground) 24%, var(--border)); }
+.attachment-chip[data-state="uploading"] { opacity: .7; }
+.attachment-glyph { display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 3px; color: var(--muted-foreground); }
+.attachment-pdf { color: #c4314b; }.attachment-word { color: #2b579a; }.attachment-excel { color: #217346; }
+.attachment-powerpoint { color: #c43e1c; }.attachment-image { color: #8764b8; }.attachment-archive { color: #986f0b; }
+.attachment-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.attachment-size { flex: none; color: var(--muted-foreground); font-size: 11px; }
+.attachment-remove { display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--muted-foreground); cursor: pointer; }
+.attachment-remove:hover:not(:disabled), .attachment-remove:focus-visible { background: color-mix(in srgb, var(--foreground) 12%, transparent); color: var(--foreground); outline: none; }
+.attachment-remove:disabled { cursor: default; opacity: .45; }
+.reply-editor footer .reply-attach { margin-left: 4px; color: var(--muted-foreground); }
+.reply-editor footer .reply-attach:hover:not(:disabled) { color: var(--foreground); }
+.reply-drop-hint { position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; border: 2px dashed var(--primary); border-radius: 8px; background: color-mix(in srgb, var(--surface) 90%, var(--primary) 10%); color: var(--primary); pointer-events: none; }
+.reply-drop-hint span { color: var(--muted-foreground); font-size: 12px; }
+.reply-record-files { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; padding: 0; list-style: none; }
+.reply-record-files li { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border: 1px solid var(--border); border-radius: 4px; font-size: 12px; }
+@media (max-width: 600px) { .reply-attachments { flex-wrap: wrap; padding: 8px 10px; gap: 6px; } .attachment-chip { max-width: 100%; } .reply-editor footer .reply-attach span { display: none; } }
+@media (forced-colors: active) { .attachment-chip { border-color: CanvasText; } .attachment-remove:focus-visible { outline: 1px solid Highlight; } }

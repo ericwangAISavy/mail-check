@@ -1,14 +1,15 @@
 import { useEffect, useId, useRef, useState, type MouseEvent, type Ref } from "react"
 import { createPortal } from "react-dom"
 import { NavLink } from "react-router-dom"
+import {ScreenshotReviewCount, screenshotReviewLabel} from "@/components/sourcing-review-counts"
 import {
   BarChart3, BriefcaseBusiness, CalendarDays, Inbox, Link2, Lock, Mails, PanelLeftClose,
-  PanelLeftOpen, Radar, Settings, ShieldCheck, Users, UsersRound, Workflow, X, type LucideIcon,
+  PanelLeftOpen, Settings, ShieldCheck, Users, UsersRound, Workflow, X, type LucideIcon,
 } from "lucide-react"
 import { OfferPathMark } from "./offerpath-mark"
 import ReleaseHistory from "./release-history"
 
-type Destination = { to: string; label: string; icon: LucideIcon; access?: "admin" | "bidder" | "owner" | "job-links" | "discovery" }
+type Destination = { to: string; label: string; icon: LucideIcon; access?: "admin" | "bidder" | "owner" | "job-links" }
 const groups: { id: string; label: string; destinations: Destination[] }[] = [
   { id: "workspace", label: "Workspace", destinations: [
     { to: "/", label: "Triage", icon: Inbox, access: "admin" },
@@ -22,7 +23,6 @@ const groups: { id: string; label: string; destinations: Destination[] }[] = [
   { id: "jobs", label: "Jobs", destinations: [
     { to: "/sourcing", label: "Job sourcing", icon: BriefcaseBusiness },
     { to: "/job-links", label: "Job links", icon: Link2, access: "job-links" },
-    { to: "/job-discovery", label: "Job Discovery", icon: Radar, access: "discovery" },
   ] },
   { id: "management", label: "Management", destinations: [
     { to: "/payments", label: "Bidder management", icon: UsersRound },
@@ -45,8 +45,6 @@ type SidebarProps = {
   admin: boolean
   owner: boolean
   canViewJobLinks: boolean
-  /** Job Discovery runs as a separate service; its entry appears only to the owner, while the gateway enables it. */
-  discoveryEnabled?: boolean
   drawer: boolean
   open: boolean
   collapsed: boolean
@@ -59,6 +57,7 @@ type SidebarProps = {
   /** A simple attention count per destination, distinct from Triage's queue badge —
    * currently just the admin's own pending Team Channel invitations. */
   badges?: Record<string, number>
+  pendingScreenshotReviews?: number
   onNavigate: (event: MouseEvent<HTMLAnchorElement>, path: string) => void
   onPreload: (path: string) => void
   onToggle: () => void
@@ -68,11 +67,11 @@ type SidebarProps = {
 const compactCount = (count: number) => count > 9999 ? "9999+" : String(count)
 
 export default function WorkspaceSidebar({
-  panelRef, admin, owner, canViewJobLinks, discoveryEnabled = false, drawer, open, collapsed, pendingPath, actionable, fresh, locked, badges,
+  panelRef, admin, owner, canViewJobLinks, drawer, open, collapsed, pendingPath, actionable, fresh, locked, badges, pendingScreenshotReviews,
   onNavigate, onPreload, onToggle, onClose,
 }: SidebarProps) {
   const rail = collapsed && !drawer
-  const access = { admin, bidder: !admin, owner: admin && owner, "job-links": canViewJobLinks, discovery: admin && owner && discoveryEnabled }
+  const access = { admin, bidder: !admin, owner: admin && owner, "job-links": canViewJobLinks }
   const labelId = useId()
   const queueId = useId()
   const queueDescription = actionable > 0
@@ -126,11 +125,13 @@ export default function WorkspaceSidebar({
             {destinations.map(({ to, label, icon: Icon }) => {
               const counts = to === "/" && queueDescription
               const badge = !counts ? badges?.[to] || 0 : 0
+              const screenshotCount = to === "/sourcing" ? pendingScreenshotReviews ?? 0 : 0
               const isLocked = locked?.has(to)
               const lockNote = isLocked ? "Locked outside the United States" : badge > 0 ? `${badge.toLocaleString()} pending invitation${badge === 1 ? "" : "s"}` : ""
-              const note = counts || lockNote
+              const note = counts || lockNote || (screenshotCount ? screenshotReviewLabel(screenshotCount) : "")
               return <li key={to}><NavLink to={to} end={to === "/"}
                 className={({ isActive }) => `side-link${isActive ? " active" : ""}${pendingPath === to ? " is-pending" : ""}${isLocked ? " is-locked" : ""}`}
+                aria-label={screenshotCount ? `${label}, ${screenshotReviewLabel(screenshotCount)}` : undefined}
                 aria-describedby={counts ? queueId : undefined}
                 title={!rail && note ? note : undefined}
                 onClick={event => { hideTip(); onNavigate(event, to) }}
@@ -146,6 +147,7 @@ export default function WorkspaceSidebar({
                   <span className="nav-count">{compactCount(actionable)}</span>
                 </span>}
                 {!counts && badge > 0 && <span className="nav-badges nav-badges-single" data-fresh="true" aria-hidden="true"><span className="nav-new">{compactCount(badge)}</span></span>}
+                {screenshotCount > 0 && <span className="nav-badges nav-badges-single" data-review-count aria-hidden="true"><ScreenshotReviewCount count={screenshotCount}/></span>}
               </NavLink></li>
             })}
           </ul>

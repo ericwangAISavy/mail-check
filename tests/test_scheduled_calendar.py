@@ -38,7 +38,7 @@ def test_calendar_updates_survive_a_later_mail_failure():
         assert web._job['interview_changes']==[{'id':7}]
 
 def test_calendar_queue_resumes_even_with_automatic_mail_checks_disabled():
-    cfg=Config();cfg.llm.base_url='http://model.test';cfg.watch.auto_check=False
+    cfg=Config();cfg.llm.base_url='http://model.test';cfg.llm.model='m';cfg.watch.auto_check=False
     with patch.object(web.cfgmod,'load',return_value=cfg),patch.object(web.time,'sleep',side_effect=[None,StopIteration]),patch.dict(web._job,running=False),patch.object(web.db,'session',side_effect=lambda:nullcontext(Mock())), patch.object(web.db,'list_accounts',return_value=[SimpleNamespace(id=1,label='work',provider='outlook')]),patch('mailcheck.calendar_queue.due',return_value=True),patch.object(web,'_job_lock') as lock,patch.object(web,'_run_calendar_analysis') as resume,patch.object(web,'_run_check') as mail:
         lock.acquire.return_value=True
         with pytest.raises(StopIteration):web._scheduler()

@@ -1,0 +1,151 @@
+.tc-performance {
+  container:tc-frame / inline-size;
+  --tc-columns:minmax(142px,23%) minmax(52px,9%) minmax(96px,13%) minmax(96px,13%) minmax(0,1fr);
+  --tc-detail-space:32px;
+  --tc-plot-max:420px;
+}
+.tc-performance[data-current=false] { --tc-columns:minmax(142px,25%) minmax(96px,15%) minmax(96px,15%) minmax(0,1fr); }
+.tc-performance-row {
+  display:grid;
+  grid-template-columns:var(--tc-columns);
+  align-items:center;
+  min-height:49px;
+  gap:0 14px;
+  padding-inline:16px;
+  font-variant-numeric:tabular-nums;
+}
+.tc-performance-head {
+  min-height:35px;
+  border-block-end:1px solid var(--border);
+  color:var(--muted-foreground);
+  font-size:12px;
+  font-weight:550;
+}
+.tc-performance-axis { position:relative; height:20px; width:min(var(--tc-plot-max), calc(100% - var(--tc-detail-space))); border-bottom:1px solid var(--ui-hairline); font-size:10.5px; font-weight:400; }
+.tc-performance-axis > span { position:absolute; transform:translateX(-50%); white-space:nowrap; }
+.tc-performance-axis > span:first-child { transform:none; }
+.tc-performance-axis > span:last-child { transform:translateX(-100%); }
+.tc-performance-person,.tc-performance-distribution { min-width:0; }
+.tc-performance-distribution { width:min(100%, calc(var(--tc-plot-max) + var(--tc-detail-space))); }
+.tc-performance-row:not(.tc-performance-head):not([data-aggregate]) + .tc-performance-row:not([data-aggregate]) { border-block-start:1px solid var(--ui-hairline); }
+.tc-performance-person .tc-member-line { display:flex; flex-wrap:nowrap; align-items:center; gap:6px; min-width:0; }
+.tc-performance-person .account-avatar {
+  --avatar-initial-background:color-mix(in srgb,var(--tc-member-color) 20%,var(--card));
+  flex:none;
+  box-shadow:0 0 0 1px color-mix(in srgb,var(--tc-member-color) 40%,transparent);
+  color:color-mix(in srgb,var(--tc-member-color) 68%,var(--foreground));
+}
+.tc-identity-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; font-weight:600; }
+.tc-performance-person .team-roster-tag { flex:none; font-size:10px; padding-inline:4px; }
+.tc-performance-person .team-avatar-edit { flex:none; }
+.tc-performance-person > small { display:block; color:var(--muted-foreground); font-size:11px; }
+.tc-performance-row :is(.tc-performance-today,.tc-performance-week,.tc-performance-interviews) > strong,
+.tc-performance-interviews button > strong { display:block; font-size:17px; font-weight:650; line-height:1.15; }
+.tc-performance-today > strong { color:color-mix(in srgb,var(--tc-member-color) 65%,var(--foreground)); }
+.tc-performance-interviews button {
+  display:inline-flex; min-height:24px; align-items:center; gap:5px; width:max-content;
+  text-align:start; cursor:pointer; border-radius:4px;
+}
+.tc-performance-interviews button svg { color:var(--muted-foreground); }
+.tc-performance-interviews button:hover :is(strong,svg) { color:var(--primary); }
+.tc-performance :is(button,[tabindex]):focus-visible { outline:2px solid var(--ring); outline-offset:2px; border-radius:4px; }
+.tc-performance-comparison {
+  display:block;
+  width:fit-content;
+  color:var(--muted-foreground);
+  font-size:10.5px;
+  white-space:nowrap;
+  cursor:help;
+}
+.tc-performance-comparison > span { margin-inline:2px; opacity:.65; }
+.tc-performance-daily { display:grid; grid-template-columns:minmax(0,1fr) var(--tc-detail-space); align-items:center; }
+.tc-performance-bar { display:flex; min-width:0; align-items:center; min-height:24px; }
+.tc-performance-detail {
+  display:grid; place-items:center; justify-self:end; width:28px; height:28px;
+  color:var(--muted-foreground); border-radius:6px; cursor:pointer;
+}
+.tc-performance-detail:hover { background:var(--surface-raised); color:var(--foreground); }
+.tc-performance-segment {
+  container-type:inline-size;
+  position:relative;
+  display:grid;
+  place-items:center;
+  height:15px;
+  flex:none;
+  background:color-mix(in srgb,var(--tc-member-color) 35%,var(--card));
+  color:var(--foreground);
+  transition:width var(--motion-metric,300ms) var(--ease-out-soft,ease-out);
+}
+.tc-performance-segment[data-today] {
+  background:color-mix(in srgb,var(--tc-member-color) 62%,var(--card));
+  box-shadow:inset 0 -2px color-mix(in srgb,var(--tc-member-color) 55%,var(--foreground));
+}
+.tc-performance-segment[data-first] { border-start-start-radius:4px; border-end-start-radius:4px; }
+.tc-performance-segment[data-last] { border-start-end-radius:4px; border-end-end-radius:4px; }
+.tc-performance-segment:not([data-first]):not([aria-hidden])::before {
+  content:"";
+  position:absolute;
+  inset-block:3px;
+  inset-inline-start:0;
+  width:1px;
+  background:color-mix(in srgb,var(--foreground) 22%,transparent);
+  pointer-events:none;
+}
+.tc-performance-segment > span { display:none; font-size:10.5px; font-weight:650; }
+@container (min-width:32px) { .tc-performance-segment > span { display:block; } }
+.tc-performance-segment:focus-visible { z-index:1; }
+.tc-performance-segment:hover:not([aria-hidden]) { filter:brightness(1.1); }
+.tc-performance-empty { font-size:11px; color:var(--muted-foreground); }
+.tc-performance-row[data-aggregate] {
+  min-height:60px;
+  margin-block-start:4px;
+  border-block-start:1px solid var(--border);
+  background:color-mix(in srgb,var(--surface) 64%,var(--card));
+}
+.tc-performance-days { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:3px; text-align:center; margin-inline-end:var(--tc-detail-space); }
+.tc-performance-days small { display:block; color:var(--muted-foreground); font-size:10px; }
+.tc-performance-days strong { font-size:12px; font-weight:600; }
+.tc-performance-days [data-today] { border-radius:5px; background:color-mix(in srgb,var(--primary) 10%,transparent); }
+.tc-performance-days [data-today] :is(strong,small) { color:var(--primary); font-weight:650; }
+.tc-performance-key,.tc-performance-actions {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:6px 12px;
+  padding:8px 16px;
+}
+.tc-performance-key { justify-content:space-between; color:var(--muted-foreground); font-size:11px; }
+.tc-performance-key > span:first-child { display:flex; align-items:center; gap:6px; }
+.tc-performance-key i { display:inline-block; width:10px; height:7px; border-radius:2px; background:color-mix(in srgb,var(--primary) 35%,var(--card)); }
+.tc-performance-key i[data-today] {
+  margin-inline-start:5px; background:color-mix(in srgb,var(--primary) 62%,var(--card));
+  box-shadow:inset 0 -2px color-mix(in srgb,var(--primary) 55%,var(--foreground));
+}
+.tc-performance-actions { border-block-start:1px solid var(--ui-hairline); }
+.tc-performance-actions:empty { display:none; }
+.tc-pending-members { font-size:11px; color:var(--muted-foreground); }
+.tc-breakdown-list { margin:0; font-size:13px; }
+.tc-breakdown-list > div { display:flex; align-items:center; justify-content:space-between; padding:9px 8px; gap:8px; }
+.tc-breakdown-list > div + div { border-block-start:1px solid var(--ui-hairline); }
+.tc-breakdown-list [data-today] { background:color-mix(in srgb,var(--primary) 10%,transparent); border-radius:6px; }
+.tc-breakdown-list dt small { margin-inline-start:6px; color:var(--primary); font-weight:650; }
+.tc-breakdown-list dd { margin:0; font-variant-numeric:tabular-nums; font-weight:600; }
+@media (prefers-reduced-motion:reduce) { .tc-performance-segment { transition:none; } }
+@container tc-frame (max-width:850px) {
+  .tc-performance-row { --tc-columns:minmax(126px,20%) 46px 90px 88px minmax(0,1fr); gap:0 8px; padding-inline:12px; }
+  [data-current=false] .tc-performance-row { --tc-columns:minmax(126px,23%) 90px 88px minmax(0,1fr); }
+}
+@container tc-frame (max-width:650px) {
+  .tc-performance-row { --tc-columns:minmax(0,1fr) 42px minmax(68px,22%) minmax(62px,23%); min-height:68px; gap:3px 8px; padding-block:6px; }
+  [data-current=false] .tc-performance-row { --tc-columns:minmax(0,1fr) 25% 25%; }
+  .tc-performance-head { min-height:30px; }
+  .tc-performance-head .tc-performance-axis { display:none; }
+  .tc-performance-distribution { grid-column:1 / -1; grid-row:2; }
+  .tc-performance-days { margin-inline-end:0; }
+  .tc-performance-person .tc-member-line { gap:4px; }
+  .tc-performance-person .account-avatar { width:22px !important; height:22px !important; }
+  .tc-performance-person .team-roster-tag { display:none; }
+  .tc-performance-comparison { white-space:normal; line-height:1.2; }
+  .tc-performance-head { font-size:11px; }
+  .tc-performance-row[data-aggregate] { padding-block:8px; }
+}

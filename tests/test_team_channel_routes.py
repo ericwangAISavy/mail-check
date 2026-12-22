@@ -50,6 +50,9 @@ def test_full_team_lifecycle_through_the_gateway(system):
         assert set(usernames) == {'manager1', 'member1'}
         assert all(m['available'] for m in usernames.values())
         assert all(m['applications_total'] == 0 for m in usernames.values())
+        assert all(len(m['history']) == 4 for m in usernames.values())
+        assert all(set(week) == {'week_start', 'daily', 'interviews_total'}
+                   for member in usernames.values() for week in member['history'])
 
         own_detail = member_client.get(f'/api/teams/{team_id}/members/{member_id}/interviews')
         assert own_detail.status_code == 200

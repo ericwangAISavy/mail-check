@@ -22,7 +22,7 @@ beforeEach(()=>{
   vi.mocked(request).mockImplementation(async(url)=>{
     if(url==="/api/interviews/scan")return {running:false,processed:0,total:0,found:0,errors:0} as any
     if(url==="/api/interviews/1")return {event:current,sources:[{id:1,account_id:1,message_pk:100,account_label:"work",account_email:"work@example.test",source_subject:"Interview confirmation",source_sender:"recruiter@acme.test",source_received_at:new Date().toISOString()}]} as any
-    return {events:[current],accounts:[{id:1,label:"work",email:"work@example.test"},{id:2,label:"personal",email:"me@example.test"}],companies:["Acme"],stages:["Technical Interview","Other"],statuses:["Scheduled","Cancelled","Needs review"]} as any
+    return {events:[current],accounts:[{id:1,label:"work",email:"work@example.test",provider:"outlook"},{id:2,label:"personal",email:"me@example.test",provider:"imap"}],companies:["Acme"],stages:["Technical Interview","Other"],statuses:["Scheduled","Cancelled","Needs review"]} as any
   })
 })
 afterEach(()=>{vi.useRealTimers();cleanup();clients.splice(0).forEach(c=>c.clear());vi.clearAllMocks()})
@@ -35,10 +35,28 @@ it("renders real records in the work week with date navigation",async()=>{
   fireEvent.click(screen.getByRole("button",{name:"Next calendar period"}));expect(document.querySelector('.calendar-day')!.getAttribute('aria-label')).not.toBe(day)
   fireEvent.click(screen.getByRole("button",{name:"Today"}));expect(document.querySelector('.calendar-day')!.getAttribute('aria-label')).toBe(day)
 })
-it("keeps only Check now beside the calendar date row",async()=>{
+it("puts New event and Check now on the calendar toolbar",async()=>{
   mount();await screen.findByRole("button",{name:"Check now"})
   for(const name of ["Month","Week","Day","Work week","Split view","Print","Refresh"])expect(screen.queryByRole("button",{name})).toBeNull()
   expect(screen.getByRole("button",{name:"Check now"}).closest(".outlook-date-bar")).not.toBeNull()
+  expect(screen.getByRole("button",{name:"New event"}).closest(".outlook-date-bar")).not.toBeNull()
+})
+it("creates an Outlook event with invitations and shows the scheduled day", async () => {
+  vi.mocked(api.post).mockResolvedValueOnce({ id: 12, start_at: "2026-10-16T15:00:00Z", invited: 1 })
+  mount()
+  fireEvent.click(await screen.findByRole("button", { name: "New event" }))
+  const dialog = within(screen.getByRole("dialog", { name: "New event" }))
+  expect(dialog.getByLabelText("Calendar")).toHaveProperty("value", "1")
+  expect(dialog.queryByRole("option", { name: /personal/ })).toBeNull()
+  fireEvent.change(dialog.getByLabelText("Title"), { target: { value: "Project interview" } })
+  fireEvent.change(dialog.getByLabelText("Invite attendees"), { target: { value: "recruiter@example.test" } })
+  fireEvent.click(dialog.getByRole("button", { name: "Send invitations" }))
+  await screen.findByText("Event saved and invitations sent.")
+  expect(api.post).toHaveBeenCalledWith("/api/interviews/events", expect.objectContaining({
+    account_id: 1, title: "Project interview", attendees: ["recruiter@example.test"], operation: expect.any(String),
+  }))
+  expect(screen.queryByRole("dialog", { name: "New event" })).toBeNull()
+  await waitFor(() => expect(screen.getByLabelText("Calendar view")).toHaveProperty("value", "day"))
 })
 it("opens event details and persists only fields explicitly corrected",async()=>{
   mount();await screen.findByRole("button",{name:"Check now"})

@@ -57,6 +57,8 @@
 :root body .app-frame .bm-page .payment-table thead th.payment-today { box-shadow:inset 0 2px 0 var(--primary); color:var(--primary); }
 :root body .app-frame .bm-page .payment-table .payment-checked-count { color:var(--foreground); font-weight:600; }
 :root body .app-frame .bm-page .payment-table .payment-reply-count { color:var(--muted-foreground); font-weight:400; }
+/* Admins read the confirmed total first, so it's the bold figure; the checked count (bold
+   for bidders, since that's what they're paid on) steps back to muted here. */
 :root body .app-frame .bm-page .payment-future { color:color-mix(in srgb,var(--muted-foreground) 70%,transparent); }
 
 /* ── Confirmation analytics ── */

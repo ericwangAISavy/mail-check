@@ -1,73 +1,73 @@
 import { lazy, Suspense, useMemo } from "react"
 import { Link, useSearchParams } from "react-router-dom"
 import { useQuery } from "@tanstack/react-query"
-import { AlertTriangle, ArrowDownRight, ArrowRight, ArrowUpRight, CalendarDays, CheckCircle2, FileText, Layers, LoaderCircle, Minus, RefreshCw, RotateCcw, TrendingUp, Users, Wallet } from "lucide-react"
+import { ArrowDownRight, ArrowRight, ArrowUpRight, Layers, LoaderCircle, Minus, RefreshCw, RotateCcw, TrendingUp, Users } from "lucide-react"
 import { api } from "@/lib/api"
 import type { Bootstrap } from "@/lib/types"
 import { Button } from "@/components/ui/button"
+import { CountUp } from "@/components/count-up"
 import { EmptyState, Loading, useToast } from "@/components/common"
 import { usePageState } from "@/lib/page-state"
 import type { Series } from "@/components/dashboard-charts"
 import {
-  accountAliases, average, changeText, count, dayLabel, money, percent, rangeLabel,
-  type BidderPoint, type Bucket, type Change, type DashboardMetrics, type Grain, type ProfileMetric, type TrendPoint,
+  accountAliases, average, count, dayLabel, money, percent, rangeLabel, signed,
+  type BidderPoint, type Bucket, type Change, type DashboardMetrics, type Grain, type ProfileMetric,
 } from "@/lib/dashboard-metrics"
 
 const TrendChart = lazy(() => import("@/components/dashboard-charts").then(module => ({ default: module.TrendChart })))
-const DailyStrips = lazy(() => import("@/components/dashboard-charts").then(module => ({ default: module.DailyStrips })))
 /** Daily preset views show at most this many past days, so each day stays readable. */
 const DAILY_DAYS = 28
 const RANGES = [4, 8, 12]
 const DEFAULT_WEEKS = 8
 const bidderColor = (index: number) => `var(--activity-color-${index % 7})`
 
-function Sparkline({ points, tone }: { points: TrendPoint[]; tone: string }) {
-  const width = 220, height = 64, max = Math.max(1, ...points.map(p => p.value ?? 0))
-  const xy = points.map((p, i): [number, number] | null => p.value == null ? null : [4 + (i / Math.max(1, points.length - 1)) * (width - 8), height - 6 - (p.value / max) * (height - 14)]).filter((p): p is [number, number] => p !== null)
-  if (xy.length < 2) return <span />
-  // Horizontal control points keep each curve segment between its two values.
-  const path = (list: [number, number][]) => list.map(([x, y], i) => { if (!i) return `M${x},${y}`; const [px, py] = list[i - 1], mid = (px + x) / 2; return `C${mid},${py} ${mid},${y} ${x},${y}` }).join("")
-  const dashed = points[points.length - 1].partial && points[points.length - 1].value != null
-  const solid = dashed ? xy.slice(0, -1) : xy
-  const [lx, ly] = xy[xy.length - 1]
-  return <svg className={`od-spark ${tone}`} viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img" aria-label={`Weekly totals: ${points.map(p => `${dayLabel(p.week)} ${p.value ?? "no records"}`).join(", ")}`}>
-    <path className="od-spark-fill" d={`${path(xy)}L${lx},${height}L${xy[0][0]},${height}Z`} />
-    <path className="od-spark-line" d={path(solid)} />
-    {dashed && <path className="od-spark-line is-dashed" d={path(xy.slice(-2))} />}
-    <circle cx={lx} cy={ly} r={3} />
-  </svg>
-}
-
-function Delta({ change, versus }: { change: Change; versus: string }) {
-  const text = changeText(change)
-  if (!text) return <span className="od-delta is-none">No comparable history</span>
-  const direction = change!.absolute > 0 ? "up" : change!.absolute < 0 ? "down" : "flat"
+/** Direction-colored percent change, no filled badge — just an arrow and a number, so the
+ * compact metric strip stays a single calm line instead of a row of colored pills. */
+function MetricDelta({ change }: { change: Change }) {
+  if (!change || change.percent == null) return <span className="od-metric-delta is-none">No comparable history</span>
+  const direction = change.absolute > 0 ? "up" : change.absolute < 0 ? "down" : "flat"
   const Icon = direction === "up" ? ArrowUpRight : direction === "down" ? ArrowDownRight : Minus
-  return <><span className={`od-delta is-${direction}`}><Icon size={13} aria-hidden="true" />{text}</span><span className="od-versus">{versus}</span></>
+  return <span className={`od-metric-delta is-${direction}`}><Icon size={14} aria-hidden="true" />{signed(change.percent)}%</span>
 }
 
-function WeeklySummary({ data }: { data: DashboardMetrics }) {
-  const { applications: apps, interviews: meetings, week_start, week_end } = data.summaries
+/** One borderless, single-line-per-metric strip standing in for three separate cards: just
+ * the headline number, its change, and where to go for more — the rest (last week's exact
+ * total, the rolling average, the full payment breakdown) is one hover or one click away,
+ * so the vertical space it used to take goes back to the analytics panel below. */
+function MetricStrip({ data }: { data: DashboardMetrics }) {
+  const { applications: apps, interviews: meetings } = data.summaries
+  const pay = data.payments
   const averageText = (value: number | null, weeks: number) => value == null ? "Weekly average N/A" : `${weeks}-week average ${average(value)}`
-  return <div className="od-summaries">
-    <section className="od-card od-summary" aria-labelledby="od-apps-title">
-      <span className="od-icon is-apps" aria-hidden="true"><FileText size={20} /></span>
-      <div className="od-summary-body">
-        <h2 id="od-apps-title">Applications this week<small>Week to date · {rangeLabel(week_start, week_end)}</small></h2>
-        <p className="od-figure"><strong>{count(apps.current)}</strong><Delta change={apps.change} versus={`vs ${count(apps.previous_comparable)} by this time last week`} /></p>
-        <p className="od-context"><span>Last week {count(apps.previous_full)}</span><span>{averageText(apps.average, apps.average_weeks)}</span></p>
-      </div>
-      <Sparkline points={apps.trend} tone="is-apps" />
-    </section>
-    <section className="od-card od-summary" aria-labelledby="od-meet-title">
-      <span className="od-icon is-meet" aria-hidden="true"><CalendarDays size={20} /></span>
-      <div className="od-summary-body">
-        <h2 id="od-meet-title">Interviews this week<small>Calendar events, Mon–Sun, including upcoming</small></h2>
-        <p className="od-figure"><strong>{count(meetings.scheduled)}</strong><Delta change={meetings.change} versus="vs last week’s full schedule" /></p>
-        <p className="od-context"><span title={meetings.previous_so_far == null ? undefined : `${count(meetings.previous_so_far)} had started by this time last week`}>{count(meetings.so_far)} started so far</span><span>Last week {count(meetings.previous_full)}</span><span>{averageText(meetings.average, meetings.average_weeks)}</span></p>
-      </div>
-      <Sparkline points={meetings.trend} tone="is-meet" />
-    </section>
+  const appsDetail = `Last week ${count(apps.previous_full)} · ${averageText(apps.average, apps.average_weeks)}`
+  const meetDetail = `${count(meetings.so_far)} started so far · Last week ${count(meetings.previous_full)} · ${averageText(meetings.average, meetings.average_weeks)}`
+  const payDetail = [`Gross ${money(pay.gross_cents, pay.currency)}`, `Deductions ${money(pay.deductions_cents, pay.currency)}`, `Recorded ${money(pay.recorded_cents, pay.currency)}`,
+    ...(pay.outstanding_cents != null ? [`Outstanding ${money(pay.outstanding_cents, pay.currency)}`] : []),
+    ...(pay.missing_rates.length > 0 ? [`Missing pay rate: ${pay.missing_rates.join(", ")}`] : [])].join(" · ")
+  return <div className="od-metric-strip" aria-label="This week at a glance">
+    <div className="od-metric" title={appsDetail}>
+      <span className="od-metric-label">Applications this week</span>
+      <span className="od-metric-row">
+        <strong>{apps.current == null ? "N/A" : <CountUp value={apps.current} />}</strong>
+        <MetricDelta change={apps.change} />
+        <span className="od-metric-versus">vs same time last week</span>
+      </span>
+    </div>
+    <div className="od-metric" title={meetDetail}>
+      <span className="od-metric-label">Interviews this week</span>
+      <span className="od-metric-row">
+        <strong>{meetings.scheduled == null ? "N/A" : <CountUp value={meetings.scheduled} />}</strong>
+        <MetricDelta change={meetings.change} />
+        <span className="od-metric-versus">vs last week’s full schedule</span>
+      </span>
+    </div>
+    <div className="od-metric" title={payDetail}>
+      <span className="od-metric-label">Net payable this week</span>
+      <span className="od-metric-row">
+        <strong>{money(pay.net_payable_cents, pay.currency)}</strong>
+        <Link className="od-link" to="/payments">Breakdown<ArrowRight size={12} aria-hidden="true" /></Link>
+      </span>
+      <span className="od-metric-sub">{rangeLabel(pay.week_start, pay.week_end)}</span>
+    </div>
   </div>
 }
 
@@ -77,14 +77,14 @@ type WorkloadKey = "new" | "checked" | "backlog" | "expired"
 const TABS: [Tab, string, typeof TrendingUp][] = [["profiles", "Profile quality", TrendingUp], ["bidders", "Bidder productivity", Users], ["workload", "Workload", Layers]]
 const PROFILE_METRICS: [ProfileMetric, string, string, string][] = [
   ["interviews", "Interviews", "interview performance", "Calendar interview events by profile, by when they take place"],
-  ["applications", "Applications", "applications", "Unique confirmed applications by profile"],
+  ["applications", "Applications", "applications", "Deduplicated email confirmations and screenshot approvals by account"],
   ["rejections", "Rejections", "rejections", "Unique rejections by profile, by when the email arrived"],
-  ["interview_rate", "Interview conversion", "Application to interview conversion", "Share of each period’s applications that reached an interview"],
-  ["rejection_rate", "Rejection rate", "Application rejection rate", "Share of each period’s applications that were rejected"],
+  ["interview_rate", "Interview conversion", "Application to interview conversion", "Share of eligible email-confirmed applications that reached an interview"],
+  ["rejection_rate", "Rejection rate", "Application rejection rate", "Share of eligible email-confirmed applications that were rejected"],
 ]
 const BIDDER_METRICS: [BidderMetric, string, string, string][] = [
   ["completion_rate", "Completion rate", "Bidder completion rate", "Completed ÷ available links (opening backlog plus newly available, each counted once)"],
-  ["checked", "Checked", "Checked applications", "Credited applications, counted the same way as Bidder management"],
+  ["checked", "Checked", "Checked applications", "Completed sourcing links by bidder"],
   ["expired", "Expired", "Expired links", "Available links that reached the 7-day limit unchecked"],
   ["remaining", "Remaining", "Remaining workload", "Links still open at the end of each period"],
   ["available", "Available", "Available workload", "Opening backlog plus newly available links"],
@@ -105,8 +105,6 @@ function Workspace({ data }: { data: DashboardMetrics }) {
   const [showBacklog, setShowBacklog] = usePageState("dashboard", "backlog", false)
   const [showExpired, setShowExpired] = usePageState("dashboard", "expired", false)
   const [showData, setShowData] = usePageState("dashboard", "data", false)
-  const [view, setView] = usePageState<"individual" | "total">("dashboard", "view", "total", v => v === "individual" || v === "total")
-  const combined = view === "total"
   const [profilePick, setProfilePick] = usePageState("dashboard", "profile-pick", "")
   const [bidderPick, setBidderPick] = usePageState("dashboard", "bidder-pick", "")
   const visible: Record<WorkloadKey, [boolean, (v: boolean) => void]> = { new: [showNew, setShowNew], checked: [showChecked, setShowChecked], backlog: [showBacklog, setShowBacklog], expired: [showExpired, setShowExpired] }
@@ -116,17 +114,15 @@ function Workspace({ data }: { data: DashboardMetrics }) {
   const rateMetric = profileMetric === "interview_rate" || profileMetric === "rejection_rate" ? profileMetric : null
   const unavailable = tab === "profiles" && rateMetric && !profiles.rates[rateMetric].available ? profiles.rates[rateMetric].reason : null
 
-  let title: string, subtitle: string, series: Series[], percentage = false, buckets: Bucket[] = work.buckets, note: ((i: number) => string | null) | undefined
+  let title: string, subtitle: string, series: Series[], percentage = false, stacked = false, buckets: Bucket[] = work.buckets, note: ((i: number) => string | null) | undefined
   if (tab === "profiles") {
     const meta = PROFILE_METRICS.find(m => m[0] === profileMetric)!
-    title = rateMetric ? meta[2] : `${grain === "daily" ? "Daily" : "Weekly"} ${meta[2]}`; subtitle = meta[3]; percentage = !!rateMetric; buckets = grain === "daily" ? profiles.days : profiles.weeks
+    title = rateMetric ? meta[2] : `${grain === "daily" ? "Daily" : "Weekly"} ${meta[2]}`; subtitle = meta[3]; percentage = !!rateMetric; stacked = !rateMetric; buckets = grain === "daily" ? profiles.days : profiles.weeks
     const values = (raw: (number | null | { value: number; hits: number; base: number })[]) => ({
       values: raw.map(v => v == null ? null : typeof v === "number" ? v : v.value),
       details: raw.map(v => v && typeof v === "object" ? `${v.hits.toLocaleString()} of ${v.base.toLocaleString()} applications` : null),
     })
-    if (combined) subtitle = `${subtitle.replace(" by profile", "")} · all profiles combined`
-    series = combined ? [{ key: "total", name: "Total", full: "All profiles", color: "var(--primary)", ...values(profiles.total[grain === "daily" ? "daily" : "points"][profileMetric]) }]
-      : profiles.series.map((p, index) => {
+    series = profiles.series.map((p, index) => {
       // Accounts that share a calendar colour keep its hue; repeats are shaded so lines stay distinct.
       const repeat = profiles.series.slice(0, index).some(other => other.color === p.color)
       return { key: `p${p.id}`, name: aliases[p.id], full: p.label, color: repeat ? "color-mix(in srgb,var(--calendar-accent) 45%,var(--foreground))" : "var(--calendar-accent)", className: `account-color-${p.color}`,
@@ -142,14 +138,12 @@ function Workspace({ data }: { data: DashboardMetrics }) {
     }
   } else if (tab === "bidders") {
     const meta = BIDDER_METRICS.find(m => m[0] === bidderMetric)!
-    title = meta[2]; subtitle = meta[3]; percentage = bidderMetric === "completion_rate"
+    title = meta[2]; subtitle = meta[3]; percentage = bidderMetric === "completion_rate"; stacked = !percentage
     const values = (points: BidderPoint[]) => ({
       values: points.map(p => p == null ? null : p[bidderMetric]),
       details: points.map(p => p && percentage && p.available ? `${p.completed.toLocaleString()} of ${p.available.toLocaleString()} available links` : null),
     })
-    if (combined) subtitle = `${subtitle} · all bidders combined`
-    series = combined ? [{ key: "total", name: "Total", full: "All bidders", color: "var(--primary)", ...values(work.total) }]
-      : work.series.map((b, index) => ({ key: `b${b.id}`, name: b.name, full: b.name, color: bidderColor(index), ...values(b.points) }))
+    series = work.series.map((b, index) => ({ key: `b${b.id}`, name: b.name, full: b.name, color: bidderColor(index), ...values(b.points) }))
   } else {
     title = "Workload supply and output"; subtitle = "New links added against checked applications; backlog is what remains open at each period’s end"
     series = WORKLOAD.filter(([key]) => visible[key][0]).map(([key, name, color]) => ({ key, name, full: name, color, values: work.workload.map(p => p[key]) }))
@@ -169,16 +163,14 @@ function Workspace({ data }: { data: DashboardMetrics }) {
     series = series.map(s => ({ ...s, values: index.map(i => s.values[i]), details: s.details && index.map(i => s.details![i]) }))
     noteAt = original && (i => original(index[i]))
   }
-  const strips = grain === "daily" && tab !== "workload" && !percentage && !combined
-  // Individual view: everyone, or only the chosen profile or bidder. A choice that is no
-  // longer in scope falls back to everyone. Colors are assigned before narrowing.
-  const columns = tab !== "workload" && combined
-  const choosing = tab !== "workload" && !combined
-  const everyone = choosing ? series : []
+  // Profiles and bidders always chart every contributor as bars (stacked when the metric is
+  // additive, grouped when it's a rate); only Workload keeps the line/spline view.
+  const columns = tab !== "workload"
+  const choosing = tab !== "workload"
   const [pick, setPick] = tab === "bidders" ? [bidderPick, setBidderPick] : [profilePick, setProfilePick]
-  const chosen = everyone.find(s => s.key === pick)
-  if (chosen) { series = [chosen]; subtitle = `${subtitle.replace(" by profile", "")} · ${chosen.full} only` }
+  const chosen = choosing ? series.find(s => s.key === pick) : undefined
   const noun = tab === "bidders" ? "bidders" : "profiles"
+  if (chosen) { series = [chosen]; subtitle = `${subtitle.replace(" by profile", "")} · ${chosen.full} only` }
   const since = data.bidders.history_since
   const history = tab !== "profiles" && since && since > data.range.start ? ` Sourcing history starts ${dayLabel(since)}; earlier periods are blank.` : ""
 
@@ -192,8 +184,7 @@ function Workspace({ data }: { data: DashboardMetrics }) {
         setTab(next); document.getElementById(`od-tab-${next}`)?.focus()
       }}><Icon size={16} aria-hidden="true" />{text}</button>)}</div>
       <div className="od-view-tools">
-        {tab !== "workload" && <Segment label="Breakdown" value={view} onChange={setView} options={[{ key: "individual", text: "Individual" }, { key: "total", text: "Total" }]} />}
-        {choosing && <span className="od-select od-pick"><select aria-label={tab === "bidders" ? "Choose bidder" : "Choose profile"} value={chosen ? chosen.key : ""} onChange={e => setPick(e.target.value)}><option value="">All {noun}</option>{everyone.map(s => <option key={s.key} value={s.key}>{s.full}</option>)}</select></span>}
+        {choosing && <span className="od-select od-pick"><select aria-label={tab === "bidders" ? "Choose bidder" : "Choose profile"} value={chosen ? chosen.key : ""} onChange={e => setPick(e.target.value)}><option value="">All {noun}</option>{series.map(s => <option key={s.key} value={s.key}>{s.full}</option>)}</select></span>}
         <Segment label="Aggregation" value={grain} onChange={setGrain} options={[{ key: "daily", text: "Daily" }, { key: "weekly", text: "Weekly" }]} />
         <Button variant="ghost" size="sm" aria-expanded={showData} onClick={() => setShowData(value => !value)}>{showData ? "Hide data" : "View data"}</Button>
       </div>
@@ -209,33 +200,12 @@ function Workspace({ data }: { data: DashboardMetrics }) {
       </header>
       <div className="od-plot">
         {unavailable ? <div className="od-unavailable" role="status"><strong>N/A — not reliable enough to chart</strong><p>{unavailable}</p></div>
-          : strips ? <Suspense fallback={<Loading label="Loading chart…" />}><DailyStrips label={title} buckets={buckets} series={series} note={noteAt} /></Suspense>
-          : <Suspense fallback={<Loading label="Loading chart…" />}><TrendChart key={`${tab}-${grain}-${view}-${chosen?.key ?? ""}`} columns={columns} picked={!!chosen} onPick={choosing ? key => setPick(chosen ? "" : key) : undefined} label={title} buckets={buckets} series={series} grain={grain} format={format} percentage={percentage} note={noteAt} /></Suspense>}
+          : <Suspense fallback={<Loading label="Loading chart…" />}><TrendChart key={`${tab}-${grain}-${chosen?.key ?? ""}`} columns={columns} stacked={stacked} label={title} buckets={buckets} series={series} grain={grain} format={format} percentage={percentage} note={noteAt} /></Suspense>}
       </div>
-      {!unavailable && <p className="od-chart-note"><i className={columns || strips ? "od-partial-bar" : undefined} aria-hidden="true" />{trimmed ? `Last ${DAILY_DAYS / 7} weeks shown; use Weekly for longer. ` : ""}{columns ? "Striped bars" : strips ? "Faded bars" : "Dashed"}: {grain === "weekly" ? "current week, still in progress" : tab === "profiles" && profileMetric === "interviews" ? "today and scheduled days ahead" : "today, still in progress"}.{choosing && !strips ? chosen ? " Select the name again to show everyone." : " Select a line’s name to show only that one." : ""}{history}</p>}
+      {!unavailable && <p className="od-chart-note"><i className={columns ? "od-partial-bar" : undefined} aria-hidden="true" />{trimmed ? `Last ${DAILY_DAYS / 7} weeks shown; use Weekly for longer. ` : ""}{columns ? "Striped bars" : "Dashed"}: {grain === "weekly" ? "current week, still in progress" : tab === "profiles" && profileMetric === "interviews" ? "today and scheduled days ahead" : "today, still in progress"}.{history}</p>}
       {showData && !unavailable && <div className="od-data"><table aria-label={`${title} data`}><thead><tr><th scope="col">{grain === "weekly" ? "Week of" : "Day"}</th>{series.map(s => <th scope="col" key={s.key} title={s.full}>{s.name}</th>)}</tr></thead>
         <tbody>{buckets.map((bucket, i) => <tr key={bucket.start}><th scope="row">{dayLabel(bucket.start)}{bucket.partial ? " (in progress)" : ""}</th>{series.map(s => <td key={s.key} title={s.details?.[i] || undefined}>{s.values[i] == null ? "—" : format(s.values[i] as number)}</td>)}</tr>)}</tbody></table></div>}
     </div>
-  </section>
-}
-
-function Payments({ data }: { data: DashboardMetrics["payments"] }) {
-  const items: [string, number][] = [["Gross", data.gross_cents], ["Deductions", data.deductions_cents], ["Net payable", data.net_payable_cents], ["Recorded", data.recorded_cents]]
-  if (data.outstanding_cents != null) items.push(["Outstanding", data.outstanding_cents])
-  return <section className="od-card od-strip" aria-labelledby="od-pay-title">
-    <span className="od-icon is-pay" aria-hidden="true"><Wallet size={18} /></span>
-    <div className="od-strip-title"><h2 id="od-pay-title">Payments</h2><p>Week {rangeLabel(data.week_start, data.week_end)}</p>
-      <Link className="od-link" to="/payments">View breakdown<ArrowRight size={13} aria-hidden="true" /></Link></div>
-    <dl>{items.map(([label, cents]) => <div key={label} className={label === "Net payable" ? "is-lead" : undefined}><dt>{label}</dt><dd>{money(cents, data.currency)}</dd></div>)}</dl>
-    {data.missing_rates.length > 0 && <p className="od-strip-note">Missing pay rate: {data.missing_rates.join(", ")}</p>}
-  </section>
-}
-
-function Attention({ items }: { items: DashboardMetrics["attention"] }) {
-  return <section className="od-card od-strip" aria-labelledby="od-attention-title">
-    <span className={`od-icon ${items.length ? "is-warn" : "is-clear"}`} aria-hidden="true">{items.length ? <AlertTriangle size={18} /> : <CheckCircle2 size={18} />}</span>
-    <div className="od-strip-title"><h2 id="od-attention-title">Needs attention</h2>{!items.length && <p role="status">Nothing needs attention.</p>}</div>
-    {items.length > 0 && <ul>{items.map(item => <li key={item.id}><Link to={item.href} title={item.detail} className={`is-${item.severity}`}><strong>{item.count.toLocaleString()}</strong><span>{item.label}</span></Link></li>)}</ul>}
   </section>
 }
 
@@ -287,9 +257,8 @@ export default function DashboardPage({ readOnly = false }: { bootstrap?: Bootst
     </header>
     {query.error && data && <p role="alert" className="inline-error">Could not update this view: {query.error.message}. Showing the last loaded results.</p>}
     {incomplete ? <p className="od-empty">Choose a start and end date.</p> : !data ? <Loading label="Calculating dashboard metrics…" /> : <>
-      <WeeklySummary data={data} />
+      <MetricStrip data={data} />
       <Workspace data={data} />
-      <div className="od-footer-row"><Payments data={data.payments} /><Attention items={data.attention} /></div>
     </>}
   </div>
 }

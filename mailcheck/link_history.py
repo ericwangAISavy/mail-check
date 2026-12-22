@@ -1,10 +1,53 @@
 """Previewed, account-scoped removal of retained sourcing links."""
 import json
+import time
 from collections import Counter
 
+from . import db
 from . import native_sourcing as sheets
 from .sourcing_filters import link_key
 from .sourcing_structure import insert_rows
+
+
+_EXPIRED_LINKS = """FROM native_rows r
+    JOIN native_columns c ON c.tab_id=r.tab_id AND c.kind='link'
+    JOIN native_cells v ON v.row_id=r.id AND v.column_id=c.id
+    WHERE COALESCE(r.link_updated_at,r.created_at)<? AND trim(v.value)!=''"""
+
+
+def expire_links(conn, now=None):
+    """Remove aged sourcing rows and retain only the metadata used by reports."""
+    from . import application_confirmation as confirmation
+    from .sourcing_postings import specification
+
+    stamp = time.time() if now is None else now
+    cutoff = stamp - sheets.LINK_RETENTION_SECONDS
+    tabs = conn.execute("SELECT DISTINCT r.tab_id " + _EXPIRED_LINKS, (cutoff,)).fetchall()
+    deleted = 0
+    for (tab_id,) in tabs:
+        with db.atomic_write(conn):
+            tab = conn.execute('SELECT * FROM native_tabs WHERE id=?', (tab_id,)).fetchone()
+            expired = conn.execute("SELECT r.id,r.work_date,v.value " + _EXPIRED_LINKS + " AND r.tab_id=?",
+                                   (cutoff, tab_id)).fetchall()
+            if not expired:
+                continue
+            checked = {row['id'] for row in expired if confirmation.row_checked(conn, tab_id, row['id'])}
+            conn.executemany('INSERT INTO sourcing_retained_completions VALUES(?,?,?)',
+                             [(row['id'], tab_id, row['work_date']) for row in expired if row['id'] in checked])
+            if checked:
+                for proof in confirmation.approved_checked_applications(conn, tab_id):
+                    if proof['row_id'] in checked:
+                        posting = specification(proof['original_url'])
+                        conn.execute('INSERT INTO browser_retained_approvals VALUES(?,?,?,?)',
+                                     (proof['evidence_id'], proof['row_id'], proof['company'], posting[2].casefold() if posting else None))
+            clear_imported_links(conn, tab, expired)
+            conn.executemany('DELETE FROM native_rows WHERE id=?', [(row['id'],) for row in expired])
+            if not conn.execute('SELECT 1 FROM native_rows WHERE tab_id=?', (tab_id,)).fetchone():
+                insert_rows(conn, tab_id, 1)
+            conn.execute('UPDATE native_tabs SET revision=revision+1,structure_revision=structure_revision+1,updated_at=? WHERE id=?',
+                         (stamp, tab_id))
+            deleted += len(expired)
+    return deleted
 
 
 def require_account(conn, account_id):

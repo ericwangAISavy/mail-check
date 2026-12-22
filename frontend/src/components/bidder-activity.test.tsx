@@ -197,21 +197,39 @@ it('discards cached team graphs as soon as the visibility policy changes',async(
  expect(screen.queryByLabelText('2026-10-12, 10am: 7 matched checked links')).toBeNull()
 })
 
-it('reconciles untimed checks and includes them in the daily chart without inventing receipt times',async()=>{
+it('shows the confirmed application total as the KPI, with the checked count alongside for comparison',async()=>{
  const data:any=payload()
- data.bidders[0].checked_daily=[8];data.bidders[0].without_time_daily=[3]
+ data.bidders[0].checked_daily=[8]
  data.bidders[1].checked_daily=[2]
- data.workday={date:'2026-10-12',start:'2026-10-12T05:00:00Z',end:'2026-10-13T05:00:00Z',confirmations:[{at:'2026-10-12T15:00:00Z',source:'confirmation',counts:{'1':5,'2':2}}],account_confirmations:[],runs:[],account_runs:[],totals:{'1':{checked:8,timed:5,without_time:3},'2':{checked:2,timed:2,without_time:0}}}
+ data.workday={date:'2026-10-12',start:'2026-10-12T05:00:00Z',end:'2026-10-13T05:00:00Z',confirmations:[{at:'2026-10-12T15:00:00Z',source:'confirmation',counts:{'1':5,'2':2}}],account_confirmations:[],runs:[],account_runs:[],totals:{'1':{checked:8,confirmed:5},'2':{checked:2,confirmed:2}}}
  vi.mocked(request).mockResolvedValue(data);mount()
  await screen.findByRole('button',{name:'Alex'})
- expect(document.querySelector('.bm-kpi strong')!.textContent).toBe('10')
- expect(screen.getByRole('status',{name:'Receipt time reconciliation'}).textContent).toContain('7 with receipt time · 3 without')
+ expect(document.querySelector('.bm-kpi strong')!.textContent).toBe('7')
+ expect(screen.getByRole('status',{name:'Checked application comparison'}).textContent).toContain('10 checked applications')
  let points=JSON.parse(screen.getByTestId('chart-points').getAttribute('data-points')!)
  expect(points.at(-1)['1']).toBe(5)
  fireEvent.click(screen.getByRole('button',{name:'Alex'}))
- expect(document.querySelector('.bm-kpi strong')!.textContent).toBe('8')
- expect(screen.getByRole('status',{name:'Receipt time reconciliation'}).textContent).toContain('5 with receipt time · 3 without')
+ expect(document.querySelector('.bm-kpi strong')!.textContent).toBe('5')
+ expect(screen.getByRole('status',{name:'Checked application comparison'}).textContent).toContain('8 checked applications')
  fireEvent.click(screen.getByRole('button',{name:'By day'}))
  points=JSON.parse(screen.getByTestId('chart-points').getAttribute('data-points')!)
  expect(points.at(-1)['1']).toBe(8)
+})
+
+it("uses workload counts for the day and week and includes checks without a recorded time", async () => {
+  const data = payload()
+  const bidders = data.bidders.map((bidder, index) => ({...bidder, workload_checked_daily:[index === 0 ? 8 : 3]}))
+  const points = [{at:"2026-10-12T15:00:00Z", source:"Checked applications", counts:{"1":6,"2":3}}]
+  vi.mocked(request).mockResolvedValue({...data, bidders, workday:{date:"2026-10-12", start:"2026-10-12T05:00:00Z", end:"2026-10-13T05:00:00Z",
+    confirmations:[], account_confirmations:[], runs:[], account_runs:[],
+    checked_intervals:points, workload_totals:{"1":8,"2":3}, untimed_checks:{"1":2,"2":0}}})
+  mount()
+  await screen.findByText("Verified links", {exact:true})
+  const plotted = () => JSON.parse(screen.getByTestId("chart-points").getAttribute("data-points")!)
+  expect(plotted().map((point:{total:number}) => point.total)).toEqual([2,11])
+  expect(document.querySelector(".bm-kpi strong")?.textContent).toBe("11")
+  fireEvent.click(screen.getByRole("button", {name:"Alex"}))
+  expect(document.querySelector(".bm-kpi strong")?.textContent).toBe("8")
+  fireEvent.click(screen.getByRole("button", {name:"By day"}))
+  expect(plotted().at(-1)["1"]).toBe(8)
 })

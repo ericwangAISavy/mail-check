@@ -93,6 +93,7 @@ def bidder_report(report, viewer_id, policy):
     result['payment_visible'] = policy['payment_visible']
     result['other_work_visible'] = policy['other_work_visible']
     result.pop('unallocated_daily',None)
+    result.pop('unallocated_email_daily',None)
     result.pop('deduction_rule',None)
     result['accounts'] = []
     result['unassigned'] = 0
@@ -105,11 +106,11 @@ def bidder_report(report, viewer_id, policy):
         if not own and not policy['other_work_visible']:
             continue
         row = dict(original)
-        row['daily'] = list(row['checked_daily'])
+        # Keep both application figures available under the same visibility rules.
         row.pop('received_reply_total',None)
         row.pop('override_application_count',None)
         row['payment_visible'] = policy['payment_visible'] and (own or policy['other_work_visible'])
-        row['account_breakdown'] = [dict(a,daily=list(a['checked_daily'])) for a in row['account_breakdown']] if own else []
+        row['account_breakdown'] = [dict(a) for a in row['account_breakdown']] if own else []
         for account in row['account_breakdown']:
             account.pop('received_reply_total',None)
         if row['payment_visible']:
@@ -127,11 +128,12 @@ def bidder_report(report, viewer_id, policy):
             if row['payment']:
                 row['payment'] = {key:row['payment'][key] for key in ('amount_cents','paid_at') if key in row['payment']}
             row['assignments'] = []
+            row.pop('workload_todo', None)
             row.pop('below_minimum_daily',None)
         rows.append(row)
     result['bidders'] = rows
-    result['daily'] = [sum(row['checked_daily'][i] for row in rows) for i in range(7)]
-    result['checked_daily'] = list(result['daily'])
+    result['daily'] = [sum(row['daily'][i] for row in rows) for i in range(7)]
+    result['checked_daily'] = [sum(row['checked_daily'][i] for row in rows) for i in range(7)]
     return result
 
 
@@ -212,11 +214,11 @@ def save_amount(conn,bidder_id,body):
     row=next(b for b in report(conn,start,bidder_id=bidder_id)['bidders'] if b['id']==bidder_id)
     ensure_calculated_amount_unchanged(body, row)
     if row['payment']:raise ValueError('This payment is already recorded; its paid amount remains saved')
-    if row['total']!=body.expected_count:raise ValueError('Counts changed. Refresh and review before saving the amount.')
+    if row['payroll_application_count']!=body.expected_count:raise ValueError('Counts changed. Refresh and review before saving the amount.')
     if body.amount is None:
         conn.execute('DELETE FROM bidder_payment_amounts WHERE bidder_id=? AND week_start=?',(bidder_id,start.isoformat()))
     else:
-        conn.execute('INSERT INTO bidder_payment_amounts VALUES(?,?,?,?) ON CONFLICT(bidder_id,week_start) DO UPDATE SET amount_cents=excluded.amount_cents,application_count=excluded.application_count',(bidder_id,start.isoformat(),int(body.amount*100),row['total']))
+        conn.execute('INSERT INTO bidder_payment_amounts VALUES(?,?,?,?) ON CONFLICT(bidder_id,week_start) DO UPDATE SET amount_cents=excluded.amount_cents,application_count=excluded.application_count',(bidder_id,start.isoformat(),int(body.amount*100),row['payroll_application_count']))
 
 
 class WalletBody(BaseModel):
@@ -274,11 +276,11 @@ def edit_payment(conn,bidder_id,body):
     if start+timedelta(days=6)>=today():raise ValueError('Edit recorded payments after the week has ended')
     current=next(b for b in report(conn,start,bidder_id=bidder_id)['bidders'] if b['id']==bidder_id)
     ensure_calculated_amount_unchanged(body, current)
-    if current['total']!=body.expected_count:raise ValueError('Counts changed. Refresh and review before editing payment.')
+    if current['payroll_application_count']!=body.expected_count:raise ValueError('Counts changed. Refresh and review before editing payment.')
     previous=current['payment']
     if not previous:raise ValueError('No recorded payment exists for this bidder and week')
     if previous['revision']!=body.expected_revision:raise ValueError('This payment was edited elsewhere. Refresh and review before saving.')
-    updated={**previous,'application_count':current['total'],'amount_cents':int(body.amount*100),'note':body.note.strip(),'revision':previous['revision']+1}
+    updated={**previous,'application_count':current['payroll_application_count'],'amount_cents':int(body.amount*100),'note':body.note.strip(),'revision':previous['revision']+1}
     changed=conn.execute('UPDATE bidder_payments SET amount_cents=?,application_count=?,note=?,revision=revision+1 WHERE id=? AND revision=?',(updated['amount_cents'],updated['application_count'],updated['note'],previous['id'],body.expected_revision))
     if changed.rowcount!=1:raise ValueError('This payment changed. Refresh and review before saving.')
     conn.execute('INSERT INTO bidder_payment_edits(payment_id,edited_at,before_json,after_json) VALUES(?,?,?,?)',(previous['id'],datetime.now(timezone.utc).isoformat(),json.dumps(previous),json.dumps(updated)))
@@ -378,10 +380,10 @@ def received_today(conn: sqlite3.Connection) -> int:
 
 
 def checked_today(conn: sqlite3.Connection, *, bidder_id: int | None = None) -> int:
-    """Use the same completed-application aggregation as daily payment totals."""
+    """Use the same Chicago-day checked counts as Weekly Work Progress."""
     from .sourcing_verification import completed_account_counts
     day = today().isoformat()
-    return sum(count for (who, _account, _day), count in completed_account_counts(conn, day, day).items()
+    return sum(count for (who, _account, _day), count in completed_account_counts(conn, day, day, dated_manual_checks=True).items()
                if bidder_id is None or who == bidder_id)
 
 
@@ -399,11 +401,84 @@ def accounting_day_case(column, start, end):
     return "CASE " + " ".join(parts) + " ELSE ? END", params+[end.isoformat()]
 
 
-def report(conn: sqlite3.Connection, week: date | None = None, *, admin: bool = False, bidder_id: int | None = None, read_only: bool = False) -> dict:
+def allocate_shares(total: int, owners: list[int], weights: dict[int, int]) -> dict[int, int]:
+    """Split `total` among `owners`: evenly by `weights`, largest remainders first.
+
+    A single owner takes the whole total regardless of weight. With more than
+    one owner and no weight at all, nothing can be attributed and {} is returned.
+    """
+    if len(owners) == 1:
+        return {owners[0]: total}
+    weight_sum = sum(weights.values())
+    if not weight_sum:
+        return {}
+    shares = {who: total * weights[who] // weight_sum for who in owners}
+    remainder_order = sorted(owners, key=lambda who: (-(total * weights[who] % weight_sum), who))
+    for who in remainder_order[:total - sum(shares.values())]:
+        shares[who] += 1
+    return shares
+
+
+def confirmed_events(conn: sqlite3.Connection, start: date, end: date, bidder_id: int | None = None) -> list[dict]:
+    """Confirmed applications allocated to specific bidders, with real receipt
+    timestamps, for historical email activity series.
+    """
+    # Read-only, like report(..., read_only=True): relies on receipts already
+    # having been synced by an admin payments read elsewhere.
+    dates = [(start + timedelta(days=i)).isoformat() for i in range((end - start).days + 1)]
+    assignments = [dict(row) for row in conn.execute(
+        "SELECT * FROM bidder_assignments WHERE bidder_id IN (SELECT id FROM bidders WHERE removed_at IS NULL)")]
+    owners_by_day = {}
+    for assignment in assignments:
+        who, account_id = assignment["bidder_id"], assignment["account_id"]
+        for day in dates:
+            if assignment["start_date"] <= day and (not assignment["end_date"] or assignment["end_date"] >= day):
+                owners_by_day.setdefault((account_id, day), set()).add(who)
+    from .sourcing_verification import completed_account_counts
+    account_checks = completed_account_counts(conn, dates[0], dates[-1])
+    from .confirmation_counts import groups as confirmation_groups
+    buckets = {}
+    for group in confirmation_groups(conn, start, end):
+        buckets.setdefault((group["account_id"], group["day"]), []).append(group)
+    events = []
+    for (account_id, day), items in buckets.items():
+        owners = sorted(owners_by_day.get((account_id, day), ()))
+        if not owners:
+            continue
+        weights = {who: account_checks.get((who, account_id, day), 0) for who in owners}
+        shares = allocate_shares(len(items), owners, weights)
+        if not shares:
+            continue
+        items = sorted(items, key=lambda group: group["stamp"])
+        # Round-robin by share size so each bidder's events spread across the day
+        # rather than clumping at its start; exact per-event ownership on a shared
+        # account is inherently approximate, same as the aggregate pay allocation.
+        order = sorted(owners, key=lambda who: (-shares.get(who, 0), who))
+        remaining = dict(shares)
+        index = 0
+        while index < len(items) and sum(remaining.values()) > 0:
+            for who in order:
+                if index >= len(items):
+                    break
+                if remaining.get(who, 0) > 0:
+                    events.append({"bidder_id": who, "account_id": account_id,
+                        "confirmed_at": items[index]["stamp"].isoformat(), "activity_at": items[index]["stamp"].isoformat()})
+                    remaining[who] -= 1
+                    index += 1
+    if bidder_id is not None:
+        events = [event for event in events if event["bidder_id"] == bidder_id]
+    events.sort(key=lambda event: event["confirmed_at"])
+    return events
+
+
+def report(conn: sqlite3.Connection, week: date | None = None, *, admin: bool = False, bidder_id: int | None = None,
+           read_only: bool = False, include_workload: bool = False) -> dict:
     current_day = today()
     rule = deduction_rule(conn)
     start = monday(week or current_day)
     end = start + timedelta(days=6)
+    show_todo = include_workload and start <= current_day <= end
+    today_key = current_day.isoformat()
     if not read_only:
         sync_receipts(conn, since=start, until=end)
     dates = [(start + timedelta(days=i)).isoformat() for i in range(7)]
@@ -412,47 +487,76 @@ def report(conn: sqlite3.Connection, week: date | None = None, *, admin: bool = 
     upper = datetime.combine(end + timedelta(days=1), datetime.min.time(), ZONE).astimezone(timezone.utc).isoformat()
     from .confirmation_counts import counts as confirmation_counts
     counts=confirmation_counts(conn,start,end)
+    unique_emails = confirmation_counts(conn, start, end, across_days=True)
     assignments = [dict(row) for row in conn.execute("SELECT * FROM bidder_assignments WHERE bidder_id IN (SELECT id FROM bidders WHERE removed_at IS NULL) ORDER BY start_date,id")]
     payments = {r["bidder_id"]: dict(r) for r in conn.execute("SELECT * FROM bidder_payments WHERE week_start=? AND (? IS NULL OR bidder_id=?)", (start.isoformat(),bidder_id,bidder_id))}
-    from .sourcing_verification import completed_account_counts
+    from .sourcing_verification import completed_account_counts, verified_link_counts
     account_checks = completed_account_counts(conn, start.isoformat(), end.isoformat())
+    email_checks, verified_checks = verified_link_counts(conn, start, end)
+    chart_checks = completed_account_counts(conn, start.isoformat(), end.isoformat(),
+                                            dated_manual_checks=True) if include_workload else account_checks
     checked = {}
     checked_accounts = {}
     for (who, account_id, day), count in account_checks.items():
         checked[who, day] = checked.get((who, day), 0) + count
         if count and day in dates:
             checked_accounts.setdefault(who, set()).add(account_id)
+    chart_daily = {}
+    if include_workload:
+        for (who, account_id, day), count in chart_checks.items():
+            chart_daily[who, day] = chart_daily.get((who, day), 0) + count
+            if count:
+                checked_accounts.setdefault(who, set()).add(account_id)
     assigned_by_bidder, active_accounts, assignment_labels, owners_by_day = {}, {}, {}, {}
+    current_accounts = {}
     for assignment in assignments:
         who, account_id = assignment["bidder_id"], assignment["account_id"]
         assigned_by_bidder.setdefault(who, []).append(assignment)
         assignment_labels.setdefault(who, {})[account_id] = assignment["account_label"]
+        if show_todo and assignment["start_date"] <= today_key <= (assignment["end_date"] or "9999-12-31"):
+            current_accounts.setdefault(who, set()).add(account_id)
         for day in dates:
             if assignment["start_date"] <= day and (not assignment["end_date"] or assignment["end_date"] >= day):
                 owners_by_day.setdefault((account_id, day), set()).add(who)
                 active_accounts.setdefault(who, set()).add(account_id)
+    workload_by_account = {}
+    if current_accounts:
+        from .native_sourcing import workload
+        sheets = {
+            (row["bidder_id"], row["account_id"]): row["id"]
+            for row in conn.execute("""SELECT t.id,b.bidder_id,t.account_id FROM native_tabs t
+                JOIN native_books b ON b.id=t.book_id WHERE t.archived=0 AND (? IS NULL OR b.bidder_id=?)""",
+                (bidder_id, bidder_id))
+            if row["account_id"] in current_accounts.get(row["bidder_id"], ())
+        }
+        counts_by_sheet = workload(conn, list(sheets.values()))
+        workload_by_account = {key: counts_by_sheet[tab]["todo"] for key, tab in sheets.items()}
     overrides = {row["bidder_id"]: row for row in conn.execute(
         "SELECT bidder_id,amount_cents,application_count FROM bidder_payment_amounts WHERE week_start=?",
         (start.isoformat(),))}
     allocations = {}
     account_allocations = {}
+    email_allocations = {}
     unallocated = {day: 0 for day in dates}
+    unallocated_email = dict(unallocated)
+    for (account_id, day), total in unique_emails.items():
+        owners = sorted(owners_by_day.get((account_id, day), ()))
+        if not owners:
+            continue
+        email_weights = {who: email_checks.get((who, account_id, day), 0) for who in owners}
+        email_shares = allocate_shares(total, owners, email_weights)
+        for who, count in email_shares.items():
+            email_allocations[who, account_id, day] = count
+        if not email_shares:
+            unallocated_email[day] += total
     for (account_id, day), total in counts.items():
         owners = sorted(owners_by_day.get((account_id, day), ()))
-        if len(owners) == 1:
-            shares = {owners[0]: total}
-        elif len(owners) > 1:
-            weights = {who: account_checks.get((who, account_id, day), 0) for who in owners}
-            weight_sum = sum(weights.values())
-            if not weight_sum:
-                unallocated[day] += total
-                continue
-            # Largest remainders preserve the account total with integer shares.
-            shares = {who: total * weights[who] // weight_sum for who in owners}
-            remainder_order = sorted(owners, key=lambda who: (-(total * weights[who] % weight_sum), who))
-            for who in remainder_order[:total - sum(shares.values())]:
-                shares[who] += 1
-        else:
+        if not owners:
+            continue
+        weights = {who: account_checks.get((who, account_id, day), 0) for who in owners}
+        shares = allocate_shares(total, owners, weights)
+        if not shares:
+            unallocated[day] += total
             continue
         for who, count in shares.items():
             account_allocations[who, account_id, day] = count
@@ -461,27 +565,35 @@ def report(conn: sqlite3.Connection, week: date | None = None, *, admin: bool = 
     bidders = []
     for row in conn.execute("SELECT * FROM bidders WHERE removed_at IS NULL AND (? IS NULL OR id=?) ORDER BY name", (bidder_id,bidder_id)):
         assigned = assigned_by_bidder.get(row["id"], [])
-        # Retain daily reply allocations for reference; only checked rows drive pay.
         daily = [allocations.get((row["id"], day), 0) for day in dates]
         checked_daily = [checked.get((row["id"], day), 0) for day in dates]
-        total = sum(checked_daily)
-        account_ids = active_accounts.get(row["id"], set()) | checked_accounts.get(row["id"], set())
+        total = sum(daily)
+        account_ids = active_accounts.get(row["id"], set()) | checked_accounts.get(row["id"], set()) | {
+            account_id for who, account_id, _ in verified_checks if who == row['id']}
         labels = assignment_labels.get(row["id"], {})
         breakdown = []
+        current = current_accounts.get(row["id"], ())
+        remaining = [workload_by_account.get((row["id"], account_id)) for account_id in current]
         for account_id in sorted(account_ids, key=lambda identity: (account_labels.get(identity, labels.get(identity, "")).casefold(), identity or 0)):
             account_daily = [account_allocations.get((row["id"], account_id, day), 0) for day in dates]
             breakdown.append({"account_id": account_id,
                 "account_label": account_labels.get(account_id, labels.get(account_id, "Removed account")),
                 "daily": account_daily,
+                "verified_daily": [verified_checks.get((row['id'], account_id, day), 0) for day in dates],
+                "allocated_email_daily": [email_allocations.get((row['id'], account_id, day), 0) for day in dates],
                 "checked_daily": [account_checks.get((row["id"], account_id, day), 0) for day in dates],
-                "total": sum(account_checks.get((row["id"], account_id, day), 0) for day in dates),
+                **({"workload_checked_daily": [chart_checks.get((row["id"], account_id, day), 0) for day in dates]} if include_workload else {}),
+                **({"workload_todo": workload_by_account.get((row["id"], account_id))} if show_todo else {}),
+                "total": sum(account_daily),
                 "received_reply_total": sum(account_daily)})
         override=overrides.get(row['id'])
-        gross = calculate_amount(row['pay_per_bid'],total,row['adjustment_percent'])
+        verified_daily = [sum(account['verified_daily'][i] for account in breakdown) for i in range(7)]
+        payroll_count = sum(verified_daily)
+        gross = calculate_amount(row['pay_per_bid'],payroll_count,row['adjustment_percent'])
         below_minimum = [bool(rule['minimum_daily'] > 0
             and date.fromisoformat(day) < current_day
             and date.fromisoformat(day).weekday() < 5
-            and checked_daily[i] < rule['minimum_daily']
+            and verified_daily[i] < rule['minimum_daily']
             and not (row['disabled_at'] and day >= row['disabled_at'])
             and any(a['start_date'] <= day and (not a['end_date'] or a['end_date'] >= day) for a in assigned))
             for i, day in enumerate(dates)]
@@ -501,7 +613,12 @@ def report(conn: sqlite3.Connection, week: date | None = None, *, admin: bool = 
             "assignments": assigned, "daily": daily, "total": total,
             "account_breakdown": breakdown,
             "application_total": total,
+            "verified_daily": verified_daily,
+            "payroll_application_count": payroll_count,
+            "allocated_email_daily": [sum(account['allocated_email_daily'][i] for account in breakdown) for i in range(7)],
             "checked_daily": checked_daily,
+            **({"workload_checked_daily": [chart_daily.get((row["id"], day), 0) for day in dates]} if include_workload else {}),
+            **({"workload_todo": None if None in remaining else sum(remaining)} if show_todo else {}),
             "received_reply_total": sum(daily),
             "payment": payments.get(row["id"])})
     # Shared assignments expose the same receipts in multiple bidder rows.
@@ -511,12 +628,13 @@ def report(conn: sqlite3.Connection, week: date | None = None, *, admin: bool = 
     for (account_id, day), count in counts.items():
         if owners_by_day.get((account_id, day)):
             unique_daily[day_indices[day]] += count
-    return {"week_start": start.isoformat(), "week_end": end.isoformat(), "today": today().isoformat(),
+    return {"week_start": start.isoformat(), "week_end": end.isoformat(), "today": today_key,
         "timezone": ZONE.key, "currency": "USD", "dates": dates, "bidders": bidders, "deduction_rule": rule,
         "daily": unique_daily if bidder_id is None else [sum(b["daily"][i] for b in bidders) for i in range(7)],
         "unallocated_daily": [unallocated[day] for day in dates] if admin and bidder_id is None else [0] * 7,
+        "unallocated_email_daily": [unallocated_email[day] for day in dates] if admin and bidder_id is None else [0] * 7,
         "checked_daily": [sum(b["checked_daily"][i] for b in bidders) for i in range(7)],
-        "unassigned": sum(count for (account_id, day), count in counts.items()
+        "unassigned": sum(count for (account_id, day), count in unique_emails.items()
                           if not owners_by_day.get((account_id, day))) if admin else 0,
         "accounts": [{"id": identity, "label": label} for identity, label in account_labels.items()] if admin else []}
 
@@ -628,9 +746,9 @@ def record_payment(conn, bidder_id: int, body: PayBody):
         raise ValueError("Record payment after the week has ended")
     row = next(b for b in report(conn, start, bidder_id=bidder_id)["bidders"] if b["id"] == bidder_id)
     ensure_calculated_amount_unchanged(body, row)
-    if row["application_total"] != body.expected_count:
+    if row["payroll_application_count"] != body.expected_count:
         raise ValueError("Counts changed. Refresh and review before recording payment.")
     if row["payment"]:
         raise ValueError("Payment already recorded for this bidder and week")
     conn.execute("INSERT INTO bidder_payments(bidder_id,week_start,application_count,amount_cents,paid_at,note) VALUES(?,?,?,?,?,?)",
-        (bidder_id,start.isoformat(),row["application_total"],int(body.amount * 100),datetime.now(timezone.utc).isoformat(),body.note.strip()))
+        (bidder_id,start.isoformat(),row["payroll_application_count"],int(body.amount * 100),datetime.now(timezone.utc).isoformat(),body.note.strip()))

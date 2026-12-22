@@ -22,6 +22,8 @@ def test_location_is_taken_from_cloudflare_only_when_it_carried_the_request():
 def test_vpn_is_reported_only_when_it_can_be_checked(tmp_path):
     base = {"cf-connecting-ip": "203.0.113.7"}
     assert v.describe("203.0.113.7", {**base, "x-visitor-asn": "9009"})["vpn"] == "yes"
+    place = v.place("203.0.113.7", {**base, "cf-ipcountry": "US", "x-visitor-asn": "9009"})
+    assert (place["country"], place["vpn"]) == ("US", "yes")
     assert v.describe("203.0.113.7", {**base, "cf-ipcountry": "T1"})["vpn"] == "yes"
     assert v.describe("203.0.113.7", {**base, "x-visitor-asn": "29465"})["vpn"] == "no"
     assert v.describe("203.0.113.7", base)["vpn"] == ""                       # no network number: not checked
@@ -87,7 +89,7 @@ def test_a_bidder_sign_in_is_recorded_and_only_admins_can_read_it(tmp_path):
             assert client.get("/api/auth/bidders/1/visits").status_code == 403
             assert client.get("/api/auth/bidder-locations").status_code == 403
             mine = client.get("/api/auth/location", headers={"cf-ipcountry": "US"}).json()
-            assert set(mine) == {"country", "region", "city", "local"}  # location only: no address or history
+            assert set(mine) == {"country", "region", "city", "local", "vpn"}  # No address or history.
             assert v.visits(tmp_path / v.FILENAME, "", 1)[0]["sign_ins"] >= 1
         finally:
             client.close()
@@ -119,7 +121,7 @@ def test_gateway_records_bidder_visits_for_their_workspace_admin_only(system, wo
         entry = admin.get('/api/auth/bidders').json()['bidders'][0]
         bidder_login(bidder, entry)
         assert bidder.get('/api/auth/bidders/1/visits').status_code == 403
-        assert set(bidder.get('/api/auth/location').json()) == {'country', 'region', 'city', 'local'}
+        assert set(bidder.get('/api/auth/location').json()) == {'country', 'region', 'city', 'local', 'vpn'}
         rows = admin.get('/api/auth/bidders/1/visits').json()['visits']
         assert len(rows) == 1 and rows[0]['sign_ins'] == 1 and rows[0]['ip']
         assert admin.get('/api/auth/bidders/2/visits').json()['visits'] == []

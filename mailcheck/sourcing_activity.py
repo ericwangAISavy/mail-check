@@ -114,8 +114,9 @@ def _report(conn, week=None, *, bidder_id=None, day=None):
                         'active_half_hours':0,'latest_check':None,'previous_check':None}
                for r in conn.execute("SELECT id,name FROM bidders WHERE removed_at IS NULL AND (? IS NULL OR id=?) ORDER BY name",(bidder_id,bidder_id))}
     buckets = {who:set() for who in bidders}
-    from .sourcing_verification import confirmation_events
-    events = confirmation_events(conn,lower,upper,bidder_id)
+    # Keep historical email series alongside the verified-link chart data.
+    from .payments import confirmed_events
+    events = confirmed_events(conn,start,start+timedelta(days=6),bidder_id)
     for row in events:
         if row['bidder_id'] not in bidders: continue
         stamp = datetime.fromisoformat(row['activity_at']).astimezone(ZONE)
@@ -159,12 +160,16 @@ def _report(conn, week=None, *, bidder_id=None, day=None):
         account['new_checks'] += 1
         account['last_detected'] = row['activity_at']
         account_buckets[row['account_id']].add((stamp.date().isoformat(),stamp.hour,stamp.minute//30,stamp.utcoffset()))
-    # Reuse payment accounting for daily totals. Receipt-time series retain
-    # only actual timestamps; manual/legacy credit must not acquire fake times.
-    from .sourcing_verification import completed_account_counts
+    # Checked counts stay alongside confirmed totals for comparison, not as the
+    # basis of this graph: 'daily' above is already confirmed applications.
+    from .sourcing_verification import completed_account_counts, verified_link_counts
     checked = completed_account_counts(conn,dates[0],dates[-1])
+    work_intervals = {}
+    _, workload = verified_link_counts(conn, start, end - timedelta(days=1), intervals=work_intervals)
     for entity in (*bidders.values(),*accounts.values()):
         entity['checked_daily'] = [0]*7
+        entity['workload_checked_daily'] = [0]*7
+        entity['workload_heatmap'] = [[0]*24 for _ in range(7)]
     for (who,account,source_day),count in checked.items():
         if who not in bidders:
             continue
@@ -172,8 +177,21 @@ def _report(conn, week=None, *, bidder_id=None, day=None):
         bidders[who]['checked_daily'][index] += count
         if account in accounts:
             accounts[account]['checked_daily'][index] += count
-    for entity in (*bidders.values(),*accounts.values()):
-        entity['without_time_daily'] = [max(0,total-timed) for total,timed in zip(entity['checked_daily'],entity['daily'])]
+    for (who,account,source_day),count in workload.items():
+        if who not in bidders:
+            continue
+        index = dates.index(source_day)
+        bidders[who]['workload_checked_daily'][index] += count
+        if account in accounts:
+            accounts[account]['workload_checked_daily'][index] += count
+    for (who,account,source_day,stamp),count in work_intervals.items():
+        if who not in bidders:
+            continue
+        index = dates.index(source_day)
+        hour = datetime.fromtimestamp(stamp, ZONE).hour
+        bidders[who]['workload_heatmap'][index][hour] += count
+        if account in accounts:
+            accounts[account]['workload_heatmap'][index][hour] += count
     # Run cursors already persist the exact event range observed at each check.
     # Reconstruct account series from those ranges, including quiet checks.
     runs = conn.execute("""SELECT r.*,COALESCE((SELECT through_event FROM sourcing_activity_runs prev
@@ -222,11 +240,47 @@ def _report(conn, week=None, *, bidder_id=None, day=None):
     selected_day = activity_day or now().astimezone(ZONE).date()
     if activity_day is None and not start <= selected_day < end:
         selected_day = start
-    day_events = events if start <= selected_day < end else None
-    return {'workday':workday_report(conn,selected_day,bidders,accounts,bidder_id,events=day_events,checked=checked if start <= selected_day < end else None), 'week_start':dates[0],'dates':dates,'timezone':ZONE.key,'tracking_since':meta['started_at'] if meta else None,
+    in_week = start <= selected_day < end
+    if not in_week:
+        work_intervals = {}
+        _, workload = verified_link_counts(conn, selected_day, selected_day, intervals=work_intervals)
+    workday = workday_report(conn, selected_day, bidders, accounts, bidder_id,
+                             events=events if in_week else None, checked=checked if in_week else None)
+    workday.update(workload_day(workday, bidders, accounts, workload, work_intervals))
+    return {'workday':workday, 'week_start':dates[0],'dates':dates,'timezone':ZONE.key,'tracking_since':meta['started_at'] if meta else None,
             'confirmation_timeline':list(confirmation_points.values()),'account_confirmation_timeline':list(account_confirmation_points.values()),
             'accounts':list(accounts.values()),'account_timeline':account_timeline[-240:],
             'bidders':list(bidders.values()),'check_count':len(timeline),'timeline':list(timeline.values())[-240:]}
+
+
+def workload_day(workday, bidders, accounts, daily, intervals):
+    """Plot the same verified links used by Weekly Work Progress and Daily breakdown."""
+    day = workday['date']
+    subtotals = {str(who):0 for who in bidders}
+    account_subtotals = {str(account):0 for account in accounts}
+    for (who,account,source_day),count in daily.items():
+        if source_day == day and who in bidders:
+            subtotals[str(who)] += count
+            if account in accounts:
+                account_subtotals[str(account)] += count
+    untimed = dict(subtotals)
+    account_untimed = dict(account_subtotals)
+    points = {p['at']:{'at':p['at'],'source':'Verified links','counts':dict.fromkeys(subtotals,0)}
+              for p in workday['confirmations']}
+    account_points = {at:{'at':at,'source':'Verified links','counts':dict.fromkeys(account_subtotals,0)}
+                      for at in points}
+    for (who,account,source_day,stamp),count in intervals.items():
+        if source_day != day or who not in bidders:
+            continue
+        at = datetime.fromtimestamp(stamp, timezone.utc).isoformat()
+        points[at]['counts'][str(who)] += count
+        untimed[str(who)] -= count
+        if account in accounts:
+            account_points[at]['counts'][str(account)] += count
+            account_untimed[str(account)] -= count
+    return {'workload_totals':subtotals,'account_workload_totals':account_subtotals,
+            'checked_intervals':list(points.values()),'account_checked_intervals':list(account_points.values()),
+            'untimed_checks':untimed,'account_untimed_checks':account_untimed}
 
 
 def workday_report(conn, day, bidders, accounts, bidder_id, *, events=None, checked=None):
@@ -246,8 +300,8 @@ def workday_report(conn, day, bidders, accounts, bidder_id, *, events=None, chec
     eligible = """EXISTS(SELECT 1 FROM bidder_assignments a WHERE a.bidder_id=e.bidder_id
         AND a.account_id=e.account_id AND a.start_date<=e.work_date
         AND (a.end_date IS NULL OR a.end_date>=e.work_date))"""
-    from .sourcing_verification import confirmation_events
-    timed_events = events if events is not None else confirmation_events(conn,lower.isoformat(),upper.isoformat(),bidder_id)
+    from .payments import confirmed_events
+    timed_events = events if events is not None else confirmed_events(conn,day,day,bidder_id)
     for event in timed_events:
         stamp = datetime.fromisoformat(event['confirmed_at']).astimezone(timezone.utc)
         if not lower <= stamp < upper:continue
@@ -289,8 +343,9 @@ def workday_report(conn, day, bidders, accounts, bidder_id, *, events=None, chec
     from .sourcing_verification import completed_account_counts
     if checked is None:
         checked = completed_account_counts(conn,day.isoformat(),day.isoformat())
-    totals = {str(who):{'checked':0,'timed':0,'without_time':0} for who in bidders}
-    account_totals = {str(who):{'checked':0,'timed':0,'without_time':0} for who in accounts}
+    # Preserve the legacy operational checked and allocated email fields.
+    totals = {str(who):{'checked':0,'confirmed':0} for who in bidders}
+    account_totals = {str(who):{'checked':0,'confirmed':0} for who in accounts}
     for (who,account,source_day),count in checked.items():
         if source_day!=day.isoformat() or who not in bidders:
             continue
@@ -299,8 +354,7 @@ def workday_report(conn, day, bidders, accounts, bidder_id, *, events=None, chec
             account_totals[str(account)]['checked'] += count
     for items,points in ((totals,confirmations),(account_totals,account_confirmations)):
         for who,summary in items.items():
-            summary['timed'] = sum(p['counts'].get(who,0) for p in points.values())
-            summary['without_time'] = max(0,summary['checked']-summary['timed'])
+            summary['confirmed'] = sum(p['counts'].get(who,0) for p in points.values())
     return {'totals':totals,'account_totals':account_totals,'date':day.isoformat(),'start':lower.isoformat(),'end':upper.isoformat(),
             'confirmations':list(confirmations.values()),'account_confirmations':list(account_confirmations.values()),
             'runs':run_points,'account_runs':account_runs}

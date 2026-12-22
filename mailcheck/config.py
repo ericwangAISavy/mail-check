@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import Literal
 
 import os
-import re
 import tempfile
 import threading
 import time
@@ -91,12 +90,15 @@ def control_dir() -> Path:
 
 class LLMConfig(BaseModel):
     base_url: str = ""
-    """Ollama server root, e.g. http://192.168.2.230:11440 (no /v1).
+    """Model server root, e.g. http://192.168.2.230:11400 (no /v1).
 
-    There is deliberately no model setting: each run uses whichever model the
-    server has loaded (``LLMClient.resolve_model``). Older configs that still
-    carry a ``model`` key load fine; pydantic ignores it and the next save drops it.
+    Speaks the OpenAI-compatible chat completions API (vLLM, and anything else
+    exposing ``/v1/chat/completions``). The server runs one fixed model, so
+    unlike the old Ollama integration there is no auto-detection: ``model``
+    below must name it.
     """
+    model: str = ""
+    """The model name to send on every request, e.g. "gemma4-26b"."""
     batch_size: int = Field(default=5, ge=1, le=32)
     max_body_chars: int = Field(default=1200, ge=200, le=20000)
     temperature: float = Field(default=0.0, ge=0.0, le=2.0)
@@ -107,10 +109,7 @@ class LLMConfig(BaseModel):
     concurrency: int = Field(default=1, ge=1, le=1)
     """One request at a time avoids competing for local model memory."""
     use_json_mode: bool = True
-    """Request native Ollama JSON output."""
-    num_ctx: int = Field(default=8192, ge=1024, le=262144)
-    think: bool = False
-    keep_alive: str = "5m"
+    """Request JSON output via the OpenAI-compatible response_format field."""
 
     @field_validator("timeout_seconds", mode="before")
     @classmethod
@@ -132,28 +131,20 @@ class LLMConfig(BaseModel):
     @field_validator("base_url")
     @classmethod
     def validate_base_url(cls, value: str) -> str:
-        return ollama_root(value)
-
-    @field_validator("keep_alive")
-    @classmethod
-    def validate_keep_alive(cls, value: str) -> str:
-        value = value.strip()
-        if not re.fullmatch(r"(?:0|\d+(?:\.\d+)?(?:ms|s|m|h))", value):
-            raise ValueError("Use an Ollama keep-alive duration such as 5m, 30s, or 0.")
-        return value
+        return llm_root(value)
 
 
-def ollama_root(value: str) -> str:
+def llm_root(value: str) -> str:
     """Validate once for both saved settings and directly constructed clients."""
     value = value.strip().rstrip("/")
     if not value:
         return value
     parts = urlsplit(value)
     if parts.path or parts.query or parts.fragment:
-        raise ValueError("Use the Ollama server root (e.g. http://192.168.2.230:11440), "
-                         "without /v1 or /api/chat. Migrate the old endpoint in config.toml.")
+        raise ValueError("Use the model server root (e.g. http://192.168.2.230:11400), "
+                         "without /v1 or /chat/completions.")
     if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.password:
-        raise ValueError("Ollama base_url must be an http:// or https:// server root without credentials.")
+        raise ValueError("base_url must be an http:// or https:// server root without credentials.")
     # Accessing port also rejects malformed/non-numeric port values.
     _ = parts.port
     return value
@@ -230,7 +221,7 @@ class Config(BaseModel):
     """Set once the user has been shown the "bodies leave your machine" notice."""
 
     def is_llm_ready(self) -> bool:
-        return bool(self.llm.base_url)
+        return bool(self.llm.base_url and self.llm.model)
 
 
 #: Parsed config.toml keyed by path, guarded by (mtime_ns, size). The web
@@ -372,7 +363,7 @@ def _strip_none(obj):
 
 
 def set_dotted(cfg: Config, key: str, value: str) -> Config:
-    """Apply ``llm.num_ctx=x`` style updates, re-validating through pydantic."""
+    """Apply ``llm.model=x`` style updates, re-validating through pydantic."""
     data = cfg.model_dump(mode="json")
     parts = key.split(".")
     node = data

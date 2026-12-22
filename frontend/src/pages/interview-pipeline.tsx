@@ -184,7 +184,7 @@ export default function InterviewPipelinePage() {
   }, [])
 
   const upcomingRows = view === "needs_action" ? (data?.opportunities || []).filter(o => o.views.includes("upcoming") && !o.views.includes("needs_action")) : []
-  const emptyText = !data ? "" : q || account ? "No opportunities match these filters." : mode === "excluded" ? "No opportunities at excluded companies." : view === "needs_action" ? "You're caught up. Nothing needs your attention right now." : view === "upcoming" ? "No interviews are scheduled." : view === "offers" ? "No offers to review." : "No opportunities in this view."
+  const emptyText = !data ? "" : q || account ? "No opportunities match these filters." : mode === "excluded" ? "No opportunities at excluded companies." : view === "needs_action" ? "You're caught up. Nothing needs your attention right now." : view === "upcoming" ? "No interviews are scheduled." : view === "in_progress" ? "No active technical or final rounds." : view === "offers" ? "No offers to review." : "No opportunities in this view."
   const [, viewLabel, ViewIcon] = VIEWS.find(([id]) => id === view) || VIEWS[0]
   const rowMode = (v: string) => v === "upcoming" ? "interview" : v === "needs_action" ? "action" : "status"
 
@@ -210,7 +210,7 @@ export default function InterviewPipelinePage() {
         <div className="pb-list" ref={listRef}>
           {rows.length === 0 && upcomingRows.length === 0 ? <div className="pb-empty"><Check size={20} aria-hidden="true" /><strong>{emptyText}</strong>{view === "needs_action" && !q && !account && mode === "tracked" && <span>{data.counts.in_progress} opportunities are in progress. <button type="button" className="pb-link" onClick={() => setView("in_progress")}>View them</button></span>}</div> : <>
             {rows.length > 0 && <Section icon={<ViewIcon size={16} />} title={viewLabel} count={rows.length} tone={view === "needs_action" ? "is-attention" : undefined}
-              note={view === "needs_action" ? "Items that need your attention, most urgent first." : view === "upcoming" ? "Scheduled interviews, soonest first." : view === "closed" ? "Processes with a final outcome." : view === "offers" ? "Offers that are still open." : view === "in_progress" ? "Open processes with recent activity." : "Every recruitment process in these filters."}>
+              note={view === "needs_action" ? "Items that need your attention, most urgent first." : view === "upcoming" ? "Scheduled interviews, soonest first." : view === "closed" ? "Processes with a final outcome." : view === "offers" ? "Offers that are still open." : view === "in_progress" ? "Active processes at the technical or final round." : "Every recruitment process in these filters."}>
               {(view === "upcoming" ? [...rows].sort((a, b) => (a.next_interview?.start_at || "").localeCompare(b.next_interview?.start_at || "")) : rows).map(o => <Row key={o.id} opp={o} alias={aliases[o.account_id] || o.candidate} selected={o.id === selected} onSelect={() => setSelected(o.id === selected ? null : o.id)} onOpenMessage={setMessageId} mode={rowMode(view)} />)}
             </Section>}
             {upcomingRows.length > 0 && <Section icon={<CalendarDays size={16} />} title="Upcoming interviews" count={upcomingRows.length} note="Scheduled interviews with nothing for you to do yet.">

@@ -43,24 +43,60 @@ transitions. Additive tokens for the categories it didn't cover:
 - Page entrance: every route's `.page-wrap` (`design/components.css`),
   app-wide.
 - Tab color transitions: every `[role="tab"]`, app-wide.
-- Metric count-up: Team Channel's four KPI tiles.
+- Background-sync continuity: the Inbox live-status pill
+  (`components/inbox-refresh-status.tsx`) fades between tones (live /
+  busy / warn / off) instead of snapping, via a `--ui-motion` transition
+  on `.inbox-live-status`/`.inbox-live-pill`.
+- Metric count-up:
+  - Team Channel's four KPI tiles and the roster's interview mini-bar.
+  - Dashboard's two weekly-summary figures (Applications, Interviews) and
+    each "Needs attention" item's count.
+  - Payments' three `bm-metric` figures (today/this-week counts, payments
+    recorded).
+  - Triage's message-list total (`list-count`).
 - Chart entrance/update motion: Team Channel's member and trend charts,
   Dashboard's `TrendChart` and `DailyStrips`.
+
+`CountUp` is safe to use even on a page that polls in the background
+(Payments' and Dashboard's queries refetch, though not on Payments'
+30-second interval specifically — see below): `useCountUp` only starts a
+tween when the value actually changes, so an unchanged number from a
+no-op refetch never animates.
 
 ## Where it's deliberately not wired in
 
 - **Bidder activity / Payments live chart** (`components/bidder-activity.tsx`):
-  this view polls every 30 seconds (`refetchInterval: 30_000`). Recharts
-  re-triggers entrance animation on every data change, so animating it would
-  replay a draw-in effect on a fixed timer — motion that fights the content
-  instead of supporting it. Left as `isAnimationActive={false}`.
-- Dashboard headline figures, Payments summary numbers, Triage's total
-  count: not yet moved onto `CountUp`. Candidates for a follow-up pass.
-- Dialog exit animations, a sliding tab indicator, calendar event
-  morphing, heatmap cell-level animation, and per-row/per-badge count
-  animation (triage's `tab-count`, pipeline's `pb-count`): out of scope —
-  see the Team Channel and Dashboard code for the "headline metrics only"
-  boundary this system currently holds to.
+  this view polls every 30 seconds (`refetchInterval: 30_000`). Unlike
+  `CountUp`, recharts' `isAnimationActive` re-triggers the *entrance* draw-in
+  on every render regardless of whether the data changed, so animating it
+  would replay a draw-in effect on a fixed timer — motion that fights the
+  content instead of supporting it. Also covers its `WeeklyHeatmap`, for the
+  same reason. Left as `isAnimationActive={false}`.
+- **Dialog exit animations.** Tried and reverted (added `[data-state="closed"]`
+  keyframes to `.dialog-overlay`/`.dialog-content` in `index.css`, confirmed
+  via Playwright that they never fire, removed them again). This app's
+  dialogs are mounted
+  conditionally by their *caller* (`{open && <SomeDialog onClose={...} />}`,
+  with the inner `<Dialog open onOpenChange={...}>` always `open`), not by
+  toggling a real `open` boolean on an always-mounted `Dialog`. Radix's
+  `Presence` (which defers unmount for a CSS exit animation) only works
+  when the `Dialog` itself stays mounted and `open` flips to `false`; here
+  the whole subtree is removed by the caller before Radix gets a chance to
+  animate it out. Fixing this means restructuring every call site — keeping
+  the dialog component mounted, holding onto its last-known data while
+  `open={false}` so its content doesn't blank out mid-fade, and passing a
+  real boolean — across every dialog in the app, not just Team Channel's
+  four. It would also make jsdom-based tests that assert a dialog's content
+  is gone right after closing hang, since jsdom never fires `animationend`.
+  Out of scope for this pass; a real fix needs its own reviewed change.
+- A sliding tab indicator (vs. the color-transition fix above), calendar
+  event position/size morphing, and per-badge count animation (triage's
+  `tab-count`, pipeline's `pb-count`): considered and left out. These are
+  either small UI-state counters that update instantly in response to a
+  click (animating them would add perceived latency to a direct action,
+  not reduce it) or would need bespoke per-page geometry work with real
+  regression risk, for a small visual payoff. Headline/summary numbers and
+  real data changes get motion; local UI-state counters don't.
 
 ## Testing a page that uses `CountUp` or `chartMotion`
 
@@ -73,8 +109,21 @@ beforeEach(() => { vi.stubGlobal("matchMedia", () => Object.assign(new EventTarg
 
 This exercises the same code path a user with the OS reduced-motion setting
 on would see — it isn't a workaround, it's the deterministic path through
-the same component. See `frontend/src/pages/team-channel.test.tsx` and
-`frontend/src/lib/motion.test.ts`.
+the same component. See `frontend/src/pages/team-channel.test.tsx`,
+`frontend/src/pages/dashboard.test.tsx`, `frontend/src/pages/payments.test.tsx`,
+`frontend/src/pages/triage.test.tsx` and `frontend/src/lib/motion.test.ts`.
+
+Triage already stubs `matchMedia` for an unrelated compact-viewport check
+(`setCompactViewport` in `triage.test.tsx`); its stub was extended to also
+force `prefers-reduced-motion: reduce`, rather than adding a second,
+conflicting stub.
+
+`useReducedMotion`'s subscription effect also tolerates a `matchMedia` stub
+that returns a plain `{ matches }` object with no `addEventListener` —
+several existing test files already stub it that way for other purposes,
+and very old Safari only ever had the deprecated `addListener`. It falls
+back to the one-time snapshot instead of throwing; see the "doesn't throw"
+test in `motion.test.ts`.
 
 Note: `prefersReducedMotion()` caches the `MediaQueryList` it gets from
 `window.matchMedia` once, for the page's lifetime — matching how
@@ -83,7 +132,10 @@ file that stubs `matchMedia` more than once must keep reusing the same
 stubbed object and only flip its `.matches` flag; swapping in a fresh object
 mid-file won't be picked up.
 
-Verification for this release: full frontend suite (747 tests) and
-production build passed. Team Channel's count-up and chart motion were
-checked visually against synthetic API data at desktop and mobile widths.
+Verification for this release: full frontend suite and production build
+passed. Team Channel's count-up and chart motion were checked visually
+against synthetic API data at desktop and mobile widths. Dialog exit
+animation was prototyped and verified, via Playwright instrumentation
+(animation events, a MutationObserver on `data-state`), to never actually
+fire with the app's current dialog-mounting pattern, before being reverted.
 No server-side business behavior or production data changed.

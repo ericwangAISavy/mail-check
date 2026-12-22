@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { screenshotReviewCountsKey } from "@/components/sourcing-review-counts";
 import { operationId } from "@/lib/operation-id";
 import { usePageState } from "@/lib/page-state";
 import {
@@ -16,6 +17,7 @@ import {
   Check,
   Download,
   Filter,
+  Image as ImageIcon,
   Plus,
   Redo2,
   RefreshCw,
@@ -24,7 +26,7 @@ import {
   Undo2,
   Upload,
 } from "lucide-react";
-import { api, downloadFile, serverNow } from "@/lib/api";
+import { ApiError, api, downloadFile, serverNow } from "@/lib/api";
 import {
   defaultView,
   checkedSourcingRows,
@@ -38,11 +40,13 @@ import {
   nativeChanges,
   normalStyle,
   readSourcingSheet,
+  reconcileScreenshotReview,
   type CellStyle,
   type Change,
   type JobAgeOrder,
   type QueueCounts,
   type QueueFocus,
+  type QueueLinkFilter,
   type QueueStatus,
   type Selection,
   type SheetView,
@@ -137,18 +141,20 @@ export default function SourcingEditor({
   const [rowDeleteNotice, setRowDeleteNotice] = useState("");
   // The work queue opens on To do across all days; a day is only a history filter.
   const [day, setDay] = useState(initialDay ?? "");
+  const [pendingScreenshotsOnly, setPendingScreenshotsOnly] = useState(false);
   useEffect(() => { onDayChange?.(day); }, [day, onDayChange]);
   const [status, setStatus] = usePageState<QueueStatus>("/sourcing", `tab:${tab.id}:queue-status`, initialDay ? "all" : "todo", value => ["todo","completed","expired","all"].includes(value)),
-    [focus, setFocus] = useState<QueueFocus | null>(null), [onlyOnePage, setOnlyOnePage] = useState(false),
+    [focus, setFocus] = useState<QueueFocus | null>(null), [linkFilter, setLinkFilter] = useState<QueueLinkFilter | null>(null),
     [reverse, setReverse] = useState(false),
     [ageOrder, setAgeOrder] = useState<JobAgeOrder>(),
     [now, setNow] = useState(() => serverNow());
   // Jobs completed while viewing To do stay in place until the view changes, so rows do not jump.
   const [completedHere, setCompletedHere] = useState<ReadonlySet<string>>(() => new Set());
-  useEffect(() => { setCompletedHere(new Set()); }, [status, focus, onlyOnePage, day]);
+  useEffect(() => { setCompletedHere(new Set()); }, [status, focus, linkFilter, day]);
   const dayStart = useMemo(() => chicagoDayStart(now), [now]);
   const scope = day || "all";
-  const scopedView = useMemo(() => ({ ...view, day, queue: { status, focus, onlyOnePage, now, dayStart, keep: completedHere, reverse, ageOrder } }), [view, day, status, focus, onlyOnePage, now, dayStart, completedHere, reverse, ageOrder]);
+  const scopedView = useMemo(() => ({ ...view, day, pendingScreenshotsOnly, queue: { status, focus, linkFilter, now, dayStart, keep: completedHere, reverse, ageOrder } }), [view, day, pendingScreenshotsOnly, status, focus, linkFilter, now, dayStart, completedHere, reverse, ageOrder]);
+  const pendingScreenshotCount = Object.values(snapshot?.screenshot_rows ?? {}).filter(evidence => evidence.decision === "pending").length;
   const [assignOpen, setAssignOpen] = useState(false),
     [assignDay, setAssignDay] = useState(chicagoDay());
   const assignContext = useRef<{ revision: string; ids: string[] } | null>(
@@ -182,9 +188,10 @@ export default function SourcingEditor({
   base.current = snapshot;
   // Save and import responses omit the bidder's opened jobs; keep the last loaded ones
   // until the next poll so the admin's opened marks don't blink out after an edit.
-  const keepOpened = (result: Snapshot) =>
+  const keepOpened = (result: Snapshot) => reconcileScreenshotReview(
     result.opened_row_ids === undefined && base.current?.id === result.id && base.current.opened_row_ids
-      ? {...result, opened_row_ids: base.current.opened_row_ids} : result;
+      ? {...result, opened_row_ids: base.current.opened_row_ids} : result,
+  );
   auxDirty.current = importDirty || assignOpen;
   const dirty =
       changes.length > 0 ||
@@ -327,6 +334,14 @@ export default function SourcingEditor({
       try {
         const result = await action();
         void client.invalidateQueries({queryKey: ["payments"]});
+        void client.invalidateQueries({queryKey: ["applications-today"]});
+        if (expected?.some(change => change.value === "true" && starting?.columns[change.col]?.kind === "check")) {
+          void client.invalidateQueries({queryKey: ["dashboard-metrics"]});
+          void client.invalidateQueries({queryKey: ["teams"]});
+        }
+        if (expected?.some(change => change.screenshotEvidenceId)) {
+          void client.invalidateQueries({queryKey: screenshotReviewCountsKey});
+        }
         if (alive.current) {
           if (
             structural ||
@@ -336,6 +351,7 @@ export default function SourcingEditor({
             future.current = [];
           }
           setSnapshot(keepOpened(result));
+          setNow(serverNow());
           setChanges([]);
           compactAfterPaste.current = false;
           if (structural) setView(defaultView);
@@ -515,6 +531,7 @@ export default function SourcingEditor({
     await execute(async () => {
       const result = await api.post<Snapshot>(`/api/sourcing/tabs/${tab.id}/structure`, payload);
       void client.invalidateQueries({queryKey: ["payments"]});
+      void client.invalidateQueries({queryKey: ["applications-today"]});
       return result;
     }, true);
   };
@@ -601,11 +618,31 @@ export default function SourcingEditor({
       work_date: day || chicagoDay(new Date(serverNow())),
       rows,
     };
+    const url = `/api/sourcing/tabs/${tab.id}/append`;
     await execute(async () => {
-      const result = await runJobOperation(
-        `/api/sourcing/tabs/${tab.id}/append`,
-        payload,
-      );
+      let result;
+      try {
+        result = await runJobOperation(url, payload);
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.status !== 409 ||
+            error.message !== "The sheet changed. Reload before changing its structure or importing rows.") throw error;
+        // The server rejected this write before applying it. Retry only when
+        // the clipboard's positional columns still have the same meaning.
+        const fresh = await readSourcingSheet(tab.id, AbortSignal.timeout(30_000));
+        if (fresh.columns.length !== snapshot.columns.length ||
+            fresh.columns.some((column, index) => column.id !== snapshot.columns[index].id ||
+              column.kind !== snapshot.columns[index].kind)) throw error;
+        payload.revision = fresh.revision;
+        result = await runJobOperation(url, payload);
+      }
+      if (alive.current && !fullToolbar) {
+        setStatus(day ? "all" : "todo");
+        setFocus(null);
+        setLinkFilter(null);
+        setPendingScreenshotsOnly(false);
+        setReverse(false);
+        setAgeOrder(undefined);
+      }
       return result;
     }, true);
   };
@@ -615,6 +652,7 @@ export default function SourcingEditor({
     await execute(async () => {
       const result = await api.post<Snapshot>(`/api/sourcing/tabs/${tab.id}/verify`, payload);
       void client.invalidateQueries({queryKey: ["payments"]});
+      void client.invalidateQueries({queryKey: ["applications-today"]});
       void client.invalidateQueries({queryKey: ["bootstrap"], exact: true});
       void client.invalidateQueries({queryKey: ["dashboard"]});
       return result;
@@ -629,6 +667,7 @@ export default function SourcingEditor({
     if (highlightId && resolvedHighlight.current !== highlightId) {
       const index = snapshot.row_ids.indexOf(highlightId);
       if (index > 0) {
+        setPendingScreenshotsOnly(false);
         setStatus("all");
         setFocus(null);
         setDay("");
@@ -715,6 +754,7 @@ export default function SourcingEditor({
           onChange={(next) => {
             history.current = [];
             future.current = [];
+            setPendingScreenshotsOnly(false);
             setDay(next);
             setStatus(next ? "all" : "todo"); // a day is history: show all of it
             setFocus(null);
@@ -732,6 +772,7 @@ export default function SourcingEditor({
         onChange={(next) => {
           history.current = [];
           future.current = [];
+          setPendingScreenshotsOnly(false);
           setDay(next);
           setStatus(next ? "all" : "todo");
           setFocus(null);
@@ -967,17 +1008,33 @@ export default function SourcingEditor({
       {exportError && <p role="alert" className="inline-error">{exportError}</p>}
       {rowDeleteNotice && <p role="status" className="form-hint">{rowDeleteNotice}</p>}
       {snapshot && counts && (
-        <SourcingQueueBar counts={counts} status={status} focus={focus} onlyOnePage={onlyOnePage} onOnlyOnePage={setOnlyOnePage} reverse={reverse} ageOrder={ageOrder}
-          onStatus={value => { setStatus(value); setFocus(null); setReverse(false); setAgeOrder(undefined); }} onFocus={setFocus}
-          onReverse={value => { setAgeOrder(undefined); setReverse(ageOrder ? false : value); }} end={queueEnd} below={queueBelow} />
+        <SourcingQueueBar counts={counts} status={status} focus={focus} linkFilter={linkFilter}
+          onLinkFilter={value => { setPendingScreenshotsOnly(false); setLinkFilter(value); }} reverse={reverse} ageOrder={ageOrder}
+          onStatus={value => { setPendingScreenshotsOnly(false); setStatus(value); setFocus(null); setReverse(false); setAgeOrder(undefined); }}
+          onFocus={value => { setPendingScreenshotsOnly(false); setFocus(value); }}
+          onReverse={value => { setAgeOrder(undefined); setReverse(ageOrder ? false : value); }} end={<>
+            {(snapshot.screenshot_review || snapshot.screenshot_pilot || pendingScreenshotCount > 0 || pendingScreenshotsOnly) &&
+              <Button size="sm" variant={pendingScreenshotsOnly ? "secondary" : "outline"} aria-pressed={pendingScreenshotsOnly}
+                disabled={dirty || saving}
+                onClick={() => { if (!pendingScreenshotsOnly) setDay(""); setPendingScreenshotsOnly(!pendingScreenshotsOnly); }}>
+                <ImageIcon size={14} aria-hidden="true" />Screenshots to review ({pendingScreenshotCount})
+              </Button>}
+            {queueEnd}
+          </>} below={queueBelow} />
       )}
-      {snapshot && day && (
+      {snapshot && day && !pendingScreenshotsOnly && (
         <p className="sourcing-history-note" role="status">
           Showing jobs sourced on {day === "undated" ? "no date" : day}.{" "}
           <button type="button" onClick={() => { setDay(""); setStatus("todo"); setFocus(null); }}>Back to work queue</button>
         </p>
       )}
-      {snapshot && counts && !focus && counts[status] === 0 && (
+      {snapshot?.screenshot_shadow && <p className="sourcing-history-note">
+        Pilot confirmations · {snapshot.screenshot_shadow.confirmed} total · {snapshot.screenshot_shadow.email} with email
+        {" · "}{snapshot.screenshot_shadow.screenshot_only} screenshot only
+      </p>}
+      {pendingScreenshotsOnly && pendingScreenshotCount === 0 &&
+        <p className="sourcing-history-note" role="status">No screenshots are waiting for review on this account.</p>}
+      {snapshot && counts && !pendingScreenshotsOnly && !focus && counts[status] === 0 && (
         <p className="sourcing-history-note" role="status">
           {status === "todo" ? "Nothing to do. Paste or import new jobs below." : status === "completed" ? "No completed jobs yet." : status === "expired" ? "No expired jobs. Unfinished jobs expire 7 days after they are added." : "No jobs yet. Paste or import jobs below."}
         </p>
@@ -997,6 +1054,7 @@ export default function SourcingEditor({
           onAgeOrderChange={!fullToolbar ? setAgeOrder : undefined}
           onResize={resize}
           onEditingChange={setTyping}
+          onEvidenceChanged={() => void load()}
           onPaste={() => {compactAfterPaste.current = true}}
           onAppendRows={rows => void appendJobs(rows)}
         />
@@ -1006,7 +1064,7 @@ export default function SourcingEditor({
         </div>
       )}
       {snapshot && counts && !fullToolbar && <p className="sourcing-table-foot" aria-live="polite">
-        <span>{selection.rows.length > 1 && <strong>{selection.rows.length.toLocaleString()} selected</strong>}{!day && !focus && !(status === "todo" && onlyOnePage) && !view.find.trim() && !view.filter ? `${counts[status].toLocaleString()} ${status === "todo" ? "pending" : status === "all" ? "" : status} ${counts[status] === 1 ? "job" : "jobs"}`.replace("  ", " ") : ""}</span>
+        <span>{selection.rows.length > 1 && <strong>{selection.rows.length.toLocaleString()} selected</strong>}{!pendingScreenshotsOnly && !day && !focus && !(status === "todo" && linkFilter) && !view.find.trim() && !view.filter ? `${counts[status].toLocaleString()} ${status === "todo" ? "pending" : status === "all" ? "" : status} ${counts[status] === 1 ? "job" : "jobs"}`.replace("  ", " ") : ""}</span>
         <span><ArrowDownUp size={13} aria-hidden="true" />{ageOrder ? `Sorted ${queueOrder(reverse, ageOrder).toLowerCase()}` : view.direction !== "none" ? "Sorted by column" : `Sorted ${queueOrder(reverse).toLowerCase()}`}</span>
       </p>}
       {snapshot && (

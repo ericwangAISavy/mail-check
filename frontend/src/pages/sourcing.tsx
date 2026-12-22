@@ -1,10 +1,11 @@
 import { isPageDate, usePageState } from "@/lib/page-state";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import {
   TriangleAlert,
   ExternalLink,
+  Download,
   Filter,
   ChevronDown,
   FileSpreadsheet,
@@ -25,6 +26,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import SourcingViewer from "@/components/sourcing-viewer";
 import SourcingEditor from "@/components/sourcing-editor";
+import SourcingBidderPicker from "@/components/sourcing-bidder-picker";
+import { ScreenshotReviewCount, useScreenshotReviewCounts } from "@/components/sourcing-review-counts";
 import {AutoBidLink} from "@/components/auto-bid-link";
 import SourcingFilters from "@/components/sourcing-filters";
 import SourcingSettings from "@/components/sourcing-settings";
@@ -50,6 +53,8 @@ export default function SourcingPage({ fullToolbar = false }: { fullToolbar?: bo
   const [daySlot, setDaySlot] = useState<HTMLDivElement | null>(null);
   const { role } = useAuth(),
     admin = role === "admin";
+  const reviewCounts = useScreenshotReviewCounts();
+  const accountReviewId = useId();
   const [params, setParams] = useSearchParams(),
     [bookId, setBookId] = usePageState("/sourcing", "book", 0, value => Number.isSafeInteger(value) && value >= 0),
     [settings, setSettings] = useState(false),
@@ -112,6 +117,13 @@ export default function SourcingPage({ fullToolbar = false }: { fullToolbar?: bo
   const tabs = book?.tabs.filter((t) => !t.archived || admin && !!book.removed_at) || [],
     tab = tabs.find((t) => t.id === requestedTab) || tabs[0];
   const tabTodo = tab ? (liveQueue?.tab === tab.id ? liveQueue.counts.todo : tab.queue?.todo) : undefined;
+  const accountReviews = admin && tab ? reviewCounts?.tabs?.[tab.id] ?? 0 : 0;
+  const selectBook = (id: number) => {
+    setBookId(id);
+    const selected = index.data?.books.find(book => book.id === id);
+    if (selected?.removed_at) setWorkDay(selected.job_dates?.at(-1) || "undated");
+    setParams({});
+  };
   const search = params.get("q") || "",
     account = params.get("account") || "";
   const [input, setInput] = useState(search);
@@ -172,19 +184,15 @@ export default function SourcingPage({ fullToolbar = false }: { fullToolbar?: bo
           Table-level controls (status, filters, order) live with the table below. */}
       <div className="sourcing-toolbar sourcing-topbar">
         <div className="sourcing-scope">
-          <label className="sourcing-select">
+          {admin ? <SourcingBidderPicker books={index.data?.books ?? []} selected={book}
+            counts={reviewCounts?.books} disabled={dirty} onSelect={selectBook}/> : <label className="sourcing-select">
             <UserRound size={14} aria-hidden="true" />
             <span className="sourcing-select-label">Bidder</span>
             <select
               aria-label="Bidder workbook"
               value={book?.id || ""}
               disabled={dirty}
-              onChange={(e) => {
-                setBookId(Number(e.target.value));
-                const selected = index.data?.books.find(book => book.id === Number(e.target.value));
-                if (selected?.removed_at) setWorkDay(selected.job_dates?.at(-1) || "undated");
-                setParams({});
-              }}
+              onChange={(e) => selectBook(Number(e.target.value))}
             >
               <option value="" disabled>
                 Job sourcing
@@ -196,7 +204,7 @@ export default function SourcingPage({ fullToolbar = false }: { fullToolbar?: bo
               ))}
             </select>
             <ChevronDown size={14} aria-hidden="true" />
-          </label>
+          </label>}
           {book && <>
             <span className="sourcing-scope-sep" aria-hidden="true">/</span>
             <label className="sourcing-select is-account">
@@ -204,6 +212,7 @@ export default function SourcingPage({ fullToolbar = false }: { fullToolbar?: bo
               <span className="sourcing-select-label">Account</span>
               <select
                 aria-label="Applicant account"
+                aria-describedby={accountReviews ? accountReviewId : undefined}
                 value={tab?.id || ""}
                 disabled={dirty || !tabs.length}
                 onChange={(e) => setParams({ tab: e.target.value })}
@@ -212,6 +221,7 @@ export default function SourcingPage({ fullToolbar = false }: { fullToolbar?: bo
                 {tabs.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
               </select>
               {tabTodo != null && <span className="sourcing-select-count" aria-label={`${tabTodo} to do`}>{tabTodo.toLocaleString()}</span>}
+              {accountReviews > 0 && <span id={accountReviewId}><ScreenshotReviewCount count={accountReviews}/></span>}
               <ChevronDown size={14} aria-hidden="true" />
             </label>
             {tab?.account_id != null && <Button variant="ghost" size="icon" className="sourcing-topbar-button" title="Profile & resume" aria-label="Profile & resume" onClick={() => setProfileViewOpen(true)}>
@@ -220,6 +230,11 @@ export default function SourcingPage({ fullToolbar = false }: { fullToolbar?: bo
           </>}
         </div>
         <div className="sourcing-topbar-end">
+          <Button asChild variant="outline" size="sm" className="sourcing-topbar-button">
+            <a href="/downloads/offerpath-confirmation-chrome.zip" download>
+              <Download size={14} aria-hidden="true" />Download Chrome extension
+            </a>
+          </Button>
           {missingLinks.length > 0 && <MissingLinks day={linkDay} names={missingLinks.map(book => book.name)} />}
           {admin && (
             <Button variant="ghost" size="sm" className="sourcing-topbar-button" disabled={dirty} onClick={() => setFiltersOpen(true)}>
@@ -293,7 +308,7 @@ export default function SourcingPage({ fullToolbar = false }: { fullToolbar?: bo
                     </td>
                     <td>{r.work_date || "Undated"}</td>
                     <td>
-                      {r.auto_bid ? <AutoBidLink tabId={r.tab_id} rowId={r.row_id} createdAt={r.created_at} job={r.auto_bid} admin={admin} /> :
+                      {r.auto_bid && r.auto_bid.category !== "complex" ? <AutoBidLink tabId={r.tab_id} rowId={r.row_id} createdAt={r.created_at} job={r.auto_bid} admin={admin} /> :
                         /^https?:\/\//i.test(r.link) ? (
                         <a href={r.link} target="_blank" rel="noreferrer">
                           Open job <ExternalLink size={13} />

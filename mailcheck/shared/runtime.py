@@ -510,6 +510,9 @@ class Coordinator:
             self.stop.wait(60)
 
     def tick(self, broker):
+        from ..link_history import expire_links
+        from ..native_sourcing import LINK_CLEANUP_INTERVAL
+
         live = set()
         for _ in range(100):
             notice=broker.claim_dead_notice()
@@ -531,13 +534,17 @@ class Coordinator:
                     continue
                 try:
                     with db.session() as conn:
+                        now = time.monotonic()
+                        cleanup = (wid,0,'sourcing-retention')
+                        if now >= self.due.get(cleanup,0):
+                            self.due[cleanup] = now + LINK_CLEANUP_INTERVAL
+                            expire_links(conn)
                         # Existing trigger switch; no DDL/schema migration.
                         storage.set_publishing(conn,True)
                         publish_outbox(conn,broker,wid)
                         accounts = db.list_accounts(conn,only_enabled=True)
                         enabled = set(storage.enabled_accounts(conn))
                         cfg = config.load()
-                        now = time.monotonic()
                         def admit(kind,account_id):
                             try:
                                 broker.enqueue_unique(kind,account_id,'reconcile',workspace_id=wid,

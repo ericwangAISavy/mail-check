@@ -38,15 +38,16 @@ const ICONS = { ok: ShieldCheck, warn: TriangleAlert, danger: ShieldAlert, unkno
 
 /** One short chip beside the bidder's name: the country, with color carrying the status.
  * A VPN chip appears only when one is actually detected; details sit in the tooltip. */
-export function LocationBadge({ name, place }: { name: string; place: BidderPlace | undefined }) {
+export function LocationBadge({ name, place, compact = false }: { name: string; place: BidderPlace | undefined; compact?: boolean }) {
   const status = locationStatus(place)
   const vpn = place?.vpn === "yes" ? VPN.yes : null
   const checked = place ? ` · VPN ${place.vpn === "yes" ? "detected" : place.vpn === "no" ? "not detected" : "not checked"}` : ""
-  const title = place ? `${status.detail}${checked}\nIP ${place.ip} · last seen ${when(place.last_seen)}` : status.detail
+  const title = place ? `${compact && place.country ? `${countryName(place.country)} · ` : ""}${status.detail}${checked}\nIP ${place.ip} · last seen ${when(place.last_seen)}` : status.detail
+  const countryCode = compact && /^[A-Z]{2}$/.test(place?.country ?? "") ? place?.country : undefined
   const Icon = ICONS[status.level]
   return <span className="bl-line">
-    <span className={`bl-badge is-${status.level}`} title={title} aria-label={`${name} location: ${place ? status.label : "no sign-in yet"}`}>{place && <Icon size={11} strokeWidth={2.25} aria-hidden="true" />}{status.label}</span>
-    {vpn && <span className="bl-vpn is-on" title={vpn.detail} aria-label={`${name} VPN: detected`}>VPN</span>}
+    <span className={`bl-badge is-${status.level}`} title={title} aria-label={`${name} location: ${place ? status.label : "no sign-in yet"}${compact && vpn ? " · VPN detected" : ""}`}>{place && !compact && <Icon size={11} strokeWidth={2.25} aria-hidden="true" />}{countryCode || status.label}</span>
+    {vpn && !compact && <span className="bl-vpn is-on" title={vpn.detail} aria-label={`${name} VPN: detected`}>VPN</span>}
   </span>
 }
 

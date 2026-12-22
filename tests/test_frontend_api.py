@@ -370,6 +370,31 @@ class FrontendApiTests(unittest.TestCase):
         self.assertEqual(sum(payload['counts'].values()), 1)
         self.assertEqual(payload['summary']['actionable'], 1)
 
+    def test_triage_search_uses_all_stored_dates_and_outlook_keyword_filters(self):
+        wanted = self.add_message("old-match")
+        other = self.add_message("recent")
+        self.conn.execute("""UPDATE messages SET date_utc='2020-01-03T12:00:00+00:00',
+            from_name='Raymond Talent',subject='Technical interview',body_text='Schedule your call'
+            WHERE id=?""", (wanted,))
+        self.conn.execute("""UPDATE messages SET from_name='Talent Operations',subject='Disarray',
+            body_text='An interview about a technical challenge' WHERE id=?""", (other,))
+        self.conn.commit()
+
+        for query, expected in (
+            ("ray", [wanted]),
+            ('subject:"technical interview" AND from:ray', [wanted]),
+            ('body:interview OR body:schedule', [other, wanted]),
+            ('technical AND NOT from:ray', [other]),
+        ):
+            with self.subTest(query=query):
+                response = self.client.get("/api/triage", params={"view": "all", "q": query})
+                self.assertEqual(response.status_code, 200, response.text)
+                result = response.json()
+                self.assertEqual([row["pk"] for group in result["groups"] for row in group["items"]], expected)
+                self.assertEqual(result["total"], len(expected))
+        recent = self.client.get("/api/triage", params={"view": "all", "q": "ray", "days": 30})
+        self.assertEqual(recent.json()["total"], 0)
+
     def test_triage_filters_views_and_keeps_message_bodies_out_of_rows(self):
         active = self.add_message("active")
         self.add_message("finished", done=True)
@@ -396,6 +421,67 @@ class FrontendApiTests(unittest.TestCase):
         self.assertNotIn("<script>", body_html)
         self.assertEqual(self.client.get("/api/messages/999999").status_code, 404)
 
+    def test_message_conversation_follows_headers_and_provider_ids_within_one_account(self):
+        from tests.web_client import sign_in_bidder
+
+        other = db.add_account(self.conn, label="other", email="other@example.test")
+        date = datetime(2026, 1, 1, 10, tzinfo=timezone.utc)
+
+        def mail(key, hour, *, account=None, refs=(), thread=None, folder="INBOX"):
+            pk = db.upsert_message(self.conn, NormalizedMessage(
+                account_id=account or self.account_id, account_label="personal", message_id=f"<{key}@example.test>",
+                uid=key, folder=folder, from_addr="hi@example.test", from_name="Recruiter", subject="Interview",
+                date_utc=date + timedelta(hours=hour), body=f"Body {key}", references=list(refs), thread_id=thread,
+            ))
+            db.save_classification(self.conn, pk, Classification(category="interview_invite"), "model", "v1")
+            return pk
+
+        root = mail("root", 0, folder="Archive")
+        mid = mail("middle", 1, refs=["<root@example.test>"], thread="provider-conversation")
+        newest = mail("newest", 3, refs=["<middle@example.test>"])
+        peer = mail("peer", 2, thread="provider-conversation")
+        other_mail = mail("middle", 4, account=other, refs=["<root@example.test>"], thread="provider-conversation")
+        singleton = mail("same-subject", 4, thread="singleton-provider-id")
+        sent_only = mail("sent-only", 5)
+        self.conn.executemany("""INSERT INTO mail_replies
+            (operation,message_pk,account_id,original_message_id,body,mode,mark_done,status,created_at,sent_at)
+            VALUES(?,?,?,?, 'My earlier reply','reply',0,'sent',?,?)""",
+            [(operation, pk, self.account_id, message_id, date.isoformat(), date.isoformat()) for operation, pk, message_id in (
+                ("reply-id", root, "<root@example.test>"), ("sent-only-id", sent_only, "<sent-only@example.test>"),
+            )])
+        self.conn.commit()
+
+        def marked():
+            response = self.client.get("/api/triage?view=all&days=-1")
+            self.assertEqual(response.status_code, 200, response.text)
+            return {item["pk"]: item["has_conversation"] for group in response.json()["groups"] for item in group["items"]}
+
+        self.assertEqual(marked(), {root: True, mid: True, newest: True, peer: True,
+                                    other_mail: False, singleton: False, sent_only: True})
+        response = self.client.get(f"/api/messages/{newest}")
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()["conversation"]
+        self.assertEqual([item["pk"] for item in result["messages"]], [newest, peer, mid, root])
+        self.assertEqual([item["body"] for item in result["sent"]], ["My earlier reply"])
+        self.assertIsNone(self.client.get(f"/api/messages/{root}?conversation=false").json()["conversation"])
+        self.assertIn("Body root", self.client.get(f"/api/messages/{root}?conversation=false").json()["body_html"])
+
+        sign_in_bidder(self.client)
+        self.conn.execute("""INSERT INTO bidder_assignments(bidder_id,account_id,account_label,start_date)
+            VALUES(1,?,'personal','2026-01-01')""", (self.account_id,))
+        self.conn.commit()
+        self.conn.execute("DROP TRIGGER mail_thread_refs_insert")
+        self.conn.execute("DROP TRIGGER mail_thread_refs_update")
+        self.conn.execute("DROP TABLE mail_thread_references")
+        self.conn.execute("PRAGMA user_version=73")
+        self.conn.commit()
+        response = self.client.get(f"/api/messages/{newest}")
+        self.assertEqual(response.status_code, 200, response.text)
+        bidder = response.json()
+        self.assertEqual([item["pk"] for item in bidder["conversation"]["messages"]], [newest, peer, mid, root])
+        self.assertEqual(bidder["conversation"]["sent"], [])
+        self.assertEqual(marked(), {root: True, mid: True, newest: True, peer: True, singleton: False, sent_only: False})
+
     def test_account_api_never_returns_credentials(self):
         response = self.client.get("/api/accounts")
 
@@ -418,6 +504,42 @@ class FrontendApiTests(unittest.TestCase):
         from mailcheck import read_marking
         read_marking._set_needs_permission(SimpleNamespace(id=self.account_id), 'me@example.test', True)
         self.assertIs(self.client.get('/api/accounts').json()['accounts'][0]['read_updates_need_permission'], True)
+
+    def test_create_outlook_event_retries_with_same_transaction_and_displays_one_event(self):
+        from unittest.mock import patch
+        from mailcheck.outlook_auth import ReconnectRequired
+        import httpx
+
+        self.conn.execute("UPDATE accounts SET provider='outlook' WHERE id=?", (self.account_id,))
+        self.conn.commit()
+        payload = {"operation": "7072ec53-72e1-4920-8303-b484476bd84f", "account_id": self.account_id,
+                   "title": "Meeting", "start": "2026-12-18T09:00", "end": "2026-12-18T09:30",
+                   "timezone": "America/Chicago", "attendees": ["Recruiter@example.test", "recruiter@example.test"]}
+        url = "/api/interviews/events"
+        with patch("mailcheck.sources.outlook.acquire_token", side_effect=ReconnectRequired("consent")):
+            self.assertEqual(self.client.post(url, json=payload).status_code, 409)
+
+        event = {"id": "graph-meeting", "iCalUId": "global-meeting", "subject": "Meeting",
+                 "start": {"dateTime": "2026-12-18T15:00:00", "timeZone": "UTC"},
+                 "end": {"dateTime": "2026-12-18T15:30:00", "timeZone": "UTC"}, "isOrganizer": True}
+        with patch("mailcheck.sources.outlook.acquire_token", return_value="test-token") as acquire, \
+                patch("mailcheck.sources.outlook.httpx.post", return_value=httpx.Response(201, json=event)) as post:
+            invalid = self.client.post(url, json={**payload, "end": "2026-12-18T08:30"})
+            self.assertEqual(invalid.status_code, 422)
+            post.assert_not_called()
+            first = self.client.post(url, json=payload)
+            retry = self.client.post(url, json=payload)
+            self.assertEqual(first.status_code, 201, first.text)
+            self.assertEqual(retry.json(), first.json())
+            self.assertEqual(acquire.call_args.kwargs["scopes"], ["Calendars.ReadWrite"])
+            self.assertEqual(post.call_count, 2)
+            for call in post.call_args_list:
+                self.assertEqual(call.args, ("https://graph.microsoft.com/v1.0/me/calendar/events",))
+                sent = call.kwargs["json"]
+                self.assertEqual(sent["transactionId"], payload["operation"])
+                self.assertEqual(sent["start"], {"dateTime": "2026-12-18T15:00:00", "timeZone": "UTC"})
+                self.assertEqual(sent["attendees"], [{"type": "required", "emailAddress": {"address": "recruiter@example.test"}}])
+        self.assertEqual([event["id"] for event in self.client.get("/api/interviews").json()["events"]], [first.json()["id"]])
 
     def test_calendar_account_colors_are_chosen_from_the_palette(self):
         def color():

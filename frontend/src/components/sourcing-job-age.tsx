@@ -18,7 +18,13 @@ export function useSourcingAgeClock(enabled = true) {
     const update = () => setNow(serverNow());
     update();
     const timer = window.setInterval(update, minute);
-    return () => window.clearInterval(timer);
+    window.addEventListener("focus", update);
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", update);
+      document.removeEventListener("visibilitychange", update);
+    };
   }, [enabled]);
   return now;
 }

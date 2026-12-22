@@ -4,19 +4,99 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { api, request } from "@/lib/api"
 import PaymentsPage from "./payments"
+import { MemoryRouter } from "react-router-dom"
 vi.mock("@/lib/api", () => ({ api: { post: vi.fn() }, request: vi.fn() }))
 const toastSpy = vi.hoisted(() => vi.fn())
 vi.mock("@/components/common", () => ({ Loading: ({ label }: { label: string }) => <div>{label}</div>, PageHeading: ({ title, action }: { title: string; action?: any }) => <><h1>{title}</h1>{action}</>, useToast: () => toastSpy }))
 const clients: QueryClient[] = []
 const data = () => ({ payment_visible:true, week_start: "2026-10-12", week_end: "2026-10-18", today: "2026-10-20", timezone: "America/Chicago", currency: "USD", dates: ["2026-10-12","2026-10-13","2026-10-14","2026-10-15","2026-10-16","2026-10-17","2026-10-18"], daily: [3,0,0,0,0,0,0], unassigned: 0, accounts: [{ id: 1, label: "Work inbox" }], bidders: [{ id: 1, name: "Alex", assignments: [{ id: 10, account_id: 1, account_label: "Work inbox", start_date: "2026-10-12", end_date: null }], daily: [3,0,0,0,0,0,0], total: 3, checked_daily: [3,0,0,0,0,0,0], payment: null }] })
-beforeEach(() => { vi.mocked(request).mockResolvedValue(data()); vi.mocked(api.post).mockResolvedValue({ ok: true }) })
-afterEach(() => { cleanup(); clients.splice(0).forEach(client => client.clear()); vi.resetAllMocks() })
+// Forces reduced motion so the bm-metric numbers' CountUp (components/count-up.tsx) lands
+// on its final value in the same tick it changes, instead of racing an in-flight tween.
+beforeEach(() => { vi.mocked(request).mockResolvedValue(data()); vi.mocked(api.post).mockResolvedValue({ ok: true }); vi.stubGlobal("matchMedia", () => Object.assign(new EventTarget(), { matches: true })) })
+afterEach(() => { cleanup(); clients.splice(0).forEach(client => client.clear()); vi.resetAllMocks(); vi.unstubAllGlobals() })
 function mount(readOnly = false, persist = false) { const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } }); clients.push(client); const page = <QueryClientProvider client={client}><PaymentsPage readOnly={readOnly} /></QueryClientProvider>; return render(persist ? <PageStateProvider scope="payments-remount-test">{page}</PageStateProvider> : page) }
 it("loads saved weekly totals on entry", async () => {
   mount()
   await screen.findByRole("heading", { name: "Bidder management" })
   expect(request).toHaveBeenCalledWith("/api/payments?refresh=false", { signal: expect.any(AbortSignal) })
   expect(api.post).not.toHaveBeenCalled()
+})
+it("keeps the US and Nigeria location badges beside bidders in the weekly chart", async () => {
+  const report = data()
+  const bidders = [...report.bidders, {...report.bidders[0], id:2, name:"Blair"}]
+  const place = {ip:"192.0.2.1", region:"", city:"", vpn:"no", last_seen:1,recent_foreign:[]}
+  vi.mocked(request).mockImplementation(async url => url === "/api/auth/bidder-locations"
+    ? {bidders:[{...place, bidder_id:1,country:"US"},{...place,bidder_id:2,country:"NG"}]}
+    : {...report,bidders})
+  const client = new QueryClient({defaultOptions:{queries:{retry:false}}})
+  clients.push(client)
+  render(<MemoryRouter><QueryClientProvider client={client}><PaymentsPage/></QueryClientProvider></MemoryRouter>)
+  const chart = within(await screen.findByRole("region", {name:"Weekly work progress"}))
+  expect(await chart.findByLabelText("Alex location: US")).toHaveProperty("textContent", "US")
+  expect(await chart.findByLabelText("Blair location: Nigeria")).toHaveProperty("textContent", "NG")
+})
+it("uses checked links and live backlog on a shared scale, including expanded accounts", async () => {
+  const report = data()
+  report.today = "2026-10-14"
+  const account = {account_id:1, account_label:"Work inbox", daily:[0,0,0,0,0,0,0], total:0, checked_daily:[20,0,40,0,0,0,0], workload_todo:60}
+  const first = {...report.bidders[0], checked_daily:[20,0,40,0,0,0,0], daily:[90,90,90,0,0,0,0], workload_todo:60,
+    account_breakdown:[account,...[2,3].map(id => ({...account, account_id:id, account_label:`Inbox ${id}`,checked_daily:[0,0,0,0,0,0,0],workload_todo:0}))]}
+  const second = {...first, id:2, name:"Blair", workload_todo:440, account_breakdown:first.account_breakdown.slice(0, 2)}
+  const third = {...report.bidders[0], id:3, name:"Casey", account_breakdown:[account]}
+  vi.mocked(request).mockResolvedValue({...report, bidders:[first, second, third]})
+  mount()
+  const chart = await screen.findByRole("region", {name:"Weekly work progress"})
+  const scope = within(chart)
+  expect(scope.queryByRole("button", {name:"Show workload accounts for Blair"})).toBeNull()
+  expect(scope.queryByRole("button", {name:"Show workload accounts for Casey"})).toBeNull()
+  const row = within(scope.getByRole("group", {name:"Alex workload"}))
+  expect(scope.getAllByLabelText("60 checked this week")).toHaveLength(2)
+  expect(scope.getAllByLabelText("40 checked today")[0]).toHaveProperty("textContent", "+40")
+  expect(row.getByRole("img", {name:/Oct 12, 2026: 20 checked/}).style.width).toBe("4%")
+  const today = row.getByRole("img", {name:/Oct 14, 2026: 40 checked/})
+  expect(today.style.width).toBe("8%")
+  fireEvent.focus(today)
+  expect(await screen.findByRole("tooltip")).toHaveProperty("textContent", expect.stringContaining("This week60"))
+  expect(row.getByRole("img", {name:/To do.*60/}).style.width).toBe("12%")
+  fireEvent.click(scope.getByRole("button", {name:"Show workload accounts for Alex"}))
+  expect(within(scope.getByRole("group", {name:"Work inbox workload"})).getByRole("img", {name:/To do.*60/}).style.width).toBe("12%")
+  expect(within(scope.getByRole("group", {name:"Blair workload"})).getByRole("img", {name:/To do.*440/}).style.width).toBe("88%")
+})
+
+it("keeps Today visible when previous days alone exceed the cap", async () => {
+  const report = data()
+  report.today = "2026-10-14"
+  const bidder = {...report.bidders[0], checked_daily:[540,0,40,0,0,0,0], workload_todo:40}
+  vi.mocked(request).mockResolvedValue({...report, bidders:[bidder]})
+  mount()
+  const chart = within(await screen.findByRole("region", {name:"Weekly work progress"}))
+  expect(chart.getByRole("img", {name:/540 checked/}).style.width).toBe("92%")
+  expect(chart.getByRole("img", {name:/40 checked. This week: 580/}).style.width).toBe("8%")
+  expect(chart.getByLabelText("620 links total. Bar capped at 500.")).toHaveProperty("textContent","620")
+})
+
+it("caps the axis at 500 and shows overflow only for workloads above 500", async () => {
+  const report = data()
+  const bidder = {...report.bidders[0], checked_daily:[100,0,0,0,0,0,0], workload_todo:900}
+  const exact = {...bidder,id:2,name:"Blair",workload_todo:400}
+  vi.mocked(request).mockImplementation(async url => ({
+    ...report, today:String(url).includes("&week=") ? "2026-10-20" : "2026-10-14", bidders:[bidder,exact],
+  }))
+  mount()
+  const chart = within(await screen.findByRole("region", {name:"Weekly work progress"}))
+  expect(chart.getByRole("img", {name:/To do.*900/}).style.width).toBe("80%")
+  const total = chart.getByLabelText("1,000 links total. Bar capped at 500.")
+  expect(total).toHaveProperty("textContent", "1,000")
+  fireEvent.focus(total)
+  const detail = within(await screen.findByRole("tooltip"))
+  expect(detail.getByText("Checked this week")).toBeTruthy()
+  expect(detail.getByText("900")).toBeTruthy()
+  expect(chart.getByRole("img", {name:/To do.*400/}).style.width).toBe("80%")
+  expect(chart.getAllByLabelText(/links total\. Bar capped at 500/)).toHaveLength(1)
+  fireEvent.click(chart.getByRole("button", {name:"Previous week"}))
+  const historical = within(await screen.findByRole("region", {name:"Weekly work progress"}))
+  await waitFor(() => expect(historical.queryByRole("img", {name:/To do/})).toBeNull())
+  expect(historical.getAllByRole("img", {name:/100 checked/})[0].style.width).toBe("20%")
 })
 it("records an admin-entered amount with the reviewed week and count", async () => {
   mount()
@@ -53,22 +133,25 @@ it("distinguishes checked applications from confirmation emails received", async
   const report = data() as any
   report.bidders[0].daily[0] = 112
   report.bidders[0].checked_daily = [60,0,0,0,0,0,0]
+  report.bidders[0].verified_daily = [62,0,0,0,0,0,0]
+  report.bidders[0].allocated_email_daily = [108,0,0,0,0,0,0]
   vi.mocked(request).mockResolvedValue(report)
   mount()
   const row = (await screen.findByRole("rowheader", {name: /Alex/})).closest("tr")!
-  expect(within(row).getAllByRole("cell")[0].textContent).toBe("60 / 112")
-  expect(within(row).getAllByTitle("Checked applications")[0].className).toBe("payment-checked-count")
-  expect(within(row).getAllByTitle("Application confirmation emails received")[0].className).toBe("payment-reply-count")
-  expect(within(row).getAllByRole("cell")[7].textContent).toBe("60")
-  expect(screen.getByText("Checked applications this week").parentElement!.querySelector("strong")!.textContent).toBe("60")
-  expect(screen.getByText(/Checked applications \/ confirmation emails received/)).toBeTruthy()
+  expect(within(row).getAllByRole("cell")[0].textContent).toBe("62 / 108")
+  expect(within(row).getAllByTitle("Verified links")[0].className).toBe("payment-checked-count")
+  expect(within(row).getAllByTitle("Allocated email applications")[0].className).toBe("payment-reply-count")
+  expect(within(row).getAllByRole("cell")[7].textContent).toBe("62 / 108")
+  expect(screen.getByText("Checked this week").parentElement!.querySelector("strong")!.textContent).toBe("62")
+  expect(screen.getByText(/Verified links \/ allocated email applications/)).toBeTruthy()
+  expect(screen.getByText(/Pay and daily minimums use verified links, including email matches and approved screenshots/)).toBeTruthy()
 })
 
 it("shows daily and weekly totals to guests without management or payment controls", async () => {
   mount(true)
   const name = await screen.findByRole("rowheader", { name: /Alex/ })
   const row = name.closest("tr")!
-  expect(within(row).getAllByRole("cell").map(cell => cell.textContent)).toEqual(["3","0","0","0","0","0","0","3","Rate not set / UnavailableNot recorded as paidAsk your admin to set a payment rate."])
+  expect(within(row).getAllByRole("cell").map(cell => cell.textContent)).toEqual(["3 / 3","0 / 0","0 / 0","0 / 0","0 / 0","0 / 0","0 / 0","3 / 3","Rate not set / UnavailableNot recorded as paidAsk your admin to set a payment rate."])
   expect(screen.queryByRole("button", { name: /Edit confirmed payment for Alex/ })).toBeNull()
   expect(screen.queryByText("Manage bidders and account assignments")).toBeNull()
   expect(screen.getByText("Monday–Sunday · America/Chicago")).toBeTruthy()
@@ -78,23 +161,24 @@ it("keeps management on Accounts for admins", async () => {
   expect(screen.queryByText("Manage bidders and account assignments")).toBeNull()
 })
 
-it("uses checked applications for overall totals and preserves bidder filtering", async () => {
+it("uses workload checks for summary totals and preserves bidder filtering", async () => {
   const report = data()
   report.today = "2026-10-12"
   report.bidders.push({ ...report.bidders[0], id: 2, name: "Blair" })
   report.daily=[6,0,0,0,0,0,0]
-  vi.mocked(request).mockResolvedValue(report)
+  const bidders = report.bidders.map(bidder => ({...bidder, workload_checked_daily:[4,0,0,0,0,0,0]}))
+  vi.mocked(request).mockResolvedValue({...report, bidders})
   mount()
-  const heading = await screen.findByText("Checked applications this week")
-  expect(heading.parentElement!.querySelector("strong")!.textContent).toBe("6")
+  const heading = await screen.findByText("Checked this week")
+  expect(heading.parentElement!.querySelector("strong")!.textContent).toBe("8")
   const today = screen.getByText("Checked today")
-  expect(today.parentElement!.querySelector("strong")!.textContent).toBe("6")
+  expect(today.parentElement!.querySelector("strong")!.textContent).toBe("8")
   const footer = document.querySelector("tfoot tr")!
   expect(within(footer as HTMLElement).getAllByRole("cell")[0].textContent).toBe("6 / 6")
-  expect(within(footer as HTMLElement).getAllByRole("cell")[7].textContent).toBe("6")
+  expect(within(footer as HTMLElement).getAllByRole("cell")[7].textContent).toBe("6 / 6")
   fireEvent.change(screen.getByLabelText("Bidder"), { target: { value: "2" } })
   expect(screen.queryByRole("rowheader", {name: /Alex/})).toBeNull()
-  expect(heading.parentElement!.querySelector("strong")!.textContent).toBe("3")
+  expect(heading.parentElement!.querySelector("strong")!.textContent).toBe("4")
 })
 
 it("puts shared-account bidders together using only assignments active that week", async () => {
@@ -119,10 +203,10 @@ it("shows unallocated confirmations without assigning them to bidder estimates",
   mount()
   const row = (await screen.findByRole("rowheader", {name: /Unallocated confirmed applications/})).closest("tr")!
   expect(within(row).getAllByRole("cell")[0].textContent).toBe("0 / 3")
-  expect(screen.getByText("Checked applications this week").parentElement!.querySelector("strong")!.textContent).toBe("0")
+  expect(screen.getByText("Checked this week").parentElement!.querySelector("strong")!.textContent).toBe("0")
   fireEvent.change(screen.getByLabelText("Bidder"), {target: {value: "1"}})
   expect(screen.queryByRole("rowheader", {name: /Unallocated confirmed applications/})).toBeNull()
-  expect(screen.getByText("Checked applications this week").parentElement!.querySelector("strong")!.textContent).toBe("0")
+  expect(screen.getByText("Checked this week").parentElement!.querySelector("strong")!.textContent).toBe("0")
 })
 
 it("Refresh uses the displayed week and refreshes sourcing views", async () => {
@@ -132,7 +216,7 @@ it("Refresh uses the displayed week and refreshes sourcing views", async () => {
   await waitFor(() => expect(api.post).toHaveBeenCalledWith("/api/payments/refresh", {week:"2026-10-12",mode:"refresh"}))
   await waitFor(() => expect(dispatch.mock.calls.some(([event]) => event.type === "mailcheck:check-completed")).toBe(true))
 })
-it("sums daily checked applications for the weekly total even when checked counts differ",async()=>{
+it("sums daily confirmed applications for the weekly total even when checked counts differ",async()=>{
  const report=data() as any
  report.bidders[0].name='Dany'
  report.bidders[0].daily=[0,7,60,91,82,1,0]
@@ -143,9 +227,9 @@ it("sums daily checked applications for the weekly total even when checked count
  vi.mocked(request).mockResolvedValue(report)
  mount()
  const row=(await screen.findByRole('rowheader',{name:/Dany/})).closest('tr')!
- expect(within(row).getAllByRole('cell')[7].textContent).toBe('172')
+ expect(within(row).getAllByRole('cell')[7].textContent).toBe('172 / 241')
  fireEvent.click(within(row).getByRole('button',{name:/Edit confirmed payment for Dany/}))
- expect(screen.getByText(/172 checked applications/)).toBeTruthy()
+ expect(screen.getByText(/241 verified links/)).toBeTruthy()
 })
 it('copies every bidder recorded payment in the selected week with its wallet',async()=>{
  const report=data() as any,writeText=vi.fn().mockResolvedValue(undefined)
@@ -163,7 +247,7 @@ it('does not copy an incomplete report and identifies missing bidder details',as
 })
 it('prefills calculated weekly pay and can save a manual amount without marking paid',async()=>{
  const report=data() as any
- Object.assign(report.bidders[0],{daily:[400,0,0,0,0,0,0],checked_daily:[309,0,0,0,0,0,0],pay_per_bid:'0.05',adjustment_percent:'20',calculated_amount_cents:1854,payable_amount_cents:1854,amount_override_cents:null})
+ Object.assign(report.bidders[0],{daily:[400,0,0,0,0,0,0],checked_daily:[309,0,0,0,0,0,0],verified_daily:[309,0,0,0,0,0,0],payroll_application_count:309,pay_per_bid:'0.05',adjustment_percent:'20',calculated_amount_cents:1854,payable_amount_cents:1854,amount_override_cents:null})
  vi.mocked(request).mockResolvedValue(report);mount()
  fireEvent.click(await screen.findByRole('button',{name:/Edit confirmed payment for Alex/}))
  const input=screen.getByLabelText('Amount (USD)') as HTMLInputElement
@@ -187,7 +271,7 @@ it('edits an already-paid amount and can apply the current calculated amount',as
  expect(amount.value).toBe('18.54')
  fireEvent.change(amount,{target:{value:'22.50'}})
  fireEvent.click(screen.getByRole('button',{name:'Save changes'}))
- await waitFor(()=>expect(api.post).toHaveBeenCalledWith('/api/payments/bidders/1/paid/edit',{week:'2026-10-12',expected_count:309,expected_rule:{minimum_daily:0,amount_cents:0},expected_calculated_amount_cents:1854,expected_revision:0,amount:'22.50',note:'Original note'}))
+ await waitFor(()=>expect(api.post).toHaveBeenCalledWith('/api/payments/bidders/1/paid/edit',{week:'2026-10-12',expected_count:400,expected_rule:{minimum_daily:0,amount_cents:0},expected_calculated_amount_cents:1854,expected_revision:0,amount:'22.50',note:'Original note'}))
 })
 it('defaults the blue confirmed amount to the estimate until manually changed',async()=>{
  const report=data() as any
@@ -265,10 +349,10 @@ it.each([false,true])("expands account counts with bidder visibility readOnly=%s
  fireEvent.click(toggle)
  const work=screen.getByRole("row",{name:"Alex · Work inbox"})
  const other=screen.getByRole("row",{name:"Alex · Other inbox"})
- expect(within(work).getAllByRole("cell")[0].textContent).toBe(readOnly ? "1" : "1 / 2")
- expect(within(other).getAllByRole("cell")[0].textContent).toBe(readOnly ? "2" : "2 / 1")
+ expect(within(work).getAllByRole("cell")[0].textContent).toBe("1 / 2")
+ expect(within(other).getAllByRole("cell")[0].textContent).toBe("2 / 1")
  expect(screen.getByRole("button",{name:"Hide accounts for Alex"}).getAttribute("aria-expanded")).toBe("true")
- expect(within(screen.getByRole("rowheader",{name:"Total"}).closest("tr")!).getAllByRole("cell")[0].textContent).toBe(readOnly ? "3" : "3 / 3")
+ expect(within(screen.getByRole("rowheader",{name:"Total"}).closest("tr")!).getAllByRole("cell")[0].textContent).toBe("3 / 3")
  fireEvent.click(screen.getByRole("button",{name:"Hide accounts for Alex"}))
  expect(screen.queryByRole("row",{name:"Alex · Work inbox"})).toBeNull()
 })
@@ -281,17 +365,17 @@ it('masks account emails in visible labels and accessible row names without chan
  mount(true)
  fireEvent.click(await screen.findByRole('button',{name:'Show accounts for Alex'}))
  expect(screen.getByRole('row',{name:'Alex · Primary (d****y@outlook.com)'})).toBeTruthy()
- expect(screen.getByText('Primary (d****y@outlook.com)')).toBeTruthy()
+ expect(within(screen.getByRole('row',{name:'Alex · Primary (d****y@outlook.com)'})).getByText('Primary (d****y@outlook.com)')).toBeTruthy()
  expect(document.body.innerHTML).not.toContain('danny@outlook.com')
  expect(report.bidders[0].account_breakdown[0].account_label).toBe(label)
 })
 
-it("explains when saved payment counts differ from the checked payment basis", async () => {
+it("explains when saved payment counts differ from the confirmed payment basis", async () => {
  const report=data() as any
  report.bidders[0].payment={amount_cents:1000,application_count:171,paid_at:"2026-10-19T12:00:00Z",note:"",revision:0}
  vi.mocked(request).mockResolvedValue(report);mount()
  fireEvent.click(await screen.findByRole("button",{name:/Edit confirmed payment for Alex/}))
- expect(await screen.findByText("Recorded count: 171; current checked total: 3. Saved payment unchanged.")).toBeTruthy()
+ expect(await screen.findByText("Recorded count: 171; current verified total: 3. Saved payment unchanged.")).toBeTruthy()
  expect(screen.getByLabelText("Before / after deductions").textContent).not.toContain("$10.00")
 })
 it("explains stale manual amount reviews without changing the saved amount", async () => {
@@ -299,23 +383,24 @@ it("explains stale manual amount reviews without changing the saved amount", asy
  Object.assign(report.bidders[0],{amount_override_cents:1200,override_application_count:171,calculated_amount_cents:18,payable_amount_cents:1200})
  vi.mocked(request).mockResolvedValue(report);mount()
  fireEvent.click(await screen.findByRole("button",{name:/Edit confirmed payment for Alex/}))
- expect(await screen.findByText("Saved amount reviewed at 171 count; current checked total: 3.")).toBeTruthy()
+ expect(await screen.findByText("Saved amount reviewed at 171 count; current verified total: 3.")).toBeTruthy()
  expect(screen.getByLabelText("Before / after deductions").textContent).toBe("$0.18 / $0.18")
 })
 
-it("shows bidders checked counts only even if a cached payload contains replies", async () => {
+it("shows bidders both their checked and confirmed totals, ignoring unrelated cached fields", async () => {
  const report=data() as any
  report.daily=[171,0,0,0,0,0,0]
- Object.assign(report.bidders[0],{daily:[171,0,0,0,0,0,0],checked_daily:[76,0,0,0,0,0,0],received_reply_total:171,payment:{amount_cents:456,application_count:171,paid_at:"2026-10-19T12:00:00Z",note:""}})
+ Object.assign(report.bidders[0],{daily:[171,0,0,0,0,0,0],checked_daily:[76,0,0,0,0,0,0],received_reply_total:999,payment:{amount_cents:456,application_count:171,paid_at:"2026-10-19T12:00:00Z",note:""}})
  report.unallocated_daily=[93,0,0,0,0,0,0]
  vi.mocked(request).mockResolvedValue(report);mount(true)
  const row=(await screen.findByRole("rowheader",{name:/Alex/})).closest("tr")!
- expect(within(row).getAllByRole("cell")[0].textContent).toBe("76")
- expect(screen.queryAllByTitle("Application confirmation emails received")).toHaveLength(0)
- expect(document.querySelector(".payment-reply-count")).toBeNull()
- expect(screen.queryByText(/confirmed applications/i)).toBeNull()
+ expect(within(row).getAllByRole("cell")[0].textContent).toBe("76 / 171")
+ expect(screen.queryAllByTitle("Allocated email applications").length).toBeGreaterThan(0)
+ expect(document.querySelector(".payment-reply-count")).toBeTruthy()
+ // Still admin-only: who the confirmed totals come from, and payment review detail.
+ expect(screen.queryByText(/Unallocated confirmed applications/)).toBeNull()
  expect(screen.queryByText(/Recorded count:/)).toBeNull()
- expect(document.querySelector("tfoot td")!.textContent).toBe("76")
+ expect(document.querySelector("tfoot td")!.textContent).toBe("76 / 171")
 })
 
 it('saves the daily rule explicitly and refreshes net pay while preserving recorded pay', async () => {

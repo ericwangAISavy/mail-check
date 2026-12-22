@@ -343,6 +343,10 @@ class InterviewBackfillTests(unittest.TestCase):
     def test_v7_upgrade_keeps_existing_mail_and_handled_state(self):
         pk,_=self.message();db.set_handled(self.conn,pk,True)
         for table in ('interview_sources','interview_scans','interview_events'):self.conn.execute(f'DROP TABLE {table}')
+        self.conn.execute('DROP INDEX idx_mail_thread_provider')
+        self.conn.execute('DROP TRIGGER mail_thread_refs_insert')
+        self.conn.execute('DROP TRIGGER mail_thread_refs_update')
+        self.conn.execute('DROP TABLE mail_thread_references')
         for column in ('calendar_data','thread_id','references_json','interview_text'):self.conn.execute(f'ALTER TABLE messages DROP COLUMN {column}')
         self.conn.execute('PRAGMA user_version=7');self.conn.commit()
         upgraded=db.connect(self.path)

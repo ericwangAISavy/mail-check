@@ -50,7 +50,7 @@ class IncrementalCalendarTests(unittest.TestCase):
 
     def run_sync(self, *, incremental=True):
         self.paths = []
-        cfg = config.Config(); cfg.llm.base_url = "http://model.test"
+        cfg = config.Config(); cfg.llm.base_url = "http://model.test"; cfg.llm.model = "m"
         with patch.object(pipeline, "build_source", return_value=self.source(handler=self.graph)), \
              patch("mailcheck.calendar_analysis.LLMClient.from_config", side_effect=AssertionError("no inference")):
             return interviews.collect_calendar_events(self.conn, cfg, account_label="work",

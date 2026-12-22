@@ -16,14 +16,12 @@ export type RateAvailability = { available: boolean; reason: string | null; emai
 export type BidderPoint = { carryover: number; new: number; available: number; completed: number; expired: number; remaining: number; completion_rate: number | null; checked: number } | null
 export type WorkloadPoint = { new: number | null; checked: number | null; backlog: number | null; expired: number | null }
 export type Grain = "daily" | "weekly"
-export type AttentionItem = { id: string; severity: "critical" | "warning" | "info"; count: number; href: string; label: string; detail: string }
 export type DashboardMetrics = {
   as_of: string; timezone: string; today: string
   range: { weeks: number | null; start: string; end: string }
   summaries: { week_start: string; week_end: string; applications: ApplicationSummary; interviews: InterviewSummary }
   profiles: { weeks: Bucket[]; days: Bucket[]; series: ProfileSeries[]; total: { points: ProfilePoints; daily: ProfilePoints }; rates: Record<"interview_rate" | "rejection_rate", RateAvailability>; cohort_days: number; mature_through: string; replies_since: string | null }
   bidders: Record<Grain, { buckets: Bucket[]; series: { id: number; name: string; points: BidderPoint[] }[]; total: BidderPoint[]; workload: WorkloadPoint[] }> & { history_since: string | null }
-  attention: AttentionItem[]
   payments: { week_start: string; week_end: string; currency: string; gross_cents: number; deductions_cents: number; net_payable_cents: number; recorded_cents: number; outstanding_cents: number | null; reconciled: boolean; week_ended: boolean; missing_rates: string[]; checked: number; bidders: number }
 }
 

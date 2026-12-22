@@ -11,6 +11,7 @@ import tomllib
 from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[1]
+CONFIRMATION_MANIFEST = 'frontend/confirmation/public/manifest.json'
 VERSION = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")
 
 
@@ -62,6 +63,9 @@ def check(root=ROOT, base=None):
     lock = json.loads((root/'frontend/package-lock.json').read_text(encoding='utf-8'))
     versions = [pyproject['project']['version'], runtime.group(1) if runtime else None,
                 package['version'], lock['version'], lock['packages']['']['version']]
+    manifest = root/CONFIRMATION_MANIFEST
+    if manifest.is_file():
+        versions.append(json.loads(manifest.read_text(encoding='utf-8'))['version'])
     if any(value != version for value in versions):
         raise ValueError('Release, Python, frontend, and lockfile versions must match.')
     if (root/'docs/CHANGELOG.md').read_text(encoding='utf-8') != changelog(releases):
@@ -72,7 +76,7 @@ def check(root=ROOT, base=None):
         if not exists.returncode:
             before = json.loads(git(root, 'show', base+':releases.json'))
             changed = git(root, 'diff', '--name-only', base, '--').splitlines()
-            runtime_changed = any(path.startswith(('mailcheck/','frontend/src/','tools/')) or path in (
+            runtime_changed = any(path.startswith(('mailcheck/','frontend/src/','frontend/confirmation/','tools/')) or path in (
                 'pyproject.toml','frontend/package.json','frontend/package-lock.json') for path in changed)
             if runtime_changed and version_tuple(version) <= version_tuple(before[0]['version']):
                 raise ValueError('Runtime changes require a version bump and release notes. Run tools/release.py patch or minor.')
@@ -97,7 +101,9 @@ def bump(root, kind, title, notes, released_on=None):
     files = {'releases.json':json.dumps(releases, indent=2, ensure_ascii=False)+'\n', 'docs/CHANGELOG.md':changelog(releases)}
     files['pyproject.toml'] = re.sub(r'^version = "[^"]+"', f'version = "{version}"', (root/'pyproject.toml').read_text(encoding='utf-8'), count=1, flags=re.M)
     files['mailcheck/__init__.py'] = re.sub(r'^__version__ = "[^"]+"', f'__version__ = "{version}"', (root/'mailcheck/__init__.py').read_text(encoding='utf-8'), count=1, flags=re.M)
-    for name in ('frontend/package.json','frontend/package-lock.json'):
+    for name in ('frontend/package.json','frontend/package-lock.json',CONFIRMATION_MANIFEST):
+        if name == CONFIRMATION_MANIFEST and not (root/name).is_file():
+            continue
         data = json.loads((root/name).read_text(encoding='utf-8'))
         data['version'] = version
         if name.endswith('package-lock.json'): data['packages']['']['version'] = version

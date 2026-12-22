@@ -230,11 +230,13 @@ def _rule(rules,company,role):
 
 
 def _native_history(conn, account_id):
+    cutoff = time.time() - sheets.LINK_RETENTION_SECONDS
     rows = conn.execute("""SELECT v.value AS url,r.id,
           EXISTS(SELECT 1 FROM native_cells value JOIN native_columns c ON c.id=value.column_id
                  WHERE value.row_id=r.id AND c.kind='check' AND value.value='true') AS checked
         FROM native_tabs t JOIN native_rows r ON r.tab_id=t.id JOIN native_columns col ON col.tab_id=t.id AND col.kind='link'
-        JOIN native_cells v ON v.column_id=col.id AND v.row_id=r.id WHERE t.account_id=? AND trim(v.value)!=''""",(account_id,))
+        JOIN native_cells v ON v.column_id=col.id AND v.row_id=r.id WHERE t.account_id=? AND trim(v.value)!=''
+          AND COALESCE(r.link_updated_at,r.created_at,?)>=?""",(account_id,cutoff,cutoff))
     history = {}
     for row in rows:
         key = filters.link_key(row["url"])
@@ -579,7 +581,7 @@ def confirm_receipt(conn, row_id, message_id):
 
 
 def row_statuses(conn,tab_id):
-    return {r["native_row"]:{"queueItemId":r["id"],"status":r["status"],"source":r["source"],
+    return {r["native_row"]:{"queueItemId":r["id"],"status":r["status"],"source":r["source"],"category":r["category"],
             **{k:r[v] for k,v in (("mode","mode"),("reason","reason"),("attemptId","attempt")) if r[v]}}
         for r in conn.execute("""SELECT j.* FROM auto_bid_jobs j JOIN native_rows r ON r.id=j.native_row
             WHERE j.tab_id=? AND r.tab_id=j.tab_id""",(tab_id,))}
@@ -608,7 +610,7 @@ def _operator_id(conn,job,operator,*,recovery=False):
 def manual_open(conn,tab,row_id,job_created_at,operation_id,operator):
     with atomic_write(conn):
         job=_manual_job(conn,tab,row_id)
-        if job is None:
+        if job is None or job["category"] == "complex":
             return None
         op=_uuid(operation_id)
         a,gen=job["account_id"],job["generation"]

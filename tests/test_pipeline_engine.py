@@ -77,7 +77,23 @@ def test_the_interview_opens_the_track_and_earlier_email_attaches(conn):
     opp = only(board(conn))
     assert [e["kind"] for e in opp["timeline"]] == ["event", "interview_invite"]
     assert opp["actions"] == [] and opp["next_interview"]["stage"] == "Screening"
-    assert set(opp["views"]) >= {"upcoming", "in_progress"}
+    assert set(opp["views"]) == {"all", "upcoming"}
+
+
+def test_in_progress_requires_an_active_technical_or_final_round(conn):
+    aid = account(conn)
+    for company in ("Screen only", "Assessment", "Technical", "Final", "Rejected", "Cancelled"):
+        event(conn, aid, NOW - timedelta(days=6), company=company)
+    mail(conn, aid, "assessment", NOW - timedelta(days=2), company="Assessment")
+    event(conn, aid, NOW + timedelta(days=1), company="Technical", stage="Technical Interview")
+    event(conn, aid, NOW - timedelta(days=1), company="Final", stage="Final Round")
+    event(conn, aid, NOW - timedelta(days=2), company="Rejected", stage="Technical Interview")
+    mail(conn, aid, "rejection", NOW - timedelta(days=1), company="Rejected")
+    event(conn, aid, NOW + timedelta(days=1), company="Cancelled", stage="Technical Interview", status="Cancelled")
+
+    result = board(conn)
+    assert result["counts"]["in_progress"] == 2
+    assert {item["company"] for item in result["opportunities"] if "in_progress" in item["views"]} == {"Technical", "Final"}
 
 
 def test_a_new_invitation_after_an_interview_asks_to_schedule(conn):

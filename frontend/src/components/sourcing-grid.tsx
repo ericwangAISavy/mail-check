@@ -1,4 +1,5 @@
 import {AutoBidLink} from "./auto-bid-link";
+import {ScreenshotReview, screenshotLabels} from "./sourcing-screenshot";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   DataGrid,
@@ -46,6 +47,7 @@ export function SheetGrid({
   onAgeOrderChange,
   onResize,
   onEditingChange,
+  onEvidenceChanged,
   onPaste,
   onAppendRows,
   ariaLabel = "Job sourcing spreadsheet",
@@ -64,6 +66,7 @@ export function SheetGrid({
   onAgeOrderChange?: (order: JobAgeOrder | undefined) => void;
   onResize?: (col: number, width: number) => void;
   onEditingChange?: (active: boolean) => void;
+  onEvidenceChanged?: () => void;
   onPaste?: () => void;
   onAppendRows?: (rows: string[][]) => void;
   ariaLabel?: string;
@@ -80,6 +83,16 @@ export function SheetGrid({
   const count = snapshot.columns.length;
   const headerHeight = rowMode ? 36 : 28;
   const checkedRows = useMemo(()=>checkedSourcingRows(snapshot,changes),[snapshot,changes]);
+  const renderScreenshotReview = (row: Row) => {
+    const evidence = snapshot.screenshot_rows?.[snapshot.row_ids[row.id]];
+    if (!evidence) return null;
+    return <span className={rowMode ? "sourcing-screenshot-actions sheet-screenshot-review" : "sourcing-screenshot-actions"}>
+      <span className="sourcing-screenshot-badge" data-decision={evidence.decision} title={screenshotLabels[evidence.decision]}>
+        {evidence.decision === "pending" ? "Pending review" : screenshotLabels[evidence.decision]}
+      </span>
+      <ScreenshotReview key={evidence.id} tabId={snapshot.id} evidence={evidence} onReviewed={onEvidenceChanged}/>
+    </span>;
+  };
   // Which saved jobs the tab's bidder has opened; absent when the tab cannot track opens.
   const openedRows = useMemo(()=>snapshot.opened_row_ids ? new Set(snapshot.opened_row_ids) : null,[snapshot.opened_row_ids]);
   const linkColumn = snapshot.columns.findIndex(column => column.kind === "link");
@@ -149,7 +162,8 @@ export function SheetGrid({
   const rowIds = useMemo(() => visible.map(row => snapshot.row_ids[row]), [visible, snapshot.row_ids]);
   const rowOrder = rowIds.join(":");
   const selectionContext = JSON.stringify(showAdded ? [highlightRow, view.day, view.find, view.filter, view.filterColumn,
-    view.direction, view.sortColumn, view.queue?.status, view.queue?.focus, view.queue?.reverse, view.queue?.ageOrder] : [highlightRow, view.day]);
+    view.direction, view.sortColumn, view.queue?.status, view.queue?.focus, view.queue?.reverse, view.queue?.ageOrder, view.pendingScreenshotsOnly]
+    : [highlightRow, view.day, view.pendingScreenshotsOnly]);
   const previousSelectionView = useRef<{ context: string; ids: string[] } | null>(null);
   useLayoutEffect(() => {
     stopDrag.current();
@@ -218,6 +232,29 @@ export function SheetGrid({
   /** Copied rows start unchecked: blank every Check column value. */
   const withoutChecks = (matrix: string[][], offset: number) =>
     matrix.map(r => r.map((value, ci) => snapshot.columns[offset + ci]?.kind === "check" ? "" : value));
+  const readPaste = (clipboard: DataTransfer, offset = 0) => {
+    const links = new Set(snapshot.columns.flatMap((col, index) => col.kind === "link" && index >= offset ? [index - offset] : []));
+    return parseClipboardRows(clipboard.getData("text/plain"), clipboard.getData("text/html"), links)
+      .filter(values => values.some(value => value.trim()));
+  };
+  const appendPaste = (matrix: string[][]) => {
+    const link = snapshot.columns.findIndex(column => column.kind === "link");
+    const first = matrix[0];
+    const standardTitles: Record<string, string> = {company:"company", role:"role", link:"job link", check:"check"};
+    const hasHeader = link >= 0 && !!first?.[link] && first.every((value, index) => {
+      const column = snapshot.columns[index];
+      const label = value.trim().toLowerCase();
+      return !!column && (label === column.title.trim().toLowerCase() || label === standardTitles[column.kind ?? ""]);
+    });
+    const jobs = hasHeader ? matrix.slice(1) : matrix;
+    const values = link >= 0 && jobs.every(row => row.length === 1 && /^https?:\/\/\S+$/i.test(row[0].trim()))
+      ? jobs.map(([url]) => [...Array<string>(link).fill(""),url.trim()]) : jobs;
+    if (!values.length) return;
+    if (values.some(row => row.length > count)) {window.alert("The copied rows have more columns than this sheet."); return;}
+    if (values.reduce((sum, row) => sum + row.length, 0) > 10000) {window.alert("Paste up to 10,000 cells at a time."); return;}
+    if (changes.length) {window.alert("Save current edits before appending pasted rows."); return;}
+    onAppendRows?.(withoutChecks(values, 0));
+  };
   // With no job rows there is no cell to paste into (the field names are
   // fixed headings), so a paste into the empty table adds the copied rows.
   const empty = rows.length === 0 && !disabled && !!onAppendRows;
@@ -226,23 +263,19 @@ export function SheetGrid({
     event.preventDefault();
     let matrix: string[][];
     try {
-      matrix = parseClipboardRows(event.clipboardData.getData("text/plain"), event.clipboardData.getData("text/html")).filter(values => values.some(value => value.trim()));
+      matrix = readPaste(event.clipboardData);
     } catch (error) {
       window.alert(error instanceof Error ? error.message : "Could not read the copied rows. Try copying them again.");
       return;
     }
-    if (!matrix.length) return;
-    if (matrix.reduce((n, r) => n + r.length, 0) > 10000) {window.alert("Paste up to 10,000 cells at a time."); return;}
-    if (matrix.some(r => r.length > count)) {window.alert("The copied rows have more columns than this sheet."); return;}
-    if (changes.length) {window.alert("Save current edits before appending pasted rows."); return;}
-    onAppendRows(withoutChecks(matrix, 0));
+    appendPaste(matrix);
   };
   const pasteRef = useRef(pasteIntoEmptyDay);
   pasteRef.current = pasteIntoEmptyDay;
-  // Ctrl+V after clicking the empty table area (which holds no focusable
-  // cell) lands on the page body; treat it as a paste into this empty day.
+  // Clicking whitespace in the sheet can leave browser focus on the body.
+  const acceptsPagePaste = empty || (rowMode && !disabled && !!onAppendRows);
   useEffect(() => {
-    if (!empty) return;
+    if (!acceptsPagePaste) return;
     const onPaste = (event: ClipboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (target?.closest?.("input,textarea,select,[contenteditable=''],[contenteditable='true'],[role='dialog']")) return;
@@ -251,7 +284,7 @@ export function SheetGrid({
     };
     document.addEventListener("paste", onPaste);
     return () => document.removeEventListener("paste", onPaste);
-  }, [empty]);
+  }, [acceptsPagePaste]);
   const [viewportWidth, setViewportWidth] = useState(0);
   useLayoutEffect(() => {
     const element = grid.current?.element;
@@ -266,6 +299,7 @@ export function SheetGrid({
   // Company and Role share the rest. The row number takes only what it needs.
   const numberWidth = rowMode ? 44 : 48;
   const addedWidth = 64;
+  const screenshotWidth = rowMode && Object.keys(snapshot.screenshot_rows ?? {}).length ? 274 : 0;
   const actionWidth = (col: Snapshot["columns"][number]) => {
     if (!rowMode) return null;
     if (col.kind === "link") return showAdded ? 62 : 76;
@@ -274,7 +308,7 @@ export function SheetGrid({
   };
   const flexible = (col: Snapshot["columns"][number]) =>
     col.kind !== "check" && actionWidth(col) == null && (showAdded && (col.kind === "company" || col.kind === "role") || !col.width || col.width === 220);
-  const fixedWidth = snapshot.columns.reduce((sum, col) => sum + (flexible(col) ? 0 : actionWidth(col) ?? (col.width || 76)), numberWidth + (showAdded ? addedWidth : 0));
+  const fixedWidth = snapshot.columns.reduce((sum, col) => sum + (flexible(col) ? 0 : actionWidth(col) ?? (col.width || 76)), numberWidth + screenshotWidth + (showAdded ? addedWidth : 0));
   const flexibleCount = snapshot.columns.filter(flexible).length;
   // Role and company carry the meaning people scan for; the link column only needs its site.
   const weight = (col: Snapshot["columns"][number]) => col.kind === "role" ? showAdded ? 1.8 : 1.35 : col.kind === "link" ? 0.8 : 1;
@@ -324,12 +358,16 @@ export function SheetGrid({
           style = normalStyle({ ...cell?.style, ...change?.style }),
           text = String(row[String(c)]);
         if (definition.kind === "check" && row.id > 0) {
+           const evidence = snapshot.screenshot_rows?.[snapshot.row_ids[row.id]];
+           const pending = evidence?.decision === "pending" ? evidence.id : undefined;
           const input = <input
           type="checkbox" aria-label={`Check row ${(indices.get(row.id) ?? 0)+1}`}
-          title={cell?.checked_at ? `Confirmation received ${new Intl.DateTimeFormat("en-US", {timeZone:"America/Chicago",dateStyle:"medium",timeStyle:"short"}).format(new Date(cell.checked_at))} · Chicago` : text === "true" ? "Checked; no matching confirmation timestamp recorded" : "Not checked"}
-          className="sourcing-check" checked={text === "true"} disabled={disabled || text === "true" || !snapshot.columns.some((column, index) => column.kind === "link" && String(row[String(index)]).trim())}
+          title={cell?.checked_at ? `Confirmation received ${new Intl.DateTimeFormat("en-US", {timeZone:"America/Chicago",dateStyle:"medium",timeStyle:"short"}).format(new Date(cell.checked_at))} · Chicago` : text === "true" ? "Checked; no matching confirmation timestamp recorded" : pending ? "Check and approve screenshot" : "Not checked"}
+           className="sourcing-check" checked={text === "true"} disabled={disabled || text === "true" || !snapshot.columns.some((column, index) => column.kind === "link" && String(row[String(index)]).trim())}
           onClick={event => event.stopPropagation()}
-          onChange={event => { if (!disabled && text !== "true") apply([{row: row.id, col: c, value: String(event.target.checked)}]); }}
+           onChange={event => { if (!disabled && text !== "true") apply([{
+             row: row.id, col: c, value: String(event.target.checked), ...(pending ? {screenshotEvidenceId:pending} : {})
+           }]); }}
           />;
           return showAdded ? <label className="sheet-check-target" onClick={event => event.stopPropagation()}>{input}</label> : input;
         }
@@ -346,9 +384,11 @@ export function SheetGrid({
           >
             {rowMode && definition.kind === "company" && jobOpenState(row.id) === "unopened" &&
               <span className="sourcing-unread-dot" data-testid="unread-dot" title="Not opened by the bidder yet" aria-hidden="true" />}
+            {!rowMode && definition.kind === "link" && renderScreenshotReview(row)}
             {!showAdded && definition.kind === "company" && row.id > 0 && view.queue && rowLifecycle(snapshot, row.id, (_, col) => String(row[String(col)] ?? ""), view.queue.now, view.queue.dayStart).expiring ? (
               <><span className="sheet-expiring" role="img" aria-label="Expiring soon" title="Expiring soon: less than 48 hours left"><Clock3 size={14} aria-hidden="true" /></span><span className="sheet-company-text">{text}</span></>
-            ) : definition.kind === "link" && snapshot.auto_bid_rows?.[snapshot.row_ids[row.id]] ? (
+            ) : definition.kind === "link" && snapshot.auto_bid_rows?.[snapshot.row_ids[row.id]] &&
+                snapshot.auto_bid_rows[snapshot.row_ids[row.id]].category !== "complex" ? (
                <AutoBidLink key={snapshot.row_ids[row.id]} tabId={snapshot.id} rowId={snapshot.row_ids[row.id]}
                  createdAt={snapshot.row_created?.[row.id]} job={snapshot.auto_bid_rows[snapshot.row_ids[row.id]]} admin />
              ) : definition.kind === "link" && /^https?:\/\//i.test(text) ? (
@@ -378,6 +418,15 @@ ${checkedRows.has(row.id)?"Checked job · read only. Ctrl/Cmd+click to open.":"C
       },
     })),
   ];
+  if (screenshotWidth) {
+    const check = snapshot.columns.findIndex(column => column.kind === "check");
+    columns.splice(check < 0 ? columns.length : check + 2, 0, {
+      key: "screenshot",
+      name: "Screenshot",
+      width: screenshotWidth,
+      renderCell: ({row}) => renderScreenshotReview(row),
+    });
+  }
   if (showAdded) columns.splice(1 + addedColumnIndex(snapshot.columns), 0, {
     key: "added", name: "Added", width: addedWidth, sortable: !!onAgeOrderChange,
     headerCellClass: "sheet-added-col", cellClass: "sheet-added-col",
@@ -422,6 +471,7 @@ ${checkedRows.has(row.id)?"Checked job · read only. Ctrl/Cmd+click to open.":"C
         rowClass={(row) => {
           const index = indices.get(row.id) ?? -1;
           return [activeJob && snapshot.row_ids[row.id] === activeJob ? "sheet-active-job" : "", row.id === highlightRow ? "sheet-highlight-row" : "", checkedRows.has(row.id)?"sheet-checked-row":"",
+            snapshot.screenshot_rows?.[snapshot.row_ids[row.id]]?.decision === "pending" ? "sheet-screenshot-pending" : "",
             rowMode && jobOpenState(row.id) === "opened" ? "sheet-opened-row" : "",
             row.id > 0 && index >= Math.min(anchor.current.row, position.row) && index <= Math.max(anchor.current.row, position.row) ? "sheet-row-selected" : ""].filter(Boolean).join(" ") || undefined;
         }}
@@ -433,7 +483,7 @@ ${checkedRows.has(row.id)?"Checked job · read only. Ctrl/Cmd+click to open.":"C
           stopDrag.current();
           extending.current = event.shiftKey;
           select({ row: rowIdx, col: rowMode || column.key === "id" ? 0 : Number(column.key) }, event.shiftKey);
-          if (event.button !== 0 || (event.target as Element).closest("input,.sheet-check-target"))
+          if (event.button !== 0 || (event.target as Element).closest("input,.sheet-check-target,.sourcing-screenshot-actions"))
             return;
           if (showAdded && disabled) return;
           onSelectionGestureChange?.(true);
@@ -547,7 +597,7 @@ ${checkedRows.has(row.id)?"Checked job · read only. Ctrl/Cmd+click to open.":"C
           if (disabled || (!rowMode && checkedRows.has(row.id))) return row;
           let matrix: string[][];
           try {
-            matrix = parseClipboardRows(event.clipboardData.getData("text/plain"), event.clipboardData.getData("text/html")).filter(values => values.some(value => value.trim()));
+            matrix = readPaste(event.clipboardData, rowMode ? 0 : Number(column.key));
           } catch (error) {
             window.alert(error instanceof Error ? error.message : "Could not read the copied rows. Try copying them again.");
             return row;
@@ -559,15 +609,12 @@ ${checkedRows.has(row.id)?"Checked job · read only. Ctrl/Cmd+click to open.":"C
           }
           if (!matrix.length) return row;
           if (rowMode) {
-            if (matrix.some(values=>values.length>count)) {window.alert("The copied rows have more columns than this sheet.");return row;}
-            if (changes.length) {window.alert("Save current changes before adding pasted rows.");return row;}
-            onAppendRows?.(withoutChecks(matrix,0));
+            appendPaste(matrix);
             return row;
           }
           if (matrix.length + start > rows.length && Number(column.key) === 0 &&
               snapshot.columns.every((_, c) => !String(row[String(c)] ?? "").trim()) && onAppendRows) {
-            if (changes.length) {window.alert("Save current edits before appending pasted rows."); return row;}
-            onAppendRows(withoutChecks(matrix, 0));
+            appendPaste(matrix);
             return row;
           }
           if (

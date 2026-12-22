@@ -1,5 +1,6 @@
 """Additive evidence must improve recall without changing old matching decisions."""
 from datetime import date, datetime, timezone
+import time
 
 import pytest
 
@@ -45,6 +46,38 @@ def plan(records,receipts,postings=None):
     evidence={}
     combined=extend_plan(conn,rows,receipts,legacy,early_since=date(2026,11,14),postings=postings or {},evidence=evidence)
     return legacy,combined,evidence
+
+
+def test_link_retention_removes_old_rows_without_blocking_new_links_or_losing_counts(records):
+    from mailcheck import link_history, sourcing_verification
+
+    conn, account, tab_id, job, _ = records
+    now = time.time()
+    cutoff = now - sheets.LINK_RETENTION_SECONDS
+    old_checked = job('Completed', 'Engineer', 'https://jobs.test/done', checked=True)
+    old_open = job('Reposted', 'Engineer', 'https://jobs.test/reposted')
+    boundary = job('At cutoff', 'Engineer', 'https://jobs.test/boundary')
+    replaced = job('Updated link', 'Engineer', 'https://jobs.test/updated')
+    conn.execute('UPDATE native_rows SET created_at=? WHERE id IN (?,?)', (cutoff - 60, old_checked, old_open))
+    conn.execute('UPDATE native_rows SET created_at=? WHERE id=?', (cutoff, boundary))
+    conn.execute('UPDATE native_rows SET created_at=?,link_updated_at=? WHERE id=?', (cutoff - 60, now, replaced))
+    conn.execute('INSERT INTO bidder_assignments(bidder_id,account_id,account_label,start_date) VALUES(1,?,?,?)',
+                 (account, 'personal', '2026-01-01'))
+    conn.commit()
+    tab = sheets.owned(conn, tab_id, {'role':'admin', 'bidder_id':None})
+    result = sheets.append(conn, tab, sheets.new_id(), sheets.snapshot(conn, tab)['revision'],
+                           [['Reposted', 'Engineer', 'https://jobs.test/reposted']], work_date='2026-12-01')
+    assert result.get('filtered', {}).get('duplicates', 0) == 0
+    before = sourcing_verification.checked_account_counts(conn, '2026-11-23', '2026-12-01')
+    assert before == {(1, account, '2026-11-23'): 1}
+    assert link_history.expire_links(conn, now) == 2
+    assert link_history.expire_links(conn, now) == 0
+    snapshot = sheets.snapshot(conn, tab)
+    assert set(snapshot['row_ids']) & {old_open, old_checked, boundary, replaced} == {boundary, replaced}
+    assert any(cell['value'] == 'https://jobs.test/reposted' for row in snapshot['rows'] for cell in row)
+    assert snapshot['structure_revision'] == result['structure_revision'] + 1
+    assert sourcing_verification.checked_account_counts(conn, '2026-11-23', '2026-12-01') == before
+    assert sourcing_verification.completed_account_counts(conn, '2026-11-23', '2026-12-01') == before
 
 
 def test_original_bindings_win_and_alias_is_additive(records):

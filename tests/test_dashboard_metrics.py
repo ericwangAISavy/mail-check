@@ -57,14 +57,14 @@ def sheet(conn, who, aid):
     return tab
 
 
-def link(conn, tab, key, created, *, done_at=None, confirmed=True):
+def link(conn, tab, key, created, *, done_at=None, confirmed=True, source="test"):
     conn.execute("INSERT INTO native_rows(id,tab_id,position,work_date,created_at) VALUES(?,?,0,?,?)",
                  (key, tab, created.astimezone(m.ZONE).date().isoformat(), created.timestamp()))
     conn.execute("INSERT INTO native_cells(row_id,column_id,value) VALUES(?,?,?)", (key, f"l{tab}", f"https://jobs.example/{key}"))
     if done_at:
         conn.execute("INSERT INTO native_cells(row_id,column_id,value) VALUES(?,?,'true')", (key, f"c{tab}"))
         conn.execute("""INSERT INTO sourcing_check_activity(row_id,bidder_id,account_id,work_date,detected_at,source,confirmed_at)
-            VALUES(?,1,NULL,NULL,?,'test',?)""", (key, done_at.isoformat(), done_at.isoformat() if confirmed else None))
+            VALUES(?,1,NULL,NULL,?,?,?)""", (key, done_at.isoformat(), source, done_at.isoformat() if confirmed else None))
 
 
 # ------------------------------------------------------------------ formulas and ranges
@@ -93,24 +93,44 @@ def test_week_before_keeps_the_local_clock_across_daylight_saving():
 
 # ------------------------------------------------------------------ weekly summaries
 
-def test_applications_compare_the_same_elapsed_part_of_last_week(conn):
+def test_applications_compare_the_same_elapsed_part_of_last_week(conn, tmp_path):
+    from mailcheck import payments, teams
+
     aid = account(conn)
-    receipt(conn, aid, "old", "application_ack", at(date(2026, 11, 2)), company="Old")
+    tab = sheet(conn, bidder(conn, "Alex", aid), aid)
+    for key, completed in (("old", date(2026, 11, 2)), ("platform", WEEK), ("p1", date(2026, 12, 1))):
+        stamp = at(completed)
+        link(conn, tab, key, stamp - timedelta(hours=1), done_at=stamp)
+    link(conn, tab, "manual", at(date(2026, 12, 6)), done_at=at(TODAY), confirmed=False, source="manual-edit")
+    link(conn, tab, "p2", at(date(2026, 12, 2)), done_at=at(date(2026, 12, 2), 19), confirmed=False, source="manual-edit")
+    link(conn, tab, "unchecked", at(TODAY))
+    receipt(conn, aid, "earliest", "application_ack", at(date(2026, 11, 2)))
+    receipt(conn, aid, "prior-before", "application_ack", at(date(2026, 12, 1)))
+    receipt(conn, aid, "prior-after", "application_ack", at(date(2026, 12, 2), 19))
     receipt(conn, aid, "a", "application_ack", at(date(2026, 12, 7)), company="A")
     receipt(conn, aid, "a-again", "application_ack", at(date(2026, 12, 7), 17), company="A")  # duplicate
-    receipt(conn, aid, "b", "application_ack", at(date(2026, 12, 8)), company="B")
-    receipt(conn, aid, "p1", "application_ack", at(date(2026, 12, 1)), company="P1")
-    receipt(conn, aid, "p2", "application_ack", at(date(2026, 12, 5)), company="P2")  # later than this point last week
+    receipt(conn, aid, "b", "application_ack", NOW, company="B")  # mail after checking manually
+    receipt(conn, aid, "c", "application_ack", NOW, company="C")  # unlinked email
     conn.commit()
-    apps = m.report(conn, now=NOW)["summaries"]["applications"]
-    assert (apps["current"], apps["previous_comparable"], apps["previous_full"]) == (2, 1, 2)
-    assert apps["change"] == {"absolute": 1, "percent": 100.0}
+    dashboard = m.report(conn, now=NOW)
+    apps = dashboard["summaries"]["applications"]
+    assert (apps["current"], apps["previous_comparable"], apps["previous_full"]) == (3, 1, 2)
+    assert apps["change"] == {"absolute": 2, "percent": 200.0}
     assert apps["average_weeks"] == 4 and apps["average"] == 0.5  # zero weeks count once history exists
+    by_day = dashboard["profiles"]["total"]["daily"]["applications"][-7:]
+    weekly, = payments.report(conn, WEEK, read_only=True, include_workload=True)["bidders"]
+    team = teams.member_week_activity(tmp_path / "metrics.db", WEEK)
+    assert dashboard["profiles"]["total"]["points"]["applications"][-1] == apps["current"]
+    assert [value or 0 for value in by_day] == list(team['daily'].values()) == [1, 0, 2, 0, 0, 0, 0]
+    assert weekly['workload_checked_daily'] == [1, 0, 1, 0, 0, 0, 0]
+    assert team['applications_total'] == 3
 
 
 def test_missing_history_is_not_reported_as_zero(conn):
     aid = account(conn)
-    receipt(conn, aid, "a", "application_ack", at(date(2026, 12, 8)))
+    tab = sheet(conn, bidder(conn, "Alex", aid), aid)
+    link(conn, tab, "a", at(WEEK), done_at=at(date(2026, 12, 8)))
+    receipt(conn, aid, 'first-receipt', 'application_ack', at(date(2026, 12, 8)))
     conn.commit()
     data = m.report(conn, now=NOW)
     apps = data["summaries"]["applications"]
@@ -118,6 +138,41 @@ def test_missing_history_is_not_reported_as_zero(conn):
     assert apps["trend"][-2]["value"] is None and apps["trend"][-1] == {"week": "2026-12-07", "value": 1, "partial": True}
     points = data["profiles"]["series"][0]["points"]
     assert points["applications"][:-1] == [None] * 7 and points["applications"][-1] == 1
+
+
+def test_account_totals_merge_evidence_before_selecting_week(conn, tmp_path, monkeypatch):
+    from mailcheck import application_confirmation, confirmation_counts, teams
+
+    aid, other = account(conn), account(conn, 'Unassigned')
+    who = bidder(conn, 'Alex', aid)
+    early, current = date(2026, 11, 17), date(2026, 12, 8)
+    receipt(conn, aid, 'first', 'application_ack', at(early), refs=['100'])
+    receipt(conn, aid, 'repeat', 'application_ack', at(current), refs=['100'])
+    receipt(conn, aid, 'different-posting', 'application_ack', at(current), refs=['300'])
+    receipt(conn, aid, 'email-after-screenshot', 'application_ack', at(current), refs=['200'])
+    receipt(conn, other, 'other-account', 'application_ack', at(current), refs=['100'])
+    receipt(conn, other, 'no-reference-mon', 'application_ack', at(WEEK), company='Different')
+    receipt(conn, other, 'no-reference-tue', 'application_ack', at(current), company='Different')
+    conn.commit()
+
+    def approval(identity, posting, day):
+        return dict(id=identity, row_id=identity, bidder_id=who, account_id=aid, decided_at=at(day).timestamp(), message_id=None,
+                    posting_reference=posting, original_url=None, company='Acme')
+
+    monkeypatch.setattr(application_confirmation, 'approved_checked_applications', lambda _conn: [
+        approval('screenshot-after-email', '100', current),
+        approval('screenshot-before-email', '200', early),
+    ])
+    early_week = m.monday(early)
+    old_team = teams.member_week_activity(tmp_path / 'metrics.db', early_week, as_of=NOW)
+    team = teams.member_week_activity(tmp_path / 'metrics.db', WEEK, as_of=NOW)
+    report = m.report(conn, now=NOW)
+    assert old_team['applications_total'] == 2
+    assert team['applications_total'] == report['summaries']['applications']['current'] == 4
+    assert [n or 0 for n in report['profiles']['total']['daily']['applications'][-7:]] == list(team['daily'].values())
+    assert m.report(conn, account='Profile', now=NOW)['summaries']['applications']['current'] == 1
+    assert m.report(conn, account='Unassigned', now=NOW)['summaries']['applications']['current'] == 3
+    assert len(confirmation_counts.groups(conn, early, current)) == 7  # payment-side grouping
 
 
 def test_interviews_are_calendar_events_including_upcoming_ones(conn):
@@ -226,7 +281,7 @@ def test_workload_counts_each_link_once_and_completion_cannot_exceed_availabilit
     assert m.productivity_window([], lower, upper)["completion_rate"] is None
 
 
-def test_bidder_series_workload_and_attention_come_from_sheets(conn):
+def test_bidder_series_workload_comes_from_sheets(conn):
     aid = account(conn)
     who = bidder(conn, "Alex", aid)
     tab = sheet(conn, who, aid)
@@ -243,22 +298,21 @@ def test_bidder_series_workload_and_attention_come_from_sheets(conn):
     assert daily["series"][0]["points"][0] is None  # before sourcing history
     assert daily["total"][0] is None and daily["total"][-1] == daily["series"][0]["points"][-1]
     assert daily["buckets"][-1]["partial"]
-    ids = {item["id"]: item["count"] for item in data["attention"]}
-    assert ids["expiring_links"] == 1 and ids["backlog"] == 1 and ids["missing_confirmations"] == 1
 
 
 def test_account_and_bidder_filters_scope_every_section(conn):
     mine, other = account(conn, "Mine"), account(conn, "Other")
     who = bidder(conn, "Alex", mine)
-    bidder(conn, "Blair", other)
-    receipt(conn, mine, "a", "application_ack", at(date(2026, 12, 8)))
-    receipt(conn, other, "b", "application_ack", at(date(2026, 12, 8)), company="Other Co")
+    other_bidder = bidder(conn, "Blair", other)
+    link(conn, sheet(conn, who, mine), "a", at(WEEK), done_at=at(date(2026, 12, 8)))
+    link(conn, sheet(conn, other_bidder, other), "b", at(WEEK), done_at=at(date(2026, 12, 8)))
+    receipt(conn, mine, 'mine', 'application_ack', at(date(2026, 12, 8)))
+    receipt(conn, other, 'other', 'application_ack', at(date(2026, 12, 8)))
     conn.commit()
     data = m.report(conn, bidder=who, admin=False, now=NOW)
     assert [p["label"] for p in data["profiles"]["series"]] == ["Mine"]
     assert data["summaries"]["applications"]["current"] == 1
     assert [b["name"] for b in data["bidders"]["weekly"]["series"]] == ["Alex"]
-    assert all(i["id"] not in {"account_connectivity", "unclassified"} for i in data["attention"])
     one = m.report(conn, account="Other", now=NOW)
     assert [p["label"] for p in one["profiles"]["series"]] == ["Other"] and one["summaries"]["applications"]["current"] == 1
 
@@ -278,7 +332,7 @@ def test_metrics_endpoint_returns_sections_and_validates_ranges(tmp_path):
         client = TestClient(create_app())
         try:
             ok = client.get("/api/dashboard/metrics?weeks=4")
-            assert ok.status_code == 200 and {"summaries", "profiles", "bidders", "attention", "payments"} <= set(ok.json())
+            assert ok.status_code == 200 and {"summaries", "profiles", "bidders", "payments"} <= set(ok.json())
             assert client.get("/api/dashboard/metrics?weeks=5").status_code == 400
             assert client.get("/api/dashboard/metrics?start=2026-12-05&end=2026-12-01").status_code == 400
             assert client.get("/api/dashboard/metrics?start=bad&end=2026-12-01").status_code == 400

@@ -1,5 +1,5 @@
 import {afterEach,beforeEach,expect,it,vi} from "vitest"
-import {cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react"
+import {cleanup,fireEvent,render,screen,waitFor,within} from "@testing-library/react"
 import {QueryClient,QueryClientProvider} from "@tanstack/react-query"
 import SourcingViewer from "./sourcing-viewer"
 import {PageStateProvider} from "@/lib/page-state"
@@ -12,6 +12,45 @@ const copy=vi.fn().mockResolvedValue(undefined)
 beforeEach(()=>{vi.mocked(request).mockResolvedValue(snapshot);Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:copy}});client=new QueryClient({defaultOptions:{queries:{retry:false}}})})
 afterEach(()=>{cleanup();client.clear();vi.clearAllMocks()})
 function mount(){return render(<QueryClientProvider client={client}><SourcingViewer tab={{id:7,title:"Work",account_id:1,header_row:1,refreshed_at:0}} initialDay="2026-10-20"/></QueryClientProvider>)}
+it("shows and clears the LinkedIn filter in the bidder's To do view", async () => {
+ const created = Date.now() / 1000
+ vi.mocked(request).mockResolvedValue({
+  ...snapshot,
+  row_created:[null,created,created],
+  rows:[snapshot.rows[0],[cell("Acme"),cell("https://www.linkedin.com/jobs/view/123")],snapshot.rows[2]],
+ })
+ render(<QueryClientProvider client={client}><SourcingViewer tab={{id:7,title:"Work",account_id:1,header_row:1,refreshed_at:0}}/></QueryClientProvider>)
+ const linkedin = await screen.findByRole("button", {name:"LinkedIn 1"})
+ const allPending = screen.getByRole("button", {name:"All pending"})
+ fireEvent.click(linkedin)
+ expect(linkedin.getAttribute("aria-pressed")).toBe("true")
+ expect(allPending.getAttribute("aria-pressed")).toBe("false")
+ expect(screen.getByText("Acme")).toBeTruthy()
+ expect(screen.queryByText("Beta")).toBeNull()
+ fireEvent.click(allPending)
+ expect(linkedin.getAttribute("aria-pressed")).toBe("false")
+ expect(screen.getByText("Beta")).toBeTruthy()
+})
+
+it("reserves one screenshot status cell per row and keeps job link actions together",async()=>{
+ vi.mocked(request).mockResolvedValue({
+  ...snapshot, row_dates:[null,"2026-10-20","2026-10-20"],
+  screenshot_rows:{a:{id:"evidence",decision:"pending"}},
+ })
+ mount()
+ const header=await screen.findByRole("columnheader",{name:"Screenshot"})
+ const rows=["Acme","Beta"].map(company=>screen.getByText(company).closest("tr")!)
+ expect(rows.every(row=>row.cells.length===header.closest("tr")?.cells.length)).toBe(true)
+ const badge=within(rows[0]).getByText("Pending review")
+ expect(badge.closest("td")?.cellIndex).toBe((header as HTMLTableCellElement).cellIndex)
+ expect(rows[0].dataset.screenshotDecision).toBe("pending")
+ for(const [index,row] of rows.entries()){
+  const link=within(row).getByRole("link",{name:`https://jobs.test/${index+1}`})
+  expect(within(link.closest("td")!).getByRole("button",{name:/Copy job link/})).toBeTruthy()
+  expect(link.closest("td")?.classList.contains("sheet-link-col")).toBe(true)
+ }
+ expect(within(rows[1]).queryByText("Pending review")).toBeNull()
+})
 it("views saved dates and copies rows without edit, refresh or write actions",async()=>{
  mount();await screen.findByText("Acme")
  expect(screen.queryByText("Beta")).toBeNull()

@@ -934,7 +934,7 @@ def _views(condition, stage, outcome, actions, upcoming) -> list[str]:
         views.append("needs_action")
     if upcoming:
         views.append("upcoming")
-    if condition == "active":
+    if condition == "active" and stage in {"technical", "final"}:
         views.append("in_progress")
     if stage == "offer" and outcome not in ("rejected", "no_response", "withdrawn", "closed"):
         views.append("offers")

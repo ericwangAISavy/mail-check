@@ -1,17 +1,22 @@
 """Explicit Outlook and SMTP replies with a durable, account-scoped delivery ledger."""
 from __future__ import annotations
+import base64
 import json
 import smtplib
 from datetime import datetime, timezone
 from urllib.parse import quote
 from uuid import UUID
 import httpx
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from typing import Literal
-from . import config, db, outgoing
+from . import config, db, outgoing, reply_attachments
 from .outlook_auth import acquire_token, OutlookAuthError
 
 SEND_SCOPES = ['Mail.Read','Mail.Send']
+# A reply with files is built as a draft, which Microsoft only lets apps with write access create.
+DRAFT_SCOPES = ['Mail.Read','Mail.ReadWrite','Mail.Send']
+UPLOAD_CHUNK = 320 * 1024 * 12
+INLINE_ATTACHMENT_LIMIT = 3_000_000
 GRAPH = 'https://graph.microsoft.com/v1.0'
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS mail_replies (
@@ -25,17 +30,25 @@ CREATE INDEX IF NOT EXISTS idx_mail_replies_message ON mail_replies(message_pk,c
 
 class ReplyBody(BaseModel):
     operation: UUID
-    body: str = Field(min_length=1,max_length=30000)
+    body: str = Field(default='',max_length=30000)
     mode: Literal['reply','reply_all'] = 'reply'
     mark_done: bool = False
     expected_message_id: str | None = Field(default=None,max_length=4000)
     expected_account_label: str | None = Field(default=None,max_length=253)
+    attachments: list[str] = Field(default_factory=list,max_length=reply_attachments.MAX_FILES)
 
-    @field_validator('body')
+    @field_validator('attachments')
     @classmethod
-    def not_empty(cls,value):
-        if not value.strip(): raise ValueError('Write a reply before sending.')
+    def valid_attachments(cls,value):
+        if not all(reply_attachments.is_id(item) for item in value) or len(set(value))!=len(value):
+            raise ValueError('An attached file is invalid. Remove it and attach it again.')
         return value
+
+    @model_validator(mode='after')
+    def not_empty(self):
+        # Like Outlook, a message may be only its files.
+        if not self.body.strip() and not self.attachments: raise ValueError('Write a reply before sending.')
+        return self
 
 class ReplyError(Exception):
     def __init__(self,message,status=400):
@@ -57,10 +70,10 @@ def account_message(conn,pk):
     if row['provider']=='outlook' and not client_id(): raise ReplyError('Configure Microsoft sign-in before sending replies.')
     return dict(row)
 
-def token_for(row):
-    try: return acquire_token(row['account_label'],client_id(),scopes=SEND_SCOPES)
+def token_for(row,scopes=None):
+    try: return acquire_token(row['account_label'],client_id(),scopes=scopes or SEND_SCOPES)
     except OutlookAuthError as exc:
-        raise ReplyError('Reconnect this Outlook account to grant Mail.Send permission for replies.',409) from exc
+        raise ReplyError('Reconnect this Outlook account to grant '+('Mail.ReadWrite permission to send replies with attachments.' if scopes else 'Mail.Send permission for replies.'),409) from exc
 
 def metadata(client,row):
     fields='id,internetMessageId,subject,from,replyTo,toRecipients,ccRecipients'
@@ -139,6 +152,58 @@ def context(conn,pk,mode='reply'):
 def history(conn,pk):
     return [dict(r) for r in conn.execute("""SELECT r.operation,r.body,r.mode,r.status,r.created_at,r.sent_at,r.recipients,r.error FROM mail_replies r JOIN messages m ON m.id=r.message_pk AND m.account_id=r.account_id AND m.message_id=r.original_message_id WHERE m.id=? ORDER BY r.created_at""",(pk,))]
 
+def recipients_with_files(recipients,files):
+    return {**recipients,'attachments':[{'name':f['name'],'size':f['size']} for f in files]} if files else recipients
+
+def delete_draft(client,draft):
+    try: client.delete(f"{GRAPH}/me/messages/{quote(draft,safe='')}")
+    except httpx.HTTPError: pass
+
+def build_draft(client,item,body,files):
+    """Create the reply draft and attach every file; nothing is sent here."""
+    action='createReplyAll' if body.mode=='reply_all' else 'createReply'
+    created=client.post(f"{GRAPH}/me/messages/{quote(item['id'],safe='')}/{action}",json={'message':{'body':{'contentType':'Text','content':body.body}}})
+    if created.status_code!=201:
+        check_response(created)
+        raise ReplyError(f'Microsoft could not prepare the reply (HTTP {created.status_code}). No reply was sent.',502)
+    try:
+        draft=created.json()['id']
+        if not isinstance(draft,str) or not draft: raise ValueError('No draft id')
+    except (ValueError,KeyError,TypeError) as exc:
+        raise ReplyError('Microsoft returned no valid draft. No reply was sent.',502) from exc
+    try:
+        for meta in files: attach_file(client,draft,meta)
+    except BaseException:
+        delete_draft(client,draft)
+        raise
+    return draft
+
+def attach_file(client,draft,meta):
+    data=reply_attachments.read(meta)
+    base=f"{GRAPH}/me/messages/{quote(draft,safe='')}/attachments"
+    name=meta['name']
+    if len(data)<=INLINE_ATTACHMENT_LIMIT:
+        response=client.post(base,json={'@odata.type':'#microsoft.graph.fileAttachment','name':name,'contentType':meta['content_type'],
+            'contentBytes':base64.b64encode(data).decode('ascii')})
+        if response.status_code!=201:
+            check_response(response)
+            raise ReplyError(f'Microsoft did not accept "{name}" (HTTP {response.status_code}). No reply was sent.',502)
+        return
+    session=client.post(base+'/createUploadSession',json={'AttachmentItem':{'attachmentType':'file','name':name,'size':len(data),'contentType':meta['content_type']}})
+    if session.status_code!=200:
+        check_response(session)
+        raise ReplyError(f'Microsoft did not accept "{name}" (HTTP {session.status_code}). No reply was sent.',502)
+    try: upload_url=session.json()['uploadUrl']
+    except (ValueError,KeyError,TypeError) as exc: raise ReplyError('Microsoft returned no upload address. No reply was sent.',502) from exc
+    if not isinstance(upload_url,str) or not upload_url.startswith('https://'):
+        raise ReplyError('Microsoft returned an invalid upload address. No reply was sent.',502)
+    for start in range(0,len(data),UPLOAD_CHUNK):
+        chunk=data[start:start+UPLOAD_CHUNK]
+        # The upload address is pre-authorized; the Graph token must not be sent to it.
+        response=httpx.put(upload_url,content=chunk,timeout=120,headers={'Content-Length':str(len(chunk)),'Content-Range':f'bytes {start}-{start+len(chunk)-1}/{len(data)}'})
+        if response.status_code not in (200,201,202):
+            raise ReplyError(f'Microsoft did not accept "{name}" (HTTP {response.status_code}). No reply was sent.',502)
+
 def send(pk,body):
     operation=str(body.operation)
     with db.session() as conn:
@@ -161,6 +226,14 @@ def send(pk,body):
         if previous:
             if (previous['account_id'],previous['original_message_id'])!=(row['account_id'],row['message_id']):
                 raise ReplyError('This send request has already been used for another reply.',409)
+            if set(body.attachments)!=reply_attachments.bound_to(operation,pk,row['account_id']):
+                raise ReplyError('This send request has already been used for another reply.',409)
+        def send_not_started(other):
+            found=conn.execute('SELECT status FROM mail_replies WHERE operation=?',(other,)).fetchone()
+            return found is None or found['status']=='failed'
+        try: files=reply_attachments.claim(body.attachments,operation,pk,row['account_id'],send_not_started)
+        except reply_attachments.AttachmentError as exc: raise ReplyError(str(exc),exc.status) from exc
+        if previous:
             conn.execute("UPDATE mail_replies SET status='preparing',error='' WHERE operation=?",(operation,))
         else:
             conn.execute("INSERT INTO mail_replies(operation,message_pk,account_id,original_message_id,body,mode,mark_done,status,created_at) VALUES(?,?,?,?,?,?,?,'preparing',?)",
@@ -174,10 +247,10 @@ def send(pk,body):
             item=outgoing.metadata(row)
             recipients=envelope(row,item,body.mode)
             if not recipients['to']:raise ReplyError('No reply recipient was found for this message.')
-            mail=outgoing.message(row,item,recipients,body.body,operation)
+            mail=outgoing.message(row,item,recipients,body.body,operation,[(f['name'],f['content_type'],reply_attachments.read(f)) for f in files])
             smtp=outgoing.open_smtp(row['account_label'],smtp_settings)
             try:
-                with db.session() as conn:conn.execute("UPDATE mail_replies SET status='sending',recipients=? WHERE operation=?",(json.dumps(recipients),operation))
+                with db.session() as conn:conn.execute("UPDATE mail_replies SET status='sending',recipients=? WHERE operation=?",(json.dumps(recipients_with_files(recipients,files)),operation))
                 attempted=True
                 try:
                     refused=smtp.send_message(mail,from_addr=row['account_email'],to_addrs=recipients['to']+recipients['cc'])
@@ -190,22 +263,29 @@ def send(pk,body):
                 try:smtp.close()
                 except (OSError,smtplib.SMTPException):pass
         else:
-            with graph_client(token_for(row)) as client:
+            with graph_client(token_for(row,DRAFT_SCOPES if files else None)) as client:
                 item=metadata(client,row)
                 recipients=envelope(row,item,body.mode)
                 if not recipients['to']: raise ReplyError('No reply recipient was found for this message.')
+                # Files need a draft to hang on; it is built before anything is sent,
+                # so a failure up to here is a clean, retryable failure.
+                draft=build_draft(client,item,body,files) if files else None
                 with db.session() as conn:
-                    conn.execute("UPDATE mail_replies SET status='sending',recipients=? WHERE operation=?",(json.dumps(recipients),operation))
+                    conn.execute("UPDATE mail_replies SET status='sending',recipients=? WHERE operation=?",(json.dumps(recipients_with_files(recipients,files)),operation))
                 attempted=True
                 # Never retry a send: a timed-out POST can still have been accepted.
-                action='replyAll' if body.mode=='reply_all' else 'reply'
-                response=client.post(f"{GRAPH}/me/messages/{quote(item['id'],safe='')}/{action}",json={'message':{'body':{'contentType':'Text','content':body.body}}})
+                if draft:
+                    response=client.post(f"{GRAPH}/me/messages/{quote(draft,safe='')}/send")
+                else:
+                    action='replyAll' if body.mode=='reply_all' else 'reply'
+                    response=client.post(f"{GRAPH}/me/messages/{quote(item['id'],safe='')}/{action}",json={'message':{'body':{'contentType':'Text','content':body.body}}})
                 if response.status_code!=202:
                     if response.status_code>=500: raise httpx.ReadError('Microsoft did not confirm acceptance.')
                     attempted=False
                     check_response(response)
                     raise ReplyError(f'Microsoft did not accept the reply (HTTP {response.status_code}).',502)
         sent_at=datetime.now(timezone.utc).isoformat()
+        reply_attachments.release(f['id'] for f in files)
         with db.session() as conn:
             # Collection can prune and reuse a message number while the
             # provider request is in flight. Lock the identity check and Done
@@ -219,7 +299,7 @@ def send(pk,body):
             conn.execute("UPDATE mail_replies SET status='sent',sent_at=?,error=? WHERE operation=?",(sent_at,warning,operation))
             if body.mark_done and not warning: db.set_handled(conn,pk,True)
         return {'ok':True,'sent_at':sent_at,'done':body.mark_done and not warning,'warning':warning}
-    except (ReplyError,httpx.TransportError,outgoing.OutgoingError,smtplib.SMTPException,OSError) as exc:
+    except (ReplyError,reply_attachments.AttachmentError,httpx.TransportError,outgoing.OutgoingError,smtplib.SMTPException,OSError) as exc:
         error=('Delivery is not confirmed. The mail server may have accepted your reply. Do not resend until delivery is verified.' if attempted else str(exc))
         with db.session() as conn:
             conn.execute('UPDATE mail_replies SET status=?,error=? WHERE operation=?',('unknown' if attempted else 'failed',error,operation))

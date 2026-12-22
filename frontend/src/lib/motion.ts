@@ -29,6 +29,10 @@ export function useReducedMotion(): boolean {
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return
     const media = window.matchMedia("(prefers-reduced-motion: reduce)")
+    // A real MediaQueryList always has addEventListener, but a test's stand-in (or a very
+    // old Safari, which only had the deprecated addListener) may not — fall back to the
+    // one-time snapshot from useState rather than throwing.
+    if (typeof media.addEventListener !== "function") return
     const onChange = () => setReduced(media.matches)
     media.addEventListener("change", onChange)
     return () => media.removeEventListener("change", onChange)
@@ -56,8 +60,12 @@ const easeOutSoft = (t: number) => 1 - (1 - t) ** 3
  */
 export function useCountUp(value: number | null | undefined): number | null {
   const reduced = useReducedMotion()
-  const [display, setDisplay] = useState<number | null>(value ?? null)
-  const liveRef = useRef<number | null>(value ?? null)
+  // Reduced motion (or nothing to count toward yet) shows the real value right away; a
+  // normal first mount starts at 0, so the very first paint never flashes the final number
+  // before the tween below pulls it back down to animate from zero.
+  const initial = value == null || reduced ? (value ?? null) : 0
+  const [display, setDisplay] = useState<number | null>(initial)
+  const liveRef = useRef<number | null>(initial)
   const frameRef = useRef<number | null>(null)
   // Has a real value ever been shown by this component instance? False again after a
   // remount (a fresh page visit), which is exactly when a 0 -> value reveal is wanted.

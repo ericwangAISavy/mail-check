@@ -1,7 +1,8 @@
 import { useMemo } from "react"
 import "./team-activity-chart.css"
 
-export type TeamMember = { user_id: number; username: string; role: "manager" | "member"; available: boolean; daily: Record<string, number>; applications_total: number; interviews_total: number }
+export type TeamHistory = { week_start: string; daily: number[]; interviews_total: number }
+export type TeamMember = { user_id: number; username: string; role: "manager" | "member"; available: boolean; daily: Record<string, number>; applications_total: number; interviews_total: number; history?: TeamHistory[] }
 
 const DAY_LABEL = new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: "UTC" })
 export const dayLabel = (iso: string) => DAY_LABEL.format(new Date(`${iso}T12:00:00Z`))
@@ -9,7 +10,7 @@ export const dayLabel = (iso: string) => DAY_LABEL.format(new Date(`${iso}T12:00
 /** A stable color per member, assigned once in a fixed order (by user id) so a
  * membership change never repaints the survivors. */
 export function useMemberColors(members: Pick<TeamMember, "user_id">[]) {
-  const key = members.map(m => m.user_id).join(",")
+  const key = members.map(m => m.user_id).sort((a,b) => a-b).join(",")
   return useMemo(() => {
     const ordered = [...members].sort((a, b) => a.user_id - b.user_id)
     const colors = new Map(ordered.map((m, i) => [m.user_id, `var(--activity-color-${i % 7})`]))

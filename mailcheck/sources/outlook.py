@@ -19,7 +19,7 @@ import httpx
 from ..models import RawMessage
 from ..calendar_events import CalendarBooking
 from ..interview_metadata import graph_calendars, message_references
-from ..outlook_auth import OutlookAuthError, ReconnectRequired, acquire_token, CALENDAR_SCOPES
+from ..outlook_auth import OutlookAuthError, ReconnectRequired, acquire_token, CALENDAR_SCOPES, CALENDAR_WRITE_SCOPES
 from .base import MessageReadError, ReadPermissionError, SourceError, collection_status
 
 GRAPH = "https://graph.microsoft.com/v1.0"
@@ -45,6 +45,10 @@ class GraphStatusError(SourceError):
 
 class CalendarResyncRequired(SourceError):
     """The change token cannot be used; read the whole calendar again."""
+
+
+class CalendarWritePermissionError(SourceError):
+    """The account needs consent before it can create an event."""
 
 
 class OutlookGraphSource:
@@ -118,6 +122,25 @@ class OutlookGraphSource:
                 "Prefer": 'outlook.timezone="UTC", IdType="ImmutableId"' if calendar else 'outlook.body-content-type="html"',
             },
         )
+
+    def create_calendar_event(self, event: dict) -> CalendarBooking:
+        try:
+            token = acquire_token(self.label, self.client_id, scopes=CALENDAR_WRITE_SCOPES)
+        except OutlookAuthError as exc:
+            raise CalendarWritePermissionError("Connect Outlook with permission to create events.") from exc
+        try:
+            response = httpx.post(f"{GRAPH}/me/calendar/events", json=event, timeout=self.timeout,
+                headers={"Authorization": f"Bearer {token}", "Prefer": 'outlook.timezone="UTC", IdType="ImmutableId"'})
+        except httpx.RequestError as exc:
+            raise SourceError("Outlook did not respond. Retry this draft to confirm whether it was saved.") from exc
+        if response.status_code in (401, 403):
+            raise CalendarWritePermissionError("Connect Outlook with permission to create events.")
+        if response.status_code not in (200, 201):
+            raise SourceError("Outlook could not save this event. Try again.")
+        try:
+            return _calendar_booking(response.json(), {"id": "default"})
+        except (TypeError, ValueError, KeyError, AttributeError) as exc:
+            raise SourceError("Outlook accepted the event but did not return its details. Retry this draft to finish syncing.") from exc
 
     # ---------------------------------------------------------- MailSource API
 

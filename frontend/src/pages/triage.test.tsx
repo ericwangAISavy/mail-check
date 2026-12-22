@@ -12,6 +12,7 @@ const messages: Message[] = [1, 2].map((pk) => ({
   tier: "act", confidence: .9, company: "Acme", role: "Engineer", deadline: null,
   deadline_display: "", date_display: "Today", date_estimated: false, action_required: true,
   summary: `Summary ${pk}`, source: "llm", open_url: null, open_label: "",
+  has_conversation: pk === 1,
 }))
 const bootstrap = {
   readiness: { model: true, accounts: true, privacy_ack: true, outlook: false },
@@ -44,10 +45,10 @@ it('navigates mail view tabs with arrows and exposes filter expansion', async ()
   renderPage()
   const queue = await screen.findByRole('tab', {name: /^Queue/})
   expect(queue.tabIndex).toBe(0)
-  expect(screen.getByRole('tab', {name:'All mail'}).tabIndex).toBe(-1)
+  expect(screen.getByRole('tab', {name:'Inbox'}).tabIndex).toBe(-1)
   fireEvent.keyDown(queue, {key:'ArrowRight'})
-  await waitFor(()=>expect(document.activeElement).toBe(screen.getByRole('tab', {name:'All mail'})))
-  expect(screen.getByRole('tab', {name:'All mail'}).getAttribute('aria-selected')).toBe('true')
+  await waitFor(()=>expect(document.activeElement).toBe(screen.getByRole('tab', {name:'Inbox'})))
+  expect(screen.getByRole('tab', {name:'Inbox'}).getAttribute('aria-selected')).toBe('true')
   fireEvent.keyDown(document.activeElement!, {key:'End'})
   expect(document.activeElement).toBe(screen.getByRole('tab', {name:'Completed'}))
   fireEvent.keyDown(document.activeElement!, {key:'Home'})
@@ -56,7 +57,30 @@ it('navigates mail view tabs with arrows and exposes filter expansion', async ()
   expect(filters.getAttribute('aria-expanded')).toBe('false')
   fireEvent.click(filters)
   expect(filters.getAttribute('aria-expanded')).toBe('true')
-  expect(document.getElementById(filters.getAttribute('aria-controls')!)?.contains(screen.getByLabelText('Search mail'))).toBe(true)
+  expect(document.getElementById(filters.getAttribute('aria-controls')!)?.contains(screen.getByLabelText('Mailbox'))).toBe(true)
+  expect(screen.getByRole('search', {name:'Mail search'}).previousElementSibling).toBe(screen.getByRole('tablist', {name:'Mail views'}))
+})
+
+it.each([false, true])("shows replies automatically below the selected message (bidder %s)", async readOnly => {
+  const fetch = vi.fn((url: string) => {
+    if (url === "/api/messages/2?conversation=false") {
+      return response({message: messages[1], body_html: "<p>Earlier reply body</p>"})
+    }
+    return response({
+      message: messages[0], body_html: "<p>Current reply body</p>",
+      conversation: {messages: [
+        {pk: 1, subject: "Interview 1", sender: "Recruiter", snippet: "", sent_at: null, date_display: "Today"},
+        {pk: 2, subject: "Earlier invitation", sender: "Earlier sender", snippet: "", sent_at: null, date_display: "Yesterday"},
+      ], sent: readOnly ? [] : [{operation: "sent-1", body: "My earlier reply", sent_at: null, date_display: "Yesterday"}], limited: false},
+    })
+  })
+  vi.stubGlobal("fetch", fetch)
+  renderWithReader(messages[0], readOnly)
+  const current = await screen.findByText("Current reply body")
+  const earlier = await screen.findByText("Earlier reply body")
+  expect(current.compareDocumentPosition(earlier) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(screen.getByRole("region", { name: "Conversation" }).contains(earlier)).toBe(true)
+  if (!readOnly) expect(screen.getByText("My earlier reply")).toBeTruthy()
 })
 
 it("aborts an unfinished reader request when the reader closes", async () => {
@@ -79,8 +103,12 @@ it("keeps the guest dashboard reader read-only", async () => {
   expect(screen.queryByRole("button", { name: "Try classification again" })).toBeNull()
 })
 
+// Also stands in for prefers-reduced-motion (lib/motion.ts): forced "reduced" so the
+// list-count's CountUp (components/count-up.tsx) lands on its final number in the same
+// tick it changes, instead of racing an in-flight tween in these behavioral assertions.
 function setCompactViewport(matches: boolean) {
-  Object.defineProperty(window, "matchMedia", { configurable: true, value: vi.fn(() => ({ matches })) })
+  Object.defineProperty(window, "matchMedia", { configurable: true, value: vi.fn((query: string) =>
+    query.includes("prefers-reduced-motion") ? { matches: true, addEventListener() {}, removeEventListener() {} } : { matches }) })
 }
 
 beforeEach(() => {
@@ -135,6 +163,12 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals() })
 
 describe("triage interactions", () => {
+  it.each([false, true])("marks only messages in a conversation (bidder %s)", async bidderInbox => {
+    renderPage(bidderInbox)
+    expect(await screen.findByRole("option", { name: /Part of a conversation.*Summary 1/ })).toBeTruthy()
+    expect(screen.getByRole("option", { name: /Summary 2/ }).querySelector(".mail-thread-indicator")).toBeNull()
+  })
+
   it("keeps rendering after completing the final message in the queue", async () => {
     renderPage()
     const first = await screen.findByRole("option", { name: /Summary 1/ })
@@ -346,16 +380,36 @@ it("offers Today and Last 24 hours and sends the selected range", async () => {
 })
 
 it("submits text search with existing filters and clears it", async () => {
-  window.history.replaceState({}, "", "/?view=all&days=1&account=Personal")
+  window.history.replaceState({}, "", "/?view=queue&days=1&account=Personal")
   renderPage()
   await screen.findByText("Interview 1")
-  fireEvent.click(screen.getByRole("button", { name: /Filters/ }))
   fireEvent.change(screen.getByLabelText("Search mail"), { target: { value: "  Acme  " } })
   fireEvent.click(screen.getByRole("button", { name: "Search" }))
-  await waitFor(() => expect(requests.some(url => url.includes("q=Acme") && url.includes("days=1") && url.includes("account=Personal"))).toBe(true))
+  await waitFor(() => expect(requests.some(url => url.includes("q=Acme") && url.includes("view=all") && url.includes("days=1") && url.includes("account=Personal"))).toBe(true))
+  fireEvent.click(screen.getByRole("tab", { name: "Completed" }))
+  await waitFor(() => expect(requests.some(url => url.includes("view=completed") && url.includes("q=Acme"))).toBe(true))
+  fireEvent.click(screen.getByRole("button", { name: /Filters/ }))
   fireEvent.click(screen.getByRole("button", { name: "Clear filters" }))
+  await waitFor(() => expect(requests.some(url => url.includes("q=Acme") && url.includes("days=-1"))).toBe(true))
+  fireEvent.click(screen.getByRole("button", { name: "Clear search" }))
   await waitFor(() => expect((screen.getByLabelText("Search mail") as HTMLInputElement).value).toBe(""))
   expect(new URLSearchParams(window.location.search).has("q")).toBe(false)
+})
+
+it("filters while typing, with no Enter, and keeps one Back step for the whole search", async () => {
+  window.history.replaceState({}, "", "/?view=queue")
+  renderPage()
+  await screen.findByText("Interview 1")
+  const before = window.history.length
+  fireEvent.change(screen.getByLabelText("Search mail"), { target: { value: "Ac" } })
+  fireEvent.change(screen.getByLabelText("Search mail"), { target: { value: "Acme" } })
+  await waitFor(() => expect(requests.some(url => url.includes("q=Acme") && url.includes("view=all"))).toBe(true))
+  expect(requests.some(url => url.includes("q=Ac&"))).toBe(false)
+  fireEvent.change(screen.getByLabelText("Search mail"), { target: { value: "Acme Corp" } })
+  await waitFor(() => expect(requests.some(url => url.includes("q=Acme+Corp") || url.includes("q=Acme%20Corp"))).toBe(true))
+  expect(window.history.length).toBe(before + 1)
+  fireEvent.change(screen.getByLabelText("Search mail"), { target: { value: "" } })
+  await waitFor(() => expect(new URLSearchParams(window.location.search).has("q")).toBe(false))
 })
 
 it('reuses triage for the bidder Inbox with all categories, reading and scoped Done only',async()=>{
@@ -482,7 +536,7 @@ it('waits for visibility before requesting a hidden bidder inbox', async () => {
     fireEvent(document, new Event('visibilitychange'))
     await screen.findByText('Body for 1')
     expect(requests.some(request => request.includes('live=1'))).toBe(true)
-    fireEvent.click(screen.getByRole('tab', { name: 'All mail' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Inbox' }))
     expect(new URLSearchParams(window.location.search).has('live')).toBe(false)
   } finally {
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
@@ -505,7 +559,7 @@ describe("clear entire queue", () => {
   it("hides the action outside Queue and for bidder inboxes", async () => {
     renderPage()
     await screen.findByRole("button", { name: "Mark all as done" })
-    fireEvent.click(screen.getByRole("tab", { name: "All mail" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Inbox" }))
     expect(screen.queryByRole("button", { name: "Mark all as done" })).toBeNull()
     cleanup()
     renderPage(true)

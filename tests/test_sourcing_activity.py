@@ -2,6 +2,7 @@ from datetime import date, datetime, timezone
 from unittest.mock import patch
 import unittest
 from mailcheck import sourcing_activity as activity
+from mailcheck import payments
 from tests import test_payments as fixtures
 from tests.web_client import sign_in_bidder
 
@@ -9,16 +10,25 @@ class ActivityTests(unittest.TestCase):
     setUp = fixtures.PaymentTests.setUp
     assign = fixtures.PaymentTests.assign
     add_checks = fixtures.PaymentTests.add_checks
+    message = fixtures.PaymentTests.message
 
     def confirm_existing(self, stamp):
         for row in self.conn.execute(activity._CHECKED_ROWS).fetchall():
             activity.confirm(self.conn,row['row_id'],stamp,'receipt-'+row['row_id'])
 
+    def sync(self):
+        """Populate application_receipts from classified messages, the way an
+        admin payments read normally would before the activity graph is loaded."""
+        payments.sync_receipts(self.conn, since=date(2020,1,1), until=date(2030,1,1))
+        self.conn.commit()
+
     def test_new_checks_are_recorded_once_and_zero_runs_are_visible(self):
         self.assign()
         self.add_checks(1,self.account,2)
+        self.message('r1',stamp='2026-10-12T15:30:00+00:00')
+        self.message('r2',stamp='2026-10-12T15:30:00+00:00')
+        self.sync()
         with patch.object(activity,'now',return_value=datetime(2026,10,12,15,30,tzinfo=timezone.utc)):
-            self.confirm_existing(activity.now())
             activity.record(self.conn,'global-check',sample=True)
             activity.record(self.conn,'global-check',sample=True)
         report = activity.report(self.conn,date(2026,10,12))
@@ -32,8 +42,9 @@ class ActivityTests(unittest.TestCase):
     def test_accounts_combine_shared_documents_and_preserve_per_run_zeroes(self):
         self.assign(); self.assign(who=2)
         self.add_checks(1,self.account,2); self.add_checks(2,self.account,3)
+        for i in range(5): self.message(f'shared-{i}',stamp='2026-10-12T15:30:00+00:00')
+        self.sync()
         with patch.object(activity,'now',return_value=datetime(2026,10,12,15,30,tzinfo=timezone.utc)):
-            self.confirm_existing(activity.now())
             activity.record(self.conn,'global-check',sample=True)
             activity.record(self.conn,'global-check',sample=True)
         report = activity.report(self.conn,date(2026,10,12))
@@ -57,9 +68,32 @@ class ActivityTests(unittest.TestCase):
         self.assertEqual(row['new_checks'],0)
         self.assertEqual(row['latest_check']['checked_total'],3)
 
+    def test_verified_chart_matches_breakdown_and_excludes_unproved_manual_checks(self):
+        self.assign()
+        self.add_checks(1, self.account, 1)
+        stamp = datetime(2026, 10, 12, 15, 45, tzinfo=timezone.utc)
+        self.confirm_existing(stamp)
+        self.conn.commit()
+        self.add_checks(1, self.account, 1)
+        with patch.object(activity, 'now', return_value=stamp):
+            activity.record(self.conn, 'manual-edit')
+        self.conn.commit()
+        day = stamp.date()
+        report = payments.report(self.conn, day, read_only=True)
+        chart = activity.report(self.conn, day, day=day, bidder_id=1)
+        expected = report['bidders'][0]['verified_daily']
+        self.assertEqual(expected, [1, 0, 0, 0, 0, 0, 0])
+        self.assertEqual(chart['bidders'][0]['workload_checked_daily'], expected)
+        self.assertEqual(chart['accounts'][0]['workload_checked_daily'], expected)
+        self.assertEqual(chart['workday']['workload_totals'], {'1': 1})
+        self.assertEqual(sum(p['counts']['1'] for p in chart['workday']['checked_intervals']), 1)
+        self.assertEqual(chart['workday']['untimed_checks'], {'1': 0})
+
     def test_manual_changes_are_included_in_next_check_and_bidder_scope_is_private(self):
         self.assign(); self.assign(who=2,account=self.other)
         self.add_checks(1,self.account,1); self.add_checks(2,self.other,2)
+        self.message('m1',stamp='2026-10-12T15:00:00+00:00')
+        self.sync()
         with patch.object(activity,'now',return_value=datetime(2026,10,13,4,59,tzinfo=timezone.utc)):
             self.confirm_existing(activity.now())
             activity.record(self.conn,'manual-edit')
@@ -84,6 +118,8 @@ class ActivityTests(unittest.TestCase):
     def test_calendar_day_has_quarter_hour_points_and_all_runs_before_midnight(self):
         self.assign()
         self.add_checks(1,self.account,1)
+        self.message('m1',stamp='2026-10-13T04:59:00+00:00')
+        self.sync()
         with patch.object(activity,'now',return_value=datetime(2026,10,13,4,59,tzinfo=timezone.utc)):
             self.confirm_existing(activity.now())
             for _ in range(245): activity.record(self.conn,'global-check',sample=True)
@@ -107,50 +143,48 @@ class ActivityTests(unittest.TestCase):
         self.assertEqual(len(window['confirmations']),100)
 
     def test_confirmation_graph_and_payment_table_use_same_completion_day_assignment(self):
-        from mailcheck import payments
         self.assign(start=date(2026,10,13)); self.assign(who=2,start=date(2026,10,13))
         self.add_checks(1,self.account,2,day='2026-10-12')
         self.add_checks(2,self.account,3,day='2026-10-12')
-        for i in range(10): fixtures.PaymentTests.message(self,'today-'+str(i),stamp='2026-10-13T15:00:00Z')
+        for i in range(10): self.message('today-'+str(i),stamp='2026-10-13T15:00:00Z')
         self.confirm_existing(datetime(2026,10,13,15,tzinfo=timezone.utc))
+        self.sync()
         report = activity.report(self.conn,date(2026,10,12),day=date(2026,10,13))
         table = payments.report(self.conn,date(2026,10,12))
-        self.assertEqual(report['bidders'][0]['daily'],table['bidders'][0]['checked_daily'])
-        self.assertEqual(report['bidders'][0]['daily'],[0,2,0,0,0,0,0])
-        self.assertEqual(sum(p['counts']['1'] for p in report['workday']['confirmations']),2)
+        self.assertEqual(report['bidders'][0]['daily'],table['bidders'][0]['daily'])
+        self.assertEqual(report['bidders'][0]['daily'],[0,4,0,0,0,0,0])
+        self.assertEqual(sum(p['counts']['1'] for p in report['workday']['confirmations']),4)
         self.assertEqual([b['daily'][1] for b in table['bidders']],[4,6])
         self.assertEqual(table['unallocated_daily'],[0]*7)
         self.conn.commit()
         table_api = self.client.get('/api/payments?week=2026-10-12').json()
         graph_api = self.client.get('/api/payments/activity?week=2026-10-12&day=2026-10-13').json()
-        self.assertEqual([b['checked_daily'] for b in table_api['bidders']], [b['daily'] for b in graph_api['bidders']])
+        self.assertEqual([b['daily'] for b in table_api['bidders']], [b['daily'] for b in graph_api['bidders']])
 
     def test_graph_does_not_count_links_excluded_from_table(self):
-        from mailcheck import payments
         self.assign(end=date(2026,10,12))
         self.add_checks(1,self.account,1)
-        self.confirm_existing(datetime(2026,10,13,15,tzinfo=timezone.utc))
+        self.message('m1',stamp='2026-10-13T15:00:00+00:00')
+        self.sync()
         graph = activity.report(self.conn,date(2026,10,12),day=date(2026,10,13))
         table = payments.report(self.conn,date(2026,10,12))
-        self.assertEqual(graph['bidders'][0]['daily'],table['bidders'][0]['checked_daily'])
+        self.assertEqual(graph['bidders'][0]['daily'],table['bidders'][0]['daily'])
         self.assertEqual(graph['bidders'][0]['new_checks'],0)
         self.assertEqual(sum(p['counts']['1'] for p in graph['workday']['confirmations']),0)
 
-    def test_midnight_boundaries_match_daily_checked_totals(self):
-        from mailcheck import payments
+    def test_midnight_boundaries_match_daily_confirmed_totals(self):
         self.assign()
-        self.add_checks(1,self.account,4)
-        rows=self.conn.execute(activity._CHECKED_ROWS).fetchall()
         stamps=['2026-10-12T04:59:00+00:00','2026-10-12T05:00:00+00:00','2026-10-13T04:59:00+00:00','2026-10-13T05:00:00+00:00']
-        for row,stamp in zip(rows,stamps):
-            activity.confirm(self.conn,row['row_id'],datetime.fromisoformat(stamp),'receipt-'+row['row_id'])
+        for i,stamp in enumerate(stamps):
+            self.message(f'm{i}',stamp=stamp)
+        self.sync()
         graph=activity.report(self.conn,date(2026,10,12),day=date(2026,10,12))
         table=payments.report(self.conn,date(2026,10,12))
         total=sum(p['counts']['1'] for p in graph['workday']['confirmations'])
         self.assertEqual(total,2)
         self.assertEqual(graph['workday']['confirmations'][0]['counts']['1'],1)
         self.assertEqual(graph['workday']['confirmations'][-1]['counts']['1'],1)
-        self.assertEqual(total,table['bidders'][0]['checked_daily'][0])
+        self.assertEqual(total,table['bidders'][0]['daily'][0])
         self.assertEqual(sum(p['counts'][str(self.account)] for p in graph['workday']['account_confirmations']),2)
 
     def test_spring_forward_day_uses_actual_midnight_bounds(self):
@@ -160,11 +194,10 @@ class ActivityTests(unittest.TestCase):
         self.assertEqual(len(window['confirmations']),92)
 
     def test_activity_reuses_confirmation_events_for_day_inside_week(self):
-        from mailcheck import sourcing_verification
         self.assign()
-        self.add_checks(1,self.account,1)
-        self.confirm_existing(datetime(2026,10,12,15,tzinfo=timezone.utc))
-        with patch.object(sourcing_verification,'confirmation_events',wraps=sourcing_verification.confirmation_events) as events:
+        self.message('m1',stamp='2026-10-12T15:00:00+00:00')
+        self.sync()
+        with patch.object(payments,'confirmed_events',wraps=payments.confirmed_events) as events:
             result=activity.report(self.conn,date(2026,10,12),day=date(2026,10,12))
         self.assertEqual(events.call_count,1)
         self.assertEqual(sum(p['counts']['1'] for p in result['workday']['confirmations']),1)
@@ -191,38 +224,38 @@ class ActivityTests(unittest.TestCase):
 
     def test_explicit_day_outside_week_still_has_its_own_confirmation_data(self):
         self.assign()
-        self.add_checks(1,self.account,1,day='2026-10-20')
-        self.confirm_existing(datetime(2026,10,20,15,tzinfo=timezone.utc))
+        self.message('m1',stamp='2026-10-20T15:00:00+00:00')
+        self.sync()
         report=activity.report(self.conn,date(2026,10,12),day=date(2026,10,20))
         self.assertEqual(sum(p['counts']['1'] for p in report['workday']['confirmations']),1)
         self.assertEqual(report['bidders'][0]['new_checks'],0)
 
-    def test_timed_and_untimed_credit_reconcile_with_payment_daily_totals(self):
-        from mailcheck import payments
+    def test_confirmed_and_checked_totals_reconcile_with_payment_daily_totals(self):
         self.assign();self.assign(who=2,account=self.other)
         self.add_checks(1,self.account,2)
-        self.confirm_existing(datetime(2026,10,12,15,tzinfo=timezone.utc))
-        self.conn.commit()
         self.add_checks(1,self.account,3)
         self.add_checks(2,self.other,4)
-        self.conn.commit()
+        self.message('m1',stamp='2026-10-12T15:00:00+00:00')
+        self.message('m2',stamp='2026-10-12T15:00:00+00:00')
+        self.sync()
         before=self.conn.total_changes
         graph=activity.report(self.conn,date(2026,10,12),day=date(2026,10,12))
         self.assertEqual(self.conn.total_changes,before)
         table=payments.report(self.conn,date(2026,10,12),read_only=True)
         self.assertEqual([b['checked_daily'] for b in graph['bidders']],[b['checked_daily'] for b in table['bidders']])
-        self.assertEqual(graph['workday']['totals']['1'],{'checked':5,'timed':2,'without_time':3})
-        self.assertEqual(graph['workday']['totals']['2'],{'checked':4,'timed':0,'without_time':4})
-        self.assertEqual(graph['workday']['account_totals'][str(self.account)],{'checked':5,'timed':2,'without_time':3})
+        self.assertEqual(graph['workday']['totals']['1'],{'checked':5,'confirmed':2})
+        self.assertEqual(graph['workday']['totals']['2'],{'checked':4,'confirmed':0})
+        self.assertEqual(graph['workday']['account_totals'][str(self.account)],{'checked':5,'confirmed':2})
         self.assertEqual(sum(p['counts']['1'] for p in graph['workday']['confirmations']),2)
-        self.assertEqual(graph['bidders'][0]['without_time_daily'],[3,0,0,0,0,0,0])
 
-    def test_outside_week_untimed_credit_uses_requested_day_without_leaking_peer_accounts(self):
+    def test_outside_week_confirmed_credit_uses_requested_day_without_leaking_peer_accounts(self):
         self.assign();self.assign(who=2,account=self.other)
         self.add_checks(1,self.account,3,day='2026-10-20')
         self.add_checks(2,self.other,4,day='2026-10-20')
+        self.message('m1',stamp='2026-10-20T15:00:00+00:00')
+        self.sync()
         graph=activity.report(self.conn,date(2026,10,12),day=date(2026,10,20),bidder_id=1)
-        self.assertEqual(graph['workday']['totals'],{'1':{'checked':3,'timed':0,'without_time':3}})
+        self.assertEqual(graph['workday']['totals'],{'1':{'checked':3,'confirmed':1}})
         self.assertEqual(set(graph['workday']['account_totals']),{str(self.account)})
         self.conn.execute('UPDATE bidders SET other_work_visible=1 WHERE id=1');self.conn.commit()
         sign_in_bidder(self.client,1)

@@ -11,18 +11,24 @@ from pathlib import Path
 
 from .control_store import RevokedSession
 from .web.auth import _password, _record
+from .web.static_files import CONFIRMATION_DOWNLOAD
 
 # Explicit endpoints, never prefix-based access to future admin routes.
 VIEWER_APIS = frozenset(('/api/auth/location', '/api/applications/today', '/api/bootstrap', '/api/dashboard', '/api/dashboard/accounts',
                          '/api/inbox/alerts',
                          '/api/realtime/capabilities', '/api/realtime/events',
-                         '/api/payments', '/api/payments/activity', '/api/sourcing', '/api/sourcing/search', '/api/triage'))
-VIEWER_PAGES = frozenset(('/', '/dashboard', '/payments', '/login', '/sourcing', '/inbox', '/settings'))
+                         '/api/payments', '/api/payments/activity', '/api/sourcing', '/api/sourcing/search',
+                         '/api/browser-confirmation/todo', '/api/triage'))
+VIEWER_PAGES = frozenset(('/', '/dashboard', '/payments', '/login', '/sourcing', '/inbox', '/settings', CONFIRMATION_DOWNLOAD))
 
 
 def viewer_read_allowed(path, method):
     """Explicit reads and two bidder actions with endpoint-level ownership checks."""
     import re
+    if method == 'POST' and re.fullmatch(
+        r'/api/browser-confirmation/(?:tabs/[0-9]+/launch|attempts/[a-f0-9]{32}/(?:status|upload))', path
+    ):
+        return True
     if path == '/api/auth/avatars':
         return method in ('GET', 'HEAD', 'POST')
     if re.fullmatch(r'/api/auth/avatars/bidder/[0-9]+', path):

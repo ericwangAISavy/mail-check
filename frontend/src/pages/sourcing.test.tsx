@@ -6,11 +6,12 @@ import {
   render,
   screen,
   waitFor,
+  within,
   } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import SourcingPage from "./sourcing";
-import { api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 vi.mock("@/components/auth", () => ({ useAuth: () => ({ role: "admin" }) }));
 const gridViews = vi.hoisted(() => ({ values: [] as unknown[] }));
 vi.mock("@/components/sourcing-grid", () => ({
@@ -98,6 +99,33 @@ const index = {
   ],
 };
 const clients: QueryClient[] = [];
+it.each([false, true])("retries a stale paste only if the sheet columns still match (changed columns: %s)", async changed => {
+  const newer = {...snapshot, revision:"two", columns:changed ? [{...snapshot.columns[0], id:"different"}] : snapshot.columns};
+  const saved = {...newer, revision:"three", rows:[[], [{...snapshot.rows[1][0], value:"New company"}]]};
+  let conflict = false;
+  vi.mocked(fetch).mockImplementation(async url => new Response(JSON.stringify(
+    url === "/api/sourcing" ? index : String(url).includes("/progress/") ? {stage:"preparing",processed:0,total:null} :
+    conflict ? newer : snapshot
+  ), {headers:{"content-type":"application/json"}}));
+  const post = vi.spyOn(api,"post").mockImplementationOnce(async () => {
+    conflict = true;
+    throw new ApiError("The sheet changed. Reload before changing its structure or importing rows.",409);
+  }).mockResolvedValueOnce(saved);
+  mount();
+  const paste = await screen.findByRole<HTMLButtonElement>("button", {name:"Paste new jobs"});
+  await waitFor(() => expect(paste.disabled).toBe(false));
+  fireEvent.click(paste);
+  if (changed) {
+    expect(await screen.findByText("The sheet changed. Reload before changing its structure or importing rows.")).toBeTruthy();
+    expect(post).toHaveBeenCalledTimes(1);
+    return;
+  }
+  await waitFor(() => expect(screen.getByLabelText("Saved company").textContent).toBe("New company"));
+  expect(post).toHaveBeenCalledTimes(2);
+  expect(post).toHaveBeenNthCalledWith(2,"/api/sourcing/tabs/1/append", expect.objectContaining({
+    revision:"two", rows:[["New company","Engineer","https://jobs.test/new"]],
+  }));
+});
 it("opens a compact sheet and keeps the saved cell version when editing", async () => {
   const {rows, ...metadata} = snapshot;
   const packed = {...metadata, row_dates: [null, "2026-10-20"], cell_entries: [[1, 0, "Café", 7, {bold: true}]], confirmation_times: []};
@@ -797,12 +825,35 @@ it("lets admins select deleted bidders and edit their retained archived tabs", a
     json: async () => url === "/api/sourcing" ? {books: [...index.books, deleted]} : snapshot,
   })))
   mount()
-  const option = await screen.findByRole("option", {name: "Past bidder (Deleted)"})
-  expect((option as HTMLOptionElement).disabled).toBe(false)
-  fireEvent.change(screen.getByLabelText("Bidder workbook"), {target: {value: "2"}})
+  const trigger = await screen.findByRole<HTMLButtonElement>("button", {name:/^Bidder /})
+  await waitFor(() => expect(trigger.disabled).toBe(false))
+  fireEvent.click(trigger)
+  fireEvent.click(screen.getByRole("option", {name:"Past bidder (Deleted)"}))
   expect(await screen.findByRole("option", {name: "Past profile"})).toBeTruthy()
   await waitFor(() => expect((screen.getByLabelText("Job date") as HTMLInputElement).value).toBe("2026-10-20"))
   expect((screen.getByRole("button", {name: "Edit company"}) as HTMLButtonElement).disabled).toBe(false)
+})
+
+it("shows review totals alongside the bidder and account and supports keyboard selection", async () => {
+  const otherBook = {...index.books[0], id:2, name:"Other bidder", tabs:[{...index.books[0].tabs[0], id:2}]}
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(JSON.stringify(
+    url === "/api/browser-confirmation/review-counts" ? {total:3, books:{1:3}, tabs:{1:2}}
+      : url === "/api/sourcing" ? {books:[...index.books, otherBook]} : snapshot,
+  ), {headers:{"content-type":"application/json"}})))
+  mount(false)
+  const trigger = await screen.findByRole("button", {name:/Bidder .*3 screenshots awaiting review/})
+  expect(screen.getByRole("combobox", {name:"Applicant account", description:"2 screenshots awaiting review"})).toBeTruthy()
+  fireEvent.keyDown(trigger, {key:"ArrowDown"})
+  const menu = screen.getByRole("listbox", {name:"Bidder workbook"})
+  const selected = within(menu).getByRole("option", {selected:true})
+  expect(selected.textContent).toContain("3 screenshots awaiting review")
+  expect(document.activeElement).toBe(selected)
+  fireEvent.keyDown(selected, {key:"ArrowDown"})
+  const other = screen.getByRole("option", {name:"Other bidder"})
+  expect(document.activeElement).toBe(other)
+  fireEvent.keyDown(other, {key:"Escape"})
+  expect(screen.queryByRole("listbox", {name:"Bidder workbook"})).toBeNull()
+  expect(document.activeElement).toBe(trigger)
 })
 
 it("searches the selected applicant account from the header and drops the settings gear", async () => {

@@ -35,7 +35,7 @@ app.add_typer(account_app, name="account")
 
 PRIVACY_NOTICE = (
     "mail-check sends the sender, subject and the first part of each email body to "
-    "the Ollama server you configure on your local network.\n\n"
+    "the model server you configure on your local network.\n\n"
     "Email content leaves this computer for that server. Mailbox connections still "
     "use your email provider.\n\n"
     "Your mail is never modified: mailboxes are opened read-only and nothing is ever "
@@ -74,12 +74,13 @@ def _require_llm(cfg: cfgmod.Config) -> None:
 
 @app.command()
 def init(
-    base_url: str = typer.Option(None, help="Ollama server root, e.g. http://192.168.2.230:11440"),
+    base_url: str = typer.Option(None, help="Model server root, e.g. http://192.168.2.230:11400"),
+    model: str = typer.Option(None, help="Model name the server runs, e.g. gemma4-26b"),
     test: bool = typer.Option(True, help="Send a test request after saving."),
 ) -> None:
-    """Configure the native Ollama endpoint.
+    """Configure the OpenAI-compatible model endpoint (vLLM or similar).
 
-    There is no model to choose: each check uses whichever model the server has loaded.
+    The server runs one fixed model, so it must be named explicitly.
     """
     # Apply explicit migration arguments before validation: old /v1 configs
     # cannot otherwise be loaded to replace their endpoint.
@@ -91,6 +92,8 @@ def init(
         data = {}
     if base_url is not None:
         data.setdefault("llm", {})["base_url"] = base_url
+    if model is not None:
+        data.setdefault("llm", {})["model"] = model
     try:
         cfg = cfgmod.Config.model_validate(data)
     except ValueError as exc:
@@ -103,8 +106,10 @@ def init(
         cfg.privacy_ack = True
 
     cfg.llm.base_url = base_url or Prompt.ask(
-        "Ollama server root", default=cfg.llm.base_url or None
+        "Model server root", default=cfg.llm.base_url or None
     )
+    if model is not None:
+        cfg.llm.model = model
     # Revalidate values assigned after loading so init cannot save a /v1 URL.
     try:
         cfg = cfgmod.Config.model_validate(cfg.model_dump())

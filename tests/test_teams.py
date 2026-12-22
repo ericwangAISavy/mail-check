@@ -252,6 +252,25 @@ def test_removed_member_is_not_counted_active_elsewhere(store):
 
 # ---------------------------------------------------------------- aggregation
 
+def add_email_checked_rows(conn, account, applications):
+    from mailcheck import native_sourcing as sheets, payments, sourcing_activity
+    bidder = conn.execute("INSERT INTO bidders(name,created_at) VALUES('Bidder','2026-01-01')").lastrowid
+    payments.assign(conn, bidder, payments.AssignmentBody(account_id=account, start_date=date(2026, 1, 1)))
+    conn.commit()
+    tab_id = sheets.create_tab(conn, sheets.create_book(conn, bidder), account, 'Applications')
+    tab = sheets.owned(conn, tab_id, {'role': 'admin'})
+    base = sheets.snapshot(conn, tab)
+    sheets.append(conn, tab, 'team-check-fixture', base['revision'],
+                  [[company, 'Engineer', f'https://jobs.test/{message_id}'] for company, message_id, _ in applications],
+                  work_date='2026-01-02')
+    for company, message_id, stamp in applications:
+        row_id, = conn.execute("SELECT row_id FROM native_cells WHERE value=?", (f'https://jobs.test/{message_id}',)).fetchone()
+        conn.execute("""INSERT INTO native_cells(row_id,column_id,value)
+            SELECT ?,id,'true' FROM native_columns WHERE tab_id=? AND kind='check'
+            ON CONFLICT(row_id,column_id) DO UPDATE SET value='true'""", (row_id, tab_id))
+        sourcing_activity.confirm(conn, row_id, datetime.fromisoformat(stamp), message_id)
+
+
 def test_member_week_activity_reads_another_workspaces_database_read_only(tmp_path):
     from mailcheck import db
     path = tmp_path/'teammate.db'
@@ -289,6 +308,12 @@ def test_member_week_activity_counts_everything_booked_in_the_selected_week(tmp_
     assert result['applications'] == [{'date': '2026-01-06', 'status': 'applied'}]
     assert result['interviews_total'] == 1
     assert result['interviews'][0]['date'] == '2026-01-06'
+    following = teams_data.member_week_activity(path, date(2026, 1, 12), history_weeks=4)
+    assert following['applications_total'] == following['interviews_total'] == 0
+    assert following['history'][0] == {
+        'week_start': '2026-01-05', 'daily': [0, 1, 0, 0, 0, 0, 0], 'interviews_total': 1,
+    }
+    assert len(following['history']) == 4
 
 
 def test_member_week_activity_reports_each_applications_status(tmp_path):
@@ -299,13 +324,23 @@ def test_member_week_activity_reports_each_applications_status(tmp_path):
     path = tmp_path/'teammate.db'
     conn = db.connect(path)
     aid = db.add_account(conn, label='Profile', email='profile@example.test')
+    unassigned = db.add_account(conn, label='Unassigned', email='unassigned@example.test')
 
-    def ack(message_id, day, company):
+    def ack(message_id, day, company, account=aid):
         conn.execute("INSERT INTO application_receipts(account_id,message_id,received_at,category,company,role,job_refs) VALUES(?,?,?,?,?,?,?)",
-                     (aid, message_id, datetime(2026, 1, day, 10, tzinfo=timezone.utc).isoformat(), 'application_ack', company, 'Engineer', '[]'))
+                     (account, message_id, datetime(2026, 1, day, 10, tzinfo=timezone.utc).isoformat(), 'application_ack', company, 'Engineer', '[]'))
     ack('m1', 5, 'Acme')
     ack('m2', 6, 'Globex')
     ack('m3', 7, 'Initech')
+    ack('duplicate', 6, 'Globex')
+    ack('unmatched', 8, 'Unrelated')
+    ack('unassigned', 9, 'Unrelated', unassigned)
+    ack('unassigned-copy', 9, 'Unrelated', unassigned)
+    add_email_checked_rows(conn, aid, [
+        ('Acme', 'm1', '2026-01-05T10:00:00+00:00'),
+        ('Globex', 'm2', '2026-01-06T10:00:00+00:00'),
+        ('Initech', 'm3', '2026-01-07T10:00:00+00:00'),
+    ])
     # Globex interviews back and Initech rejects; Acme hears nothing yet this week.
     conn.execute("INSERT INTO application_receipts(account_id,message_id,received_at,category,company,role,job_refs) VALUES(?,?,?,?,?,?,?)",
                  (aid, 'm4', datetime(2026, 1, 8, 9, tzinfo=timezone.utc).isoformat(), 'interview_invite', 'Globex', 'Engineer', '[]'))
@@ -315,4 +350,6 @@ def test_member_week_activity_reports_each_applications_status(tmp_path):
 
     result = teams_data.member_week_activity(path, date(2026, 1, 5))
     statuses = {a['date']: a['status'] for a in result['applications']}
-    assert statuses == {'2026-01-05': 'applied', '2026-01-06': 'interview', '2026-01-07': 'rejected'}
+    assert statuses == {'2026-01-05': 'applied', '2026-01-06': 'interview', '2026-01-07': 'rejected',
+                        '2026-01-08': 'applied', '2026-01-09': 'applied'}
+    assert result['applications_total'] == len(result['applications']) == 5

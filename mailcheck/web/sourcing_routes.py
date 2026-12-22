@@ -66,6 +66,7 @@ class Change(BaseModel):
     expected_version: int = Field(ge=0)
     value: Text | None = None
     style: Style | None = None
+    screenshot_evidence_id: uuid.UUID | None = None
 
     @model_validator(mode="after")
     def content(self):
@@ -228,6 +229,157 @@ def install(app, frontend_page, secure_cookies, *, gateway_managed=False):
                 raise HTTPException(413, str(exc))
             except ValueError as exc:
                 raise HTTPException(400, str(exc))
+
+    from .. import application_confirmation as confirmation, auto_bid_queue
+    import time
+
+    class BrowserLaunch(BaseModel):
+        row_id: Key
+        job_created_at: FiniteFloat
+        operation_id: uuid.UUID | None = None
+        link_version: int | None = Field(default=None, ge=1)
+
+    class BrowserGrant(BaseModel):
+        grant: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$")
+
+    class BrowserUpload(BrowserGrant):
+        operation: uuid.UUID
+        image: str = Field(min_length=1, max_length=1_398_104)
+        page: str = Field(max_length=512)
+
+    def bidder(req):
+        identity = principal(req)
+        if identity["role"] != "bidder":
+            raise HTTPException(403, "Bidder access required.")
+        return identity["bidder_id"]
+
+    def browser_action(action):
+        try:
+            return action()
+        except auto_bid_queue.QueueError as exc:
+            from .auto_bid_routes import queue_error
+            return queue_error(exc)
+        except LookupError:
+            raise HTTPException(404, "Application attempt not found.") from None
+        except PermissionError as exc:
+            raise HTTPException(403, str(exc)) from None
+        except FileExistsError as exc:
+            raise HTTPException(409, str(exc)) from None
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+
+    @router.get("/api/browser-confirmation/todo")
+    def browser_todo(req: Request, tab_id: int | None = Query(default=None, gt=0),
+                     before: FiniteFloat | None = Query(default=None),
+                     position: int | None = Query(default=None),
+                     limit: int = Query(default=50, ge=1, le=250)):
+        who = bidder(req)
+        if (before is None) != (position is None):
+            raise HTTPException(422, "The To do cursor is incomplete.")
+        with db.session() as conn:
+            return browser_action(lambda: confirmation.todo(conn, who, tab_id, before, position, limit))
+
+    @router.get("/api/browser-confirmation/review-counts")
+    def browser_review_counts(req: Request):
+        admin(req)
+        with db.session() as conn:
+            return JSONResponse(confirmation.pending_review_counts(conn), headers={"Cache-Control": "private, no-store"})
+
+    @router.post("/api/browser-confirmation/tabs/{tab_id}/launch")
+    def browser_launch(tab_id: int, body: BrowserLaunch, req: Request):
+        who = bidder(req)
+        with db.session() as conn:
+            tab = owned(conn, tab_id, req)
+            return browser_action(lambda: confirmation.launch(conn, tab, body.row_id, body.job_created_at, who,
+                str(body.operation_id) if body.operation_id else None, body.link_version))
+
+    @router.post("/api/browser-confirmation/attempts/{attempt_id}/status")
+    def browser_status(attempt_id: str, body: BrowserGrant, req: Request):
+        who = bidder(req)
+        with db.session() as conn:
+            def status():
+                attempt = confirmation.scoped_attempt(conn, attempt_id, who, body.grant)
+                latest = conn.execute("""SELECT CASE WHEN decision='pending' AND (received_at<=? OR image IS NULL)
+                    THEN 'rejected' ELSE decision END AS decision FROM browser_evidence WHERE attempt_id=?
+                    ORDER BY received_at DESC,id DESC LIMIT 1""", (time.time()-confirmation.IMAGE_TTL, attempt_id)).fetchone()
+                return {"decision": latest["decision"] if latest else "ready",
+                        "completed": confirmation.source_completed(conn, attempt)}
+            return browser_action(status)
+
+    @router.post("/api/browser-confirmation/attempts/{attempt_id}/upload")
+    def browser_upload(attempt_id: str, body: BrowserUpload, req: Request):
+        who = bidder(req)
+        with db.session() as conn:
+            return browser_action(lambda: confirmation.upload(
+                conn, attempt_id, who, body.grant, body.operation.hex, body.image, body.page))
+
+    @router.get("/api/browser-confirmation/tabs/{tab_id}/evidence/{evidence_id}")
+    def browser_evidence(tab_id: int, evidence_id: uuid.UUID, req: Request, image: bool = False):
+        admin(req)
+        with db.session() as conn:
+            owned(conn, tab_id, req)
+            row = confirmation.review_record(conn, tab_id, evidence_id.hex)
+            if row is None:
+                raise HTTPException(404, "Screenshot not found.")
+            available = row["image"] is not None and row["received_at"] > time.time() - confirmation.IMAGE_TTL
+            if image:
+                if not available:
+                    raise HTTPException(410, "This screenshot has expired.")
+                return Response(row["image"], media_type=confirmation.image_media_type(row["image"]),
+                                headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+            matches = conn.execute("""SELECT COUNT(*) FROM browser_application_receipts r JOIN browser_attempts a
+                ON a.application_id=r.application_id WHERE a.id=?""", (row["attempt_id"],)).fetchone()[0]
+            original = confirmation.browser_url(row["original_url"])
+            return {"bidder": row["bidder"], "received": row["received_at"], "available": available, "mail_matches": matches,
+                    "manual_match": not confirmation.capture_matches_job(row["original_url"], row["capture_page"]),
+                    "source_host": original.hostname if original else "", "capture_page": row["capture_page"]}
+
+    @router.post("/api/browser-confirmation/tabs/{tab_id}/evidence/{evidence_id}/reject")
+    def browser_reject(tab_id: int, evidence_id: uuid.UUID, req: Request):
+        admin(req)
+        reviewer = req.headers.get("x-offerpath-auto-bid-operator") if gateway_managed else "admin:standalone"
+        if not reviewer:
+            raise HTTPException(403, "Reviewer identity is required.")
+        with db.session() as conn, db.atomic_write(conn):
+            owned(conn, tab_id, req)
+            evidence = confirmation.review_record(conn, tab_id, evidence_id.hex)
+            if evidence and evidence["decision"] == "pending" and confirmation.row_checked(conn, tab_id, evidence["row_id"]):
+                return {"ok": True}
+            updated = conn.execute("""UPDATE browser_evidence SET decision='rejected',reviewer=?,decided_at=?
+                WHERE id=? AND decision='pending' AND attempt_id IN
+                (SELECT id FROM browser_attempts WHERE tab_id=?)""",
+                (reviewer, time.time(), evidence_id.hex, tab_id)).rowcount
+            if not updated:
+                raise HTTPException(409, "The evidence changed. Refresh the row.")
+            return {"ok": True}
+
+    @router.post("/api/browser-confirmation/tabs/{tab_id}/evidence/{evidence_id}/accept")
+    def browser_accept(tab_id: int, evidence_id: uuid.UUID, req: Request):
+        admin(req)
+        reviewer = req.headers.get("x-offerpath-auto-bid-operator") if gateway_managed else "admin:standalone"
+        if not reviewer:
+            raise HTTPException(403, "Reviewer identity is required.")
+        with db.session() as conn:
+            def save_review():
+                with db.atomic_write(conn):
+                    tab = owned(conn, tab_id, req)
+                    evidence = confirmation.review_record(conn, tab_id, evidence_id.hex)
+                    if not evidence:
+                        raise HTTPException(404, "Screenshot not found.")
+                    row_id = evidence["row_id"]
+                    if not confirmation.row_checked(conn, tab_id, row_id):
+                        check = conn.execute("""SELECT col.id, COALESCE(cell.version,0) AS version
+                            FROM native_columns col LEFT JOIN native_cells cell
+                                ON cell.column_id=col.id AND cell.row_id=?
+                            WHERE col.tab_id=? AND col.kind='check'""", (row_id, tab_id)).fetchone()
+                        if check is None:
+                            raise FileExistsError("The Check column changed. Refresh the sheet.")
+                        sheets.save(conn, tab, str(uuid.uuid4()), [{
+                            "row_id": row_id, "column_id": check["id"], "expected_version": check["version"],
+                            "value": "true", "screenshot_evidence_id": evidence_id.hex,
+                        }], screenshot_reviewer=reviewer)
+                return {"ok": True}
+            return browser_action(save_review)
 
     @router.get("/sourcing")
     def page():
@@ -493,10 +645,12 @@ def install(app, frontend_page, secure_cookies, *, gateway_managed=False):
                 conn,
                 tab,
                 str(body.operation),
-                [c.model_dump(exclude_none=True) for c in body.changes],
+                [c.model_dump(exclude_none=True, mode="json") for c in body.changes],
                 work_date=body.work_date,
                 compact_rows=body.compact_rows,
                 assign_date=body.assign_date,
+                screenshot_reviewer=(req.headers.get("x-offerpath-auto-bid-operator")
+                    if gateway_managed else "admin:standalone") if principal(req)["role"] == "admin" else None,
             ),
             operation=str(body.operation),
         )

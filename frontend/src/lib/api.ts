@@ -133,10 +133,11 @@ export const api = {
   bootstrap: (signal?: AbortSignal) => request<Bootstrap>("/api/bootstrap?include_counts=false", { signal }),
   applicationsToday: (signal?: AbortSignal) => request<{applications_today:number}>("/api/applications/today", { signal }),
   triage: (params: URLSearchParams, signal?: AbortSignal) => request<TriageData>(`/api/triage?${params}`, { signal }),
-  reader: (pk: number, signal?: AbortSignal) => request<{ message: import("./types").Message; body_html: string; original_html?: string | null; replies?: import("./types").SentReply[] }>(`/api/messages/${pk}`, { signal }),
+  reader: (pk: number, signal?: AbortSignal, includeConversation = true) => request<{ message: import("./types").Message; body_html: string; original_html?: string | null; replies?: import("./types").SentReply[]; conversation?: import("./types").MailConversation | null }>(`/api/messages/${pk}${includeConversation ? "" : "?conversation=false"}`, { signal }),
   accounts: (signal?: AbortSignal) => request<{ accounts: Account[]; outlook_ready: boolean }>("/api/accounts", { signal }),
   settings: (signal?: AbortSignal) => request<{ settings: Settings; rules: { category: string; sender: string | null; sender_domain: string | null; subject_contains: string | null }[]; categories: { name: string; label: string }[]; config_path: string; db_path: string }>("/api/settings", { signal }),
   activeModel: (signal?: AbortSignal) => request<{ model: string | null; loaded: boolean; message: string }>("/api/settings/model", { signal }),
+  availableModels: (baseUrl: string, signal?: AbortSignal) => request<{ models: string[] }>(`/api/settings/models?base_url=${encodeURIComponent(baseUrl)}`, { signal }),
   dashboardMetrics: (params: URLSearchParams, signal?: AbortSignal) => request<import("./dashboard-metrics").DashboardMetrics>(`/api/dashboard/metrics?${params}`, { signal }),
   dashboard: (params: URLSearchParams, signal?: AbortSignal, includeMessages = true) =>
     request<Record<string, any>>(`/api/dashboard?${params}`, {
@@ -151,10 +152,12 @@ export function triageParams(search: string) {
   const source = new URLSearchParams(search)
   const params = new URLSearchParams()
   const view = source.get("view")
+  const query = (source.get("q") || "").trim()
   params.set("view", view === "all" || view === "completed" ? view : "queue")
   const days = source.get("days")
-  params.set("days", ["0", "1", "2", "3", "7", "14", "30", "90"].includes(days || "") ? days! : "30")
-  for (const key of ["account", "category", "q"]) if (source.get(key)) params.set(key, source.get(key)!)
+  params.set("days", ["-1", "0", "1", "2", "3", "7", "14", "30", "90"].includes(days || "") ? days! : query ? "-1" : "30")
+  for (const key of ["account", "category"]) if (source.get(key)) params.set(key, source.get(key)!)
+  if (query) params.set("q", query)
   return params
 }
 
