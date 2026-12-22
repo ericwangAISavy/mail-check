@@ -431,7 +431,8 @@ def test_rename_and_merge_are_reversible_admin_decisions(conn, monkeypatch):
     assert len(board(conn)["opportunities"]) == 2
 
 
-def test_action_states_and_counts_follow_the_same_predicates(conn):
+def test_action_states_and_counts_follow_the_same_predicates(conn, monkeypatch):
+    monkeypatch.setattr(pe, "_now", lambda: NOW)
     aid = account(conn)
     event(conn, aid, NOW - timedelta(days=4))
     mail(conn, aid, "interview_invite", NOW - timedelta(days=2))

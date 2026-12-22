@@ -146,6 +146,8 @@ class NativeSheetTests(unittest.TestCase):
         saved = self.native.append(self.conn, self.tab(), "migration-seed", base["revision"],
                                    [["Example", "Engineer", "https://jobs.test/old"]],
                                    work_date="2026-11-30")
+        # Schema 61 had neither the column nor the index built on it.
+        self.conn.execute("DROP INDEX idx_native_link_age")
         self.conn.execute("ALTER TABLE native_rows DROP COLUMN link_updated_at")
         self.conn.execute("PRAGMA user_version=61")
         self.conn.commit()
@@ -160,6 +162,7 @@ class NativeSheetTests(unittest.TestCase):
         self.assertEqual(data["row_created"][row], saved["row_created"][1])
         self.assertIsNone(data["row_link_updated"][row])
         self.assertEqual(self.conn.execute("PRAGMA user_version").fetchone()[0], SCHEMA_VERSION)
+        self.assertIsNotNone(self.conn.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_native_link_age'").fetchone())
 
     def test_index_backfills_existing_bidders_without_replacing_workbooks(self):
         before = self.snapshot()
