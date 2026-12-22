@@ -140,21 +140,26 @@ test("dragging near an edge snaps with a margin and never leaves the screen", ()
   assert.equal(P.snap({ x: 1920 - 392 - 5, y: 300, width: 392, height: 48 }, area).x, 1920 - 392 - P.MARGIN)
 })
 
-test("the panel opens down near the top, up near the bottom, and the bar does not move", () => {
-  const top = P.expandedBounds({ x: 100, y: 8, width: 392, height: 48 }, area, 400)
-  assert.equal(top.direction, "down")
-  assert.deepEqual(top.bounds, { x: 100, y: 8, width: 392, height: 448 })
-  const low = P.expandedBounds({ x: 100, y: 980, width: 392, height: 48 }, area, 400)
-  assert.equal(low.direction, "up")
-  assert.equal(low.bounds.y + low.bounds.height - 48, 980)
-  const tight = P.expandedBounds({ x: 100, y: 500, width: 392, height: 48 }, { ...area, height: 700 }, 800)
-  assert.ok(tight.panelHeight < 800 && tight.bounds.y >= 0)
+test("the card opens down when it fits, up near the bottom, and never past the screen", () => {
+  const bar = { width: 356, height: 80 }
+  assert.deepEqual(P.cardRoom({ x: 1564, y: 12, ...bar }, area, 440), { direction: "down", room: 440 })
+  assert.deepEqual(P.cardRoom({ x: 1564, y: 940, ...bar }, area, 440), { direction: "up", room: 440 })
+  const small = { ...area, height: 603 } // room is short both ways: the larger side, in whole multiples of 4
+  const tight = P.cardRoom({ x: 1564, y: 300, ...bar }, small, 440)
+  assert.deepEqual(tight, { direction: "up", room: 300 })
 })
 
-test("a wider panel near the right edge shifts left but reports where the bar sits", () => {
-  const e = P.expandedBounds({ x: 1700, y: 8, width: 248, height: 36 }, area, 300, 392)
-  assert.equal(e.bounds.x + e.bounds.width, 1920)
-  assert.equal(e.barOffset, 1700 - e.bounds.x)
+test("opening the card or tucking never moves or resizes the bar", () => {
+  const bar = { x: 1564, y: 300, width: 356, height: 80 }
+  const place = (anchor, direction, reserve, align = "right") => P.windowBounds(anchor, { width: 356, align, direction, reserve })
+  const closed = place(bar, "down", 0), open = place(bar, "down", 440)
+  assert.deepEqual([open.x, open.y, open.width], [closed.x, closed.y, closed.width])
+  assert.equal(open.height, 520)
+  const up = place(bar, "up", 440) // the bar sits at the window's bottom
+  assert.deepEqual([up.x, up.width, up.y + up.height - 80], [bar.x, 356, bar.y])
+  // The orb is narrower, but the window keeps its place; the orb stays at the docked end.
+  assert.deepEqual(place({ ...bar, x: 1852, width: 68 }, "down", 0), closed)
+  assert.equal(place({ ...bar, x: 0, width: 68 }, "down", 0, "left").x, 0)
 })
 
 test("a removed monitor brings the saved window back onto a visible screen", () => {

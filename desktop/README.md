@@ -36,7 +36,8 @@ uploads the installer, blockmap and `latest.yml`, and marks it "Latest".
 Installed apps only see an update once all three files are on the Latest
 release, so don't create desktop releases by hand or push only the tag.
 
-Tests: `npm test` (logic) and `npm run test:e2e` (real window against a stub server).
+Tests: `npm test` (logic), `npm run test:e2e` (real window against a stub server) and
+`node_modules/.bin/electron test/motion.js [down|up]` (where the strip sits on every frame of each animation).
 
 Run without installing: `npm start`. Point at another server with the
 `OFFERPATH_URL` environment variable.

@@ -12,8 +12,10 @@ const place = require("./placement")
 // Pebble's capsule at its 0.8 UI scale: a 56 px strip (the ring's diameter) inside a 12 px transparent
 // margin that holds the soft shadow. Compact is Pebble's orb, tucked into the edge. Every size is a
 // multiple of 4 so it lands on whole device pixels at 125-200% scaling.
-const SIZES = { standard: { width: 332, height: 80 }, compact: { width: 68, height: 80 } }
-const PANEL_WIDTH = { standard: 380, compact: 380 }
+// These are the bar's own sizes; the window is always WINDOW_WIDTH wide (see placement.windowBounds).
+const SIZES = { standard: { width: 356, height: 80 }, compact: { width: 68, height: 80 } }
+const WINDOW_WIDTH = 356
+const CARD_ROOM = 440 // the most the card may add to the window; longer lists scroll
 const GLIDE_MS = 320 // Pebble's dock time: sliding to the screen edge after a drag
 const POLL_MS = 20000, POLL_MAX_MS = 120000, STALE_MS = 15000
 const SHORTCUT = "CommandOrControl+Alt+M"
@@ -33,9 +35,12 @@ function createMini({ appUrl, settingsFile, getMainWindow, showMain, quit, iconP
   }
   let settings = settingsStore.load(settingsFile)
   let win = null, tray = null
-  let anchor = null // the bar's own rectangle on screen; the panel attaches to it
-  let panelHeight = 0, direction = "down", barOffset = 0
-  let drag = null, side = "right", glideTimer = null
+  let anchor = null // the bar's own rectangle on screen; the card attaches to it
+  // The page listens before Electron stops calling it "loading"; going by that dropped the first answer.
+  let pageReady = false
+  let panelOpen = false, direction = "down", room = 0
+  // side: the edge it is docked to ("" while floating); align: which way round it is drawn, kept while it is lifted.
+  let drag = null, side = "right", align = "right", glideTimer = null
   const reducedMotion = () => { try { return !!systemPreferences.getAnimationSettings().prefersReducedMotion } catch { return false } }
   let epoch = 0, seq = 0, applied = 0 // guards against stale or out-of-order responses
   let snapshot = { data: null, session: "loading", fetchedAt: 0, error: false, refreshing: false }
@@ -67,7 +72,7 @@ function createMini({ appUrl, settingsFile, getMainWindow, showMain, quit, iconP
     settingsStore.save(settingsFile, settings)
     if (settings.enabled && !settings.hidden && (!before.enabled || before.hidden)) peek()
     if (before.enabled !== settings.enabled) settings.enabled ? start() : stop()
-    if (before.compact !== settings.compact) { panelHeight = 0; relayout() }
+    if (before.compact !== settings.compact) relayout()
     if (before.alwaysOnTop !== settings.alwaysOnTop && alive()) win.setAlwaysOnTop(settings.alwaysOnTop, "floating")
     if (before.privacy !== settings.privacy || before.showSubjects !== settings.showSubjects) { epoch++; snapshot = { ...snapshot, data: null }; pollNow() }
     if (before.launchAtLogin !== settings.launchAtLogin && app.isPackaged) app.setLoginItemSettings({ openAtLogin: settings.launchAtLogin, args: ["--hidden"] })
@@ -83,8 +88,9 @@ function createMini({ appUrl, settingsFile, getMainWindow, showMain, quit, iconP
     const size = SIZES[mode()]
     anchor = { ...place.restore(settings.rememberPosition ? settings.position : null, size, areas()) }
     if (settings.edgeSnapping) anchor = place.dock(anchor, place.pickArea(anchor, areas()), settings.rememberPosition && settings.position ? "" : "right")
+    panelOpen = pageReady = false
     win = new BrowserWindow({
-      ...anchor, show: false, frame: false, resizable: false, maximizable: false, minimizable: false, fullscreenable: false,
+      ...anchor, width: WINDOW_WIDTH, show: false, frame: false, resizable: false, maximizable: false, minimizable: false, fullscreenable: false,
       skipTaskbar: true, alwaysOnTop: settings.alwaysOnTop, focusable: true, title: "OfferPath Mini", transparent: true, backgroundColor: "#00000000",
       hasShadow: true, roundedCorners: true, useContentSize: true, thickFrame: false,
       ...(process.platform === "win32" ? { type: "toolbar" } : {}), // keeps it out of Alt+Tab
@@ -102,31 +108,36 @@ function createMini({ appUrl, settingsFile, getMainWindow, showMain, quit, iconP
       revives = revives.filter((t) => now - t < 60000)
       if (!quitting && settings.enabled && revives.length < MAX_REVIVES) { revives.push(now); setTimeout(() => { if (settings.enabled && !win) { create(); applyVisibility() } }, 800) }
     })
-    win.webContents.on("render-process-gone", () => { if (alive()) win.reload() })
+    win.webContents.on("render-process-gone", () => { pageReady = false; if (alive()) win.reload() })
     void win.loadFile(path.join(__dirname, "ui", "index.html"))
     relayout()
   }
 
-  function relayout() {
+  // The bar never moves or changes width when the card opens: the window only gains transparent room on the
+  // side the card unfolds to, once, and the page animates inside it. Opening upward, that room is kept while
+  // folded too, because Windows shows a window whose top edge moves with its old picture for a frame.
+  function applyBounds() {
+    if (!alive()) return
+    const reserve = panelOpen || direction === "up" ? room : 0
+    // Windows can change a window's size when it crosses between displays of different scale; set both every time.
+    win.setContentBounds(place.windowBounds(anchor, { width: WINDOW_WIDTH, align, direction, reserve }), false)
+  }
+
+  /** `settle`: the bar came to rest somewhere new, so choose the opening side again even if the card is open. */
+  function relayout({ settle = false } = {}) {
     if (!alive()) return
     const size = SIZES[mode()]
-    // Changing size (tucking, untucking) keeps the bar against the edge it is docked to.
-    const before = drag ? "" : place.dockSide(anchor, place.pickArea(anchor, areas()))
-    if (before === "right" && anchor.width !== size.width) anchor = { ...anchor, x: anchor.x + anchor.width - size.width }
+    // Changing size (tucking, untucking) keeps the bar's end that sits at the edge.
+    if (align === "right" && anchor.width !== size.width) anchor = { ...anchor, x: anchor.x + anchor.width - size.width }
     anchor = { ...anchor, ...size }
     const area = place.pickArea(anchor, areas())
     anchor = { ...place.clamp(anchor, area) }
     side = drag ? "" : place.dockSide(anchor, area)
-    let bounds = anchor
-    if (panelHeight > 0) {
-      const e = place.expandedBounds(anchor, area, panelHeight, PANEL_WIDTH[mode()])
-      bounds = e.bounds; direction = e.direction; barOffset = e.barOffset; panelHeightApplied = e.panelHeight
-    } else { direction = direction === "up" ? "up" : "down"; barOffset = 0; panelHeightApplied = 0 }
-    // Windows can change a window's size when it crosses between displays of different scale; set both every time.
-    win.setContentBounds({ x: Math.round(bounds.x), y: Math.round(bounds.y), width: bounds.width, height: bounds.height }, false)
-    win.webContents.send("mini:layout", { direction, panelHeight: panelHeightApplied, barOffset, mode: mode(), dock: side })
+    if (side) align = side
+    if (!drag && (settle || !panelOpen)) ({ direction, room } = place.cardRoom(anchor, area, CARD_ROOM))
+    applyBounds()
+    win.webContents.send("mini:layout", { direction, room, open: panelOpen, mode: mode(), dock: side, align })
   }
-  let panelHeightApplied = 0
 
   function applyVisibility() {
     if (!settings.enabled) return
@@ -215,7 +226,7 @@ function createMini({ appUrl, settingsFile, getMainWindow, showMain, quit, iconP
   }
 
   function push() {
-    if (!alive() || win.webContents.isLoading()) return
+    if (!alive() || !pageReady) return
     const { compact, privacy, showSubjects, pinPanel } = settings
     win.webContents.send("mini:state", { ...snapshot, settings: { compact, privacy, showSubjects, pinPanel } })
   }
@@ -377,33 +388,31 @@ function createMini({ appUrl, settingsFile, getMainWindow, showMain, quit, iconP
     if (!alive()) return
     anchor = { ...place.restore(settings.rememberPosition ? settings.position || anchor : anchor, SIZES[mode()], areas()) }
     if (settings.edgeSnapping) anchor = place.dock(anchor, place.pickArea(anchor, areas()))
-    relayout()
+    relayout({ settle: true })
   }
 
   /* ----- IPC from the Mini page only ----- */
   const fromMini = (event) => alive() && event.sender === win.webContents
-  ipcMain.on("mini:ready", (event) => { if (fromMini(event)) { relayout(); push() } })
+  ipcMain.on("mini:ready", (event) => { if (fromMini(event)) { pageReady = true; panelOpen = false; relayout(); push() } })
   ipcMain.on("mini:panel", (event, value) => {
     if (!fromMini(event)) return
-    // Whole multiples of 4 DIP land on whole device pixels at 125-200% scaling, so the bar never shifts by a pixel.
-    const height = value && Number.isFinite(value.height) ? Math.max(0, Math.min(2000, Math.ceil(value.height / 4) * 4)) : 0
-    if (height === panelHeight) return
-    panelHeight = height
+    const next = !!(value && value.open === true)
+    if (next === panelOpen) return
+    panelOpen = next
     relayout()
   })
   ipcMain.on("mini:drag-start", (event) => {
     if (!fromMini(event)) return
     clearInterval(glideTimer)
     drag = { origin: { x: anchor.x, y: anchor.y } } // lifted off the edge: both ends round while it moves
-    panelHeight = 0; relayout()
+    relayout()
   })
   ipcMain.on("mini:drag-move", (event, delta) => {
     if (!fromMini(event) || !drag || !delta || !Number.isFinite(delta.dx) || !Number.isFinite(delta.dy)) return
-    const scale = 1 // renderer screenX is already in DIPs
-    const size = SIZES[mode()]
-    const next = { x: drag.origin.x + delta.dx * scale, y: drag.origin.y + delta.dy * scale, ...size }
+    // The renderer's screenX is already in DIPs.
+    const next = { x: drag.origin.x + delta.dx, y: drag.origin.y + delta.dy, ...SIZES[mode()] }
     anchor = place.clamp(next, place.pickArea(next, areas()))
-    win.setContentBounds({ x: Math.round(anchor.x), y: Math.round(anchor.y), ...size }, false)
+    applyBounds()
   })
   ipcMain.on("mini:drag-end", (event) => {
     if (!fromMini(event) || !drag) return
@@ -412,7 +421,7 @@ function createMini({ appUrl, settingsFile, getMainWindow, showMain, quit, iconP
     const area = place.pickArea(anchor, areas())
     // Like Pebble: dropped, it glides to the nearer side edge and docks there.
     const target = settings.edgeSnapping ? place.dock({ ...anchor, ...size }, area) : place.clamp({ ...anchor, ...size }, area)
-    const finish = () => { anchor = target; relayout(); if (settings.rememberPosition) update({ position: { x: anchor.x, y: anchor.y } }) }
+    const finish = () => { anchor = target; relayout({ settle: true }); if (settings.rememberPosition) update({ position: { x: anchor.x, y: anchor.y } }) }
     glideTo(target, finish)
   })
   function glideTo(target, done) {
@@ -423,7 +432,7 @@ function createMini({ appUrl, settingsFile, getMainWindow, showMain, quit, iconP
       if (!alive() || drag) { clearInterval(glideTimer); return }
       const k = Math.min(1, (Date.now() - start) / GLIDE_MS), e = 1 - Math.pow(1 - k, 3) // eased, no overshoot
       anchor = { ...anchor, x: Math.round(from.x + (target.x - from.x) * e), y: Math.round(from.y + (target.y - from.y) * e) }
-      win.setContentBounds({ x: anchor.x, y: anchor.y, width: anchor.width, height: anchor.height }, false)
+      applyBounds()
       if (k >= 1) { clearInterval(glideTimer); done() }
     }, 16)
   }
@@ -436,7 +445,7 @@ function createMini({ appUrl, settingsFile, getMainWindow, showMain, quit, iconP
   })
   ipcMain.on("mini:open", (event, target) => { if (fromMini(event)) void open(target) })
   ipcMain.on("mini:join", (event, id) => { if (fromMini(event)) void join(id) })
-  ipcMain.on("mini:refresh", (event) => { if (fromMini(event)) { failures = 0; pollNow() } })
+  ipcMain.on("mini:refresh", (event) => { if (fromMini(event)) { failures = 0; snapshot = { ...snapshot, refreshing: snapshot.fetchedAt > 0 }; push(); pollNow() } })
   ipcMain.on("mini:refresh-if-stale", (event) => { if (fromMini(event) && Date.now() - snapshot.fetchedAt > STALE_MS) pollNow() })
 
   return {

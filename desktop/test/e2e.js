@@ -87,7 +87,7 @@ app.whenReady().then(async () => {
   mini.refresh?.()
   check("Mini sends the main window's own Triage 'last seen' mark", !!(await until(() => hits.seen.includes("41"))), JSON.stringify(hits.seen.slice(-3)))
   check("the mail badge is Triage's red new count", !!(await until(async () => (await text("v-priority")) === "2" && !(await call(`document.getElementById("v-priority").hidden`)))), await text("v-priority"))
-  check("capsule has its designed size", b.width === 332 && b.height === 80, JSON.stringify(b))
+  check("capsule has its designed size", b.width === 356 && b.height === 80, JSON.stringify(b))
   check("it docks flush against the nearer side of the screen", flush(b), JSON.stringify({ b, area }))
   check("the page knows which edge it is docked to", ["left", "right"].includes(await call(`document.getElementById("shell").dataset.dock`)))
   check("window is out of the taskbar and always on top", miniWin().isAlwaysOnTop())
@@ -102,10 +102,11 @@ app.whenReady().then(async () => {
     wc.sendInputEvent({ type: "mouseUp", x: r.x, y: r.y, button: "left", clickCount: 1 })
     await wait(250)
   }
+  const orb = () => call(`(() => { const r = document.getElementById("bar").getBoundingClientRect(); return [Math.round(r.width)] })()`)
   await realClick("brand")
-  check("clicking the ring tucks Mini into an orb at the same edge", !!(await until(() => { const c = miniWin().getContentBounds(); return c.width === 68 && c.height === 80 && flush(c) })), JSON.stringify(miniWin().getContentBounds()))
+  check("clicking the ring tucks Mini into an orb at the same edge", !!(await until(() => { const c = miniWin().getContentBounds(); return flush(c) })) && !!(await until(async () => (await orb())[0] === 56)), JSON.stringify(miniWin().getContentBounds()))
   await realClick("brand")
-  check("clicking the orb brings the capsule back", !!(await until(() => { const c = miniWin().getContentBounds(); return c.width === 332 && flush(c) })), JSON.stringify(miniWin().getContentBounds()))
+  check("clicking the orb brings the capsule back", !!(await until(() => { const c = miniWin().getContentBounds(); return flush(c) })) && !!(await until(async () => (await orb())[0] === 344)), JSON.stringify(miniWin().getContentBounds()))
   conflictOnce = true
   mini.update({ privacy: true }); mini.update({ privacy: false }) // forces fresh polls
   await wait(1200)
@@ -119,6 +120,19 @@ app.whenReady().then(async () => {
     check(`a second real click on ${id} closes it`, !!(await until(async () => (await panelOf()) === "")))
   }
   await until(() => miniWin().getContentBounds().height === 80)
+  await realClick("m-interviews"); await realClick("expand")
+  check("the arrow folds away whichever view is open", !!(await until(async () => (await panelOf()) === "" && miniWin().getContentBounds().height === 80)), await panelOf())
+  {
+    const place = `(() => { const p = document.getElementById("pill").getBoundingClientRect(); return [Math.round(screenX + p.left), Math.round(screenY + p.top), Math.round(p.width)].join() })()`
+    const still = await call(place)
+    const seen = await call(`new Promise((done) => { const seen = new Set(), t0 = performance.now(); document.getElementById("m-interviews").click()
+      const f = () => { seen.add(${place}); if (performance.now() - t0 < 500) requestAnimationFrame(f); else done([...seen]) }; f() })`)
+    check("the bar holds perfectly still on every frame while the card opens", seen.length === 1 && seen[0] === still, JSON.stringify({ still, seen }))
+    await call(`document.getElementById("m-interviews").click(); document.getElementById("m-interviews").click(); document.getElementById("m-interviews").click(); document.getElementById("m-interviews").click()`)
+    await wait(500)
+    check("rapid clicks end in the state last asked for, fully drawn", (await panelOf()) === "interviews" && (await call(`document.getElementById("panel").offsetHeight > 100`)), await panelOf())
+    await realClick("expand"); await until(() => miniWin().getContentBounds().height === 80)
+  }
   await realClick("expand"); await wait(300)
   await realClick("view")
   check("the card's title opens the view menu", (await call(`!!document.querySelector(".menu")`)) === true)
@@ -156,19 +170,32 @@ app.whenReady().then(async () => {
   await realClick("expand")
   check("opening the card grows the window", !!(await until(() => miniWin().getContentBounds().height > 120)))
   const opened1 = miniWin().getContentBounds()
-  check("the docked edge and the strip stay put when the card opens", flush(opened1) && opened1.y === moved.y && opened1.width === 380, JSON.stringify({ moved, opened1 }))
+  check("the docked edge and the strip stay put when the card opens", flush(opened1) && opened1.y === moved.y && opened1.width === moved.width && opened1.x === moved.x, JSON.stringify({ moved, opened1 }))
   await call(`document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))`)
   await until(() => miniWin().getContentBounds().height === 80)
 
   // --- near the bottom the card opens upward ---
   await call(`window.offerpathMini.dragStart()`); await call(`window.offerpathMini.dragMove({dx:0,dy:${area.y + area.height - 60 - moved.y}})`); await call(`window.offerpathMini.dragEnd()`)
   await wait(600)
-  const low = miniWin().getContentBounds()
+  const low = miniWin().getContentBounds(), stripY = () => call(`Math.round(screenY + document.getElementById("bar").getBoundingClientRect().top)`)
+  const lowStrip = await stripY()
+  {
+    // Folded near the bottom, the window keeps empty room above the bar: it must belong to whatever is behind.
+    const asked = [], w = miniWin(), real = w.setIgnoreMouseEvents.bind(w)
+    w.setIgnoreMouseEvents = (on, options) => { asked.push([on, !!(options && options.forward)]); real(on, options) }
+    const bar = await call(`(() => { const r = document.getElementById("m-interviews").getBoundingClientRect(); return { x: Math.round(r.left + 20), y: Math.round(r.top + r.height / 2) } })()`)
+    w.webContents.sendInputEvent({ type: "mouseMove", ...bar }); await wait(80)
+    w.webContents.sendInputEvent({ type: "mouseMove", x: 150, y: 60 }); await wait(80)
+    check("the empty room above the bar lets clicks through, still watching for the pointer", JSON.stringify(asked.at(-1)) === "[true,true]" && w.getContentBounds().height > 80, JSON.stringify(asked))
+    w.webContents.sendInputEvent({ type: "mouseMove", ...bar }); await wait(80)
+    check("the bar itself takes the mouse again", asked.at(-1)[0] === false, JSON.stringify(asked))
+    w.setIgnoreMouseEvents = real
+  }
   await realClick("expand")
   await until(() => miniWin().getContentBounds().height > 120)
   const up = miniWin().getContentBounds()
-  check("near the bottom the card opens upward", up.y < low.y && (await call(`document.getElementById("shell").dataset.direction`)) === "up", JSON.stringify({ low, up }))
-  check("the strip keeps its screen position when opening upward", up.y + up.height - 80 === low.y, JSON.stringify({ low, up }))
+  check("near the bottom the card opens upward", (await call(`document.getElementById("shell").dataset.direction`)) === "up", JSON.stringify({ low, up }))
+  check("the strip keeps its screen position when opening upward", up.y === low.y && up.height === low.height && (await stripY()) === lowStrip, JSON.stringify({ low, up }))
   check("the card stays inside the work area", up.y >= area.y && up.y + up.height <= area.y + area.height)
   await call(`document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))`)
   await wait(400)

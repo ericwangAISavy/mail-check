@@ -6,7 +6,7 @@ const path = require("node:path")
 const place = require("../mini/placement")
 const out = process.argv[2] || path.join(__dirname, "shots")
 fs.mkdirSync(out, { recursive: true })
-const { SIZES } = { SIZES: { standard: { width: 332, height: 80 }, compact: { width: 68, height: 80 } } }
+const { SIZES } = { SIZES: { standard: { width: 356, height: 80 }, compact: { width: 68, height: 80 } } }
 const iso = (min) => new Date(Date.now() + min * 60000).toISOString()
 const people = (names, counts) => names.map((name, i) => ({ id: i + 1, name, count: counts[i] ?? 0, color: i % 7 }))
 const base = (over = {}) => ({
@@ -59,6 +59,10 @@ const scenarios = {
   "29-orb": { s: state(base(), {}, { compact: true }) },
   "30-orb-due": { s: state(base({ interviews: [{ ...base().interviews[0], start: iso(3), end: iso(63) }] }), {}, { compact: true }) },
   "31-view-menu": { s: state(base()), click: "expand", js: `document.getElementById("view").click()` },
+  "36-review-heavy": { s: state(base({ interviews: ["Castelion", "Pushpay", "Korrine with 1872 consulting", "Farm Credit Bank of Texas", "The Walt Disney Company"].map((company, i) => ({ id: i + 1, start: iso([180, 270, 275, 1500, 9000][i]), end: iso([240, 300, 330, 1560, 9060][i]), status: "Scheduled", stage: ["Phone Screen", "Other", "Phone Screen", "Onsite", "Phone Screen"][i], platform: "", can_join: false, needs_review: i < 4, company, role: i === 4 ? "Sr Software Engineer" : "" })) })), click: "m-interviews" },
+  "37-up-menu": { s: state(base()), click: "expand", bottom: true, js: `document.getElementById("view").click()` },
+  "38-empty-menu": { s: state(base({ interviews: [] })), click: "m-interviews", js: `document.getElementById("view").click()` },
+  "39-orb-left": { s: state(base(), {}, { compact: true }), dock: "left" },
   "32-floating": { s: state(base()), dock: "" },
   "33-long-title": { s: state(base({ interviews: [{ ...base().interviews[0], company: "Bartholomew Featherstonehaugh Industries International" }] })) },
   "26-light-signed-out": { s: state(null, { session: "signed-out", fetchedAt: 0 }), theme: "light" },
@@ -73,20 +77,19 @@ app.whenReady().then(async () => {
     const area = { x: 0, y: 0, width: 1280, height: 800 }
     const dock = sc.dock ?? "right"
     const anchor = { x: dock === "left" ? 0 : dock === "" ? 400 : area.width - size.width, y: sc.bottom ? 700 : 20, ...size }
-    const win = new BrowserWindow({ ...anchor, show: true, frame: false, resizable: false, useContentSize: true, transparent: true, backgroundColor: "#00000000",
+    const align = dock || "right", { direction, room } = place.cardRoom(anchor, area, 440)
+    const win = new BrowserWindow({ ...anchor, width: 356, show: true, frame: false, resizable: false, useContentSize: true, transparent: true, backgroundColor: "#00000000",
       webPreferences: { preload: path.join(__dirname, "../mini/preload.js"), sandbox: true, contextIsolation: true } })
     const ready = new Promise((r) => ipcMain.once("mini:ready", r))
     for (let attempt = 0; attempt < 3; attempt++) { try { await win.loadFile(path.join(__dirname, "../mini/ui/index.html")); break } catch (e) { console.log("retry", e.message); await new Promise((r) => setTimeout(r, 500)) } }
     await ready
-    const layoutFor = (h) => {
-      if (!h) { win.setBounds(anchor); return { direction: "down", panelHeight: 0, barOffset: 0, dock } }
-      const e = place.expandedBounds(anchor, area, h, 380)
-      win.setBounds(e.bounds)
-      return { direction: e.direction, panelHeight: e.panelHeight, barOffset: e.barOffset, dock }
+    const layoutFor = (open) => {
+      win.setBounds(place.windowBounds(anchor, { width: 356, align, direction, reserve: open || direction === "up" ? room : 0 }))
+      return { direction, room, open, mode: compact ? "compact" : "standard", dock, align }
     }
-    const onPanel = (_e, v) => win.webContents.send("mini:layout", layoutFor(v.height))
+    const onPanel = (_e, v) => win.webContents.send("mini:layout", layoutFor(v.open))
     ipcMain.on("mini:panel", onPanel)
-    win.webContents.send("mini:layout", layoutFor(0))
+    win.webContents.send("mini:layout", layoutFor(false))
     win.webContents.send("mini:state", sc.s)
     await new Promise((r) => setTimeout(r, 250))
     if (sc.view) {

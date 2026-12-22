@@ -21,12 +21,13 @@ const VIEWS = { overview: "Overview", apps: "Applications", priority: "Priority 
 
 let state = { settings: {}, data: null, session: "loading", fetchedAt: 0, error: false }
 let open = "" // "", "overview", "apps", "priority", "interviews"
-let direction = "down", dock = "right"
+let direction = "down", dock = "right", align = "right"
+let room = 0 // what the window can give the card, beyond the strip
 let menuOpen = false
 let bidderOrder = null // fixed while the card is open so rows do not jump under the cursor
 let acknowledged = 0 // urgent mail the person has already looked at (Mini only; mail is never marked read)
-let timer = 0, housekeeping = 0, opener = null, closing = 0, unfoldPending = false
-let lastSignature = ""
+let timer = 0, housekeeping = 0, opener = null, closing = 0, revealing = 0
+let lastSignature = "", lastView = "", spinUntil = 0
 
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c])
 const privacy = () => !!state.settings.privacy
@@ -247,16 +248,16 @@ const empty = (title, hint) => `<div class="empty"><b>${esc(title)}</b>${hint ? 
 
 function overviewView(data) {
   const h = health()
-  const items = M.overviewItems({ data, health: h, now: now(), zone: ZONE })
+  const items = M.overviewItems({ data, now: now(), zone: ZONE }) // a problem is the banner's to tell, once
   const sections = [
-    ["health", "Status", "peach"], ["interview", "Interviews", "cyan"], ["reviews", "Job Sourcing", "lavender"],
+    ["interview", "Interviews", "cyan"], ["reviews", "Job Sourcing", "lavender"],
     ["urgent", "Priority inbox", "lavender"], ["priority", "Priority inbox", "lavender"], ["backlog", "Priority inbox", "lavender"], ["applications", "Applications", "mint"],
   ]
   let html = "", last = "", nowMarked = false
   for (const [kind, title, tone] of sections) {
     for (const i of items.filter((x) => x.kind === kind)) {
       if (title !== last) { html += group(title, tone); last = title }
-      const act = { interview: "event", urgent: "priority", reviews: "sourcing", priority: "priority", backlog: "priority", applications: "apps", health: "refresh" }[i.kind]
+      const act = { interview: "event", urgent: "priority", reviews: "sourcing", priority: "priority", backlog: "priority", applications: "apps" }[i.kind]
       const isNow = !nowMarked && ["live", "imminent", "soon", "hour", "attention"].includes(i.tone)
       if (isNow) nowMarked = true
       const extra = i.extra ? ` <span class="tag">+${i.extra} overlapping</span>` : ""
@@ -298,6 +299,7 @@ function priorityView(data) {
   return header("priority", left) + banner(health()) + `<div class="list">${html || empty("You're all caught up", "Nothing new in 24 hours")}</div>` + foot("Open Triage", "triage")
 }
 
+const when = (e, cd) => (cd.level === "live" ? "Live" : clockAt(e.start))
 function interviewsView(data) {
   const { primary } = M.pickInterview(data.interviews, now())
   let html = ""
@@ -306,14 +308,15 @@ function interviewsView(data) {
     html += g.items.map((e) => {
       const cd = M.countdown(e, now(), ZONE)
       const title = privacy() ? "Interview" : e.company || "Interview"
-      const detail = privacy() ? e.stage : [e.role, e.stage].filter(Boolean).join(" · ")
-      const tags = (e.status === "Rescheduled" ? '<span class="tag">Rescheduled</span>' : "") + (e.needs_review ? '<span class="tag">Needs review</span>' : "")
+      const detail = privacy() ? e.stage : [e.stage, e.role].filter(Boolean).join(" · ")
+      const flags = [e.status === "Rescheduled" && "Rescheduled", e.needs_review && "Needs review"].filter(Boolean)
+      const second = [...flags.map((f) => `<span class="flag">${f}</span>`), ...(detail ? [esc(detail)] : [])].join(" · ")
+      const spoken = [title, when(e, cd), ...flags, detail].filter(Boolean).join(", ")
       const joinable = e.can_join && ["live", "imminent", "soon", "hour"].includes(cd.level)
       const tone = ["live", "imminent", "soon", "hour"].includes(cd.level) ? cd.level : "quiet"
-      const when = cd.level === "live" ? "Live" : clockAt(e.start)
-      const right = joinable ? `<button class="join" data-act="join" data-id="${Number(e.id)}">${ICON.video}Join</button>` : `<span class="r${["live", "imminent"].includes(cd.level) ? " warm" : e === primary ? " cyan" : ""}">${esc(when)}</span>`
-      return `<div class="row${e === primary ? " now" : ""}" data-tone="${tone}" data-act="event" data-id="${Number(e.id)}" role="button" tabindex="0" title="${esc(`${title}${detail ? ` · ${detail}` : ""} · ${when}`)}"><span class="o"></span>
-        <span class="t">${esc(title)}${tags}${detail ? `<small>${esc(detail)}</small>` : ""}</span>${right}</div>`
+      const right = joinable ? `<button class="join" data-act="join" data-id="${Number(e.id)}">${ICON.video}Join</button>` : `<span class="r${["live", "imminent"].includes(cd.level) ? " warm" : e === primary ? " cyan" : ""}">${esc(when(e, cd))}</span>`
+      return `<div class="row${second ? " two" : ""}${e === primary ? " now" : ""}" data-tone="${tone}" data-act="event" data-id="${Number(e.id)}" role="button" tabindex="0" aria-label="${esc(spoken)}" title="${esc(spoken)}"><span class="o"></span>
+        <span class="t"><b>${esc(title)}</b>${second ? `<small>${second}</small>` : ""}</span>${right}</div>`
     }).join("")
   }
   const n = (data.interviews || []).length
@@ -335,35 +338,46 @@ function renderPanel() {
   const signature = open + "|" + html
   if (signature === lastSignature) return
   const focused = document.activeElement && document.activeElement.dataset ? (document.activeElement.dataset.act || document.activeElement.dataset.view || document.activeElement.id || "") + (document.activeElement.dataset.id || "") : ""
-  const list = inner.querySelector(".list"), scroll = list ? list.scrollTop : 0
+  const list = inner.querySelector(".list"), scroll = list && lastView === open ? list.scrollTop : 0 // another view starts at its top
   inner.innerHTML = html
   // Dynamic styling goes through the DOM, not style attributes, so the page keeps a strict CSP.
   for (const el of inner.querySelectorAll("[data-c]")) el.style.setProperty("--c", `var(--c${el.dataset.c})`)
   for (const el of inner.querySelectorAll("[data-w]")) el.style.width = `${el.dataset.w}%`
   const next = inner.querySelector(".list")
-  if (next) { next.scrollTop = scroll; next.addEventListener("scroll", () => card.classList.toggle("scrolled", next.scrollTop > 0.5)) }
   lastSignature = signature
+  lastView = open
+  sizeCard()
+  if (next) {
+    const edge = () => card.classList.toggle("scrolled", next.scrollTop > 0.5)
+    next.scrollTop = scroll; edge()
+    next.addEventListener("scroll", edge, { passive: true })
+  }
+  spinRefresh()
   if (focused) { const again = [...inner.querySelectorAll("button,[tabindex]")].find((el) => (el.dataset.act || el.dataset.view || el.id || "") + (el.dataset.id || "") === focused); if (again) again.focus({ preventScroll: true }) }
-  fit()
-  reportHeight()
 }
 
-// The card's natural height (the list unclipped), so the window asks for what it needs.
-function naturalHeight() {
-  const list = inner.querySelector(".list")
-  return Math.ceil(inner.offsetHeight + (list ? list.scrollHeight - list.clientHeight : 0))
+// The card is as tall as its content, up to the room there is; then only the list scrolls. CSS animates
+// between heights, so opening, switching view and live updates all move the same way, and can be interrupted.
+const CARD_UNDER = 14 // tucked beneath the strip
+function sizeCard() {
+  if (!open || card.hidden) return
+  const list = inner.querySelector(".list"), menu = inner.querySelector(".menu")
+  const most = room + CARD_UNDER
+  // A short card still has to hold its open menu.
+  const least = menu ? menu.offsetTop + menu.offsetHeight + 10 + (direction === "up" ? CARD_UNDER : 0) : 0
+  inner.style.minHeight = least ? `${Math.min(least, most)}px` : ""
+  if (list && room > 0) list.style.maxHeight = `${Math.max(60, most - (inner.offsetHeight - list.offsetHeight))}px`
+  if (card.classList.contains("shown")) card.style.height = `${Math.min(inner.offsetHeight, most)}px`
 }
-function reportHeight() {
-  if (!open || closing) return
-  api.panel({ height: Math.max(0, naturalHeight() - 14) })
-}
-// When the screen has less room than the list needs, only the list scrolls.
-function fit() {
-  const list = inner.querySelector(".list")
-  if (!list) return
-  list.style.maxHeight = ""
-  const over = inner.offsetHeight - card.clientHeight
-  if (card.clientHeight > 0 && over > 0) list.style.maxHeight = `${Math.max(60, list.clientHeight - over)}px`
+
+const later = (fn, ms) => setTimeout(fn, REDUCED.matches ? 0 : ms)
+const hasRoom = () => window.innerHeight >= $("bar").offsetHeight + 24 + room - 1
+// Unfold only once the window really has the room, so no frame shows a cut-off card.
+function reveal(force) {
+  if (!revealing || !open || !(force || hasRoom())) return
+  clearTimeout(revealing); revealing = 0
+  card.classList.add("shown")
+  sizeCard()
 }
 
 function setOpen(next) {
@@ -373,52 +387,63 @@ function setOpen(next) {
   if (!next) {
     if (!was) return
     open = ""
+    clearTimeout(revealing); revealing = 0
     syncExpanded()
-    if (REDUCED.matches) { finishClose(); return }
-    card.classList.remove("opening"); card.classList.add("closing")
+    card.classList.remove("shown")
+    card.style.height = "0px"
     clearTimeout(closing)
-    closing = setTimeout(finishClose, 180)
+    closing = later(finishClose, 200)
     if (was === "priority") renderBar()
     return
   }
   clearTimeout(closing); closing = 0
-  card.classList.remove("closing")
   open = next
   bidderOrder = null
   lastSignature = ""
   syncExpanded()
   if (open === "priority" && state.data) acknowledged = state.data.priority.urgent // the person has now looked at them
-  const fresh = card.hidden
-  card.hidden = false
-  if (fresh) unfoldPending = true
+  if (card.hidden) { card.hidden = false; card.style.height = "0px" }
   renderPanel()
-  inner.classList.remove("arrive"); void inner.offsetWidth; if (!fresh) inner.classList.add("arrive")
+  if (was) { const list = inner.querySelector(".list"); if (list) list.classList.add("arrive") }
+  else {
+    void card.offsetHeight // the folded state is the start of the animation, also when unfolding again mid-fold
+    clearTimeout(revealing)
+    revealing = setTimeout(() => reveal(true), 150) // never wait on a resize that does not come
+    api.panel({ open: true })
+    reveal()
+  }
   if (open === "priority" || was === "priority") renderBar()
   api.refreshIfStale()
 }
+const foldCard = () => { if (open) setOpen("") }
 function finishClose() {
   closing = 0
-  card.classList.remove("closing", "opening")
   card.hidden = true
+  card.classList.remove("scrolled")
   inner.innerHTML = ""
-  lastSignature = ""
-  api.panel({ height: 0 })
+  lastSignature = lastView = ""
+  api.panel({ open: false })
+}
+// One turn of the refresh arrow for every press, however quickly the answer comes.
+function spinRefresh() {
+  const left = spinUntil - performance.now(), icon = inner.querySelector(".refresh svg")
+  if (left > 0 && icon && !REDUCED.matches) icon.animate([{ transform: `rotate(${360 - (left / 700) * 360}deg)` }, { transform: "rotate(360deg)" }], { duration: left, easing: "ease-out" })
 }
 function syncExpanded() {
   shell.dataset.panel = open
-  for (const el of document.querySelectorAll(".strip [data-panel]")) el.setAttribute("aria-expanded", String(el.dataset.panel === open))
+  for (const el of document.querySelectorAll(".strip [data-panel]")) el.setAttribute("aria-expanded", String(el === $("expand") ? !!open : el.dataset.panel === open))
   chevron()
 }
 function chevron() {
-  const expanded = open === "overview"
+  const expanded = !!open // it folds whatever is open; the card's own menu switches views
   const down = (direction === "down") !== expanded
   document.querySelector(".chev").setAttribute("d", down ? CHEVRON.down : CHEVRON.up)
-  $("expand").setAttribute("aria-label", expanded ? "Hide overview" : "Show overview")
-  $("expand").title = expanded ? "Hide overview" : "Overview"
+  $("expand").setAttribute("aria-label", expanded ? "Fold the card away" : "Show overview")
+  $("expand").title = expanded ? "Fold away (Esc)" : "Overview"
 }
 
 function tuck(on) {
-  if (on && open) { open = ""; syncExpanded(); finishClose() }
+  if (on) foldCard()
   api.tuck(on)
 }
 
@@ -430,9 +455,9 @@ document.addEventListener("click", (event) => {
   if (target.id === "brand") return tuck(!compact())
   if (target.id === "view") { menuOpen = !menuOpen; renderPanel(); if (menuOpen && event.detail === 0) { const first = inner.querySelector(".menu [aria-checked=true]"); if (first) first.focus() } return }
   if (target.id === "more") { const r = target.getBoundingClientRect(); return api.menu({ x: Math.round(r.left), y: Math.round(r.bottom) }) }
-  if (target.dataset.view) { const v = target.dataset.view; menuOpen = false; if (v !== open) { open = ""; setOpen(v) } else renderPanel(); if (event.detail === 0 && $("view")) $("view").focus(); return }
+  if (target.dataset.view) { const v = target.dataset.view; menuOpen = false; if (v !== open) setOpen(v); else renderPanel(); if (event.detail === 0 && $("view")) $("view").focus(); return }
   if (target.dataset.act) return act(target, event)
-  if (target.dataset.panel) { opener = target; return setOpen(target.dataset.panel) }
+  if (target.dataset.panel) { opener = target; return setOpen(target.id === "expand" && open ? "" : target.dataset.panel) }
 })
 function act(target, event) {
   const id = Number(target.dataset.id) || null
@@ -445,7 +470,7 @@ function act(target, event) {
     case "message": return id && api.open({ kind: "message", id })
     case "event": { if (event.target.closest("[data-act=join]")) return; return api.open(id ? { kind: "event", id } : { kind: "calendar" }) }
     case "join": return id && api.join(id)
-    case "refresh": return api.refresh()
+    case "refresh": spinUntil = performance.now() + 700; spinRefresh(); return api.refresh()
     case "options": { menuOpen = false; renderPanel(); const r = $("more").getBoundingClientRect(); return api.menu({ x: Math.round(r.left), y: Math.round(r.bottom) }) }
     case "priority": return open !== "priority" && setOpen("priority")
     case "apps": return open !== "apps" && setOpen("apps")
@@ -470,14 +495,17 @@ document.addEventListener("keydown", (event) => {
 })
 document.addEventListener("contextmenu", (event) => { event.preventDefault(); api.menu({ x: event.clientX, y: event.clientY }) })
 
-// Transparent margins (where the soft shadow lives) let clicks through to whatever is behind, as in Pebble.
-let through = false
-const solid = (el) => !!(el && el.closest && el.closest(".pill,.ring,.lines,.round,.card,.menu"))
+// Everything transparent (the shadow's margin, and the room kept for the card) lets clicks through to
+// whatever is behind, as in Pebble. That is also where it rests while the pointer is elsewhere.
+let through = null, inside = false
+const solid = (el) => !!(el && el.closest && el.closest(".pill,.ring,.lines,.round,.reviews,.card"))
+function setThrough(next) { if (next !== through) { through = next; api.passThrough(next) } }
+const rest = () => { if (!inside && !press) setThrough(window.innerHeight > $("bar").offsetHeight + 24 || compact()) }
 document.addEventListener("mousemove", (event) => {
-  if (press) return
-  const next = !solid(event.target)
-  if (next !== through) { through = next; api.passThrough(next) }
+  inside = true
+  if (!press) setThrough(!solid(event.target))
 })
+document.documentElement.addEventListener("mouseleave", () => { inside = false; rest() })
 
 // Drag from anywhere on the strip; a movement over 4 px is a drag, anything less is a click.
 let press = null, dragged = false
@@ -494,7 +522,7 @@ $("bar").addEventListener("pointermove", (event) => {
     press.moving = true; dragged = true
     try { $("bar").setPointerCapture(press.id) } catch { /* pointer already gone */ }
     stopGlide()
-    if (open) { open = ""; syncExpanded(); finishClose() } // the window is just the strip while it moves
+    foldCard()
     api.dragStart()
   }
   api.dragMove({ dx, dy })
@@ -508,7 +536,9 @@ const finishPress = (event) => {
 $("bar").addEventListener("pointerup", finishPress)
 $("bar").addEventListener("pointercancel", finishPress)
 
-new ResizeObserver(() => { if (open && !closing) { fit(); reportHeight() } }).observe(inner)
+new ResizeObserver(sizeCard).observe(inner)
+window.addEventListener("resize", () => { reveal(); rest() })
+$("bar").addEventListener("transitionend", (event) => { if (event.target === $("bar")) fitTitle() })
 function keepFresh() {
   clearInterval(housekeeping)
   if (document.hidden) return
@@ -524,28 +554,32 @@ api.onState((next) => {
   state = { ...state, ...next }
   if (state.data && state.data.priority.urgent < acknowledged) acknowledged = state.data.priority.urgent
   if (!state.data || state.session !== "ok") { acknowledged = 0; if (!state.data) bidderOrder = null }
-  if (compact() && open) { open = ""; syncExpanded(); finishClose() }
+  if (compact()) foldCard()
   renderBar()
   if (open) renderPanel()
   if (wasCompact !== compact()) requestAnimationFrame(fitTitle)
 })
 api.onLayout((layout) => {
-  const changed = layout.direction !== direction
-  direction = layout.direction
-  dock = layout.dock ?? dock
+  const flipped = layout.direction !== direction, turned = layout.align !== align
+  direction = layout.direction; room = layout.room
+  dock = layout.dock; align = layout.align
   shell.dataset.direction = direction
   shell.dataset.dock = dock
-  if (changed) chevron()
-  if (open && layout.panelHeight > 0) {
-    fit()
-    if (unfoldPending) {
-      unfoldPending = false
-      if (!REDUCED.matches) { card.classList.remove("opening"); void card.offsetWidth; card.classList.add("opening"); setTimeout(() => card.classList.remove("opening"), 260) }
-    }
+  shell.dataset.align = align
+  shell.dataset.mode = layout.mode
+  if (flipped) chevron()
+  if (turned && shell.classList.contains("ready") && !REDUCED.matches) {
+    shell.classList.remove("turned"); void shell.offsetWidth; shell.classList.add("turned")
+    setTimeout(() => shell.classList.remove("turned"), 220)
   }
+  // Placed for the first time without moving there; from then on changes glide.
+  if (!shell.classList.contains("ready")) { void shell.offsetWidth; shell.classList.add("ready") }
+  sizeCard()
+  reveal()
+  rest()
   requestAnimationFrame(fitTitle)
 })
-api.onCollapse(() => { if (open && !state.settings.pinPanel) setOpen(open) })
+api.onCollapse(() => { if (!state.settings.pinPanel) foldCard() })
 api.onCommand((command) => {
   if (command === "toggle-overview") { if (compact()) tuck(false); else setOpen("overview") }
 })

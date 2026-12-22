@@ -16,9 +16,9 @@ Segoe UI Variable, and every metric at Pebble's 0.8 UI scale. It is dark only, l
 | Title and cyan "3:00 PM · in 15 min" | The next interview and when it is ("9:12 AM · in 12 min", "Tomorrow · 4:00 AM", "Live now · ends in 40 min") |
 | Lavender number beside it | Application screenshots waiting for review in Job Sourcing; a status, not a button, hidden at zero |
 | Outlined round button | Priority inbox, with Triage's red "new" count as a badge (lavender while an offer, interview or assessment is unacknowledged) |
-| Filled cyan round button | Overview |
+| Filled cyan round button | Opens Overview; while any view is open it folds the card away |
 | "Today ⌄" view menu on the list card | Switches the card between Overview, Applications, Priority inbox and Interviews; *Options…* opens the full menu |
-| Grouped rows with coloured dots, the current row lifted with a cyan bar | Interviews grouped by day, priority mail by what it asks, overview by area; the row that matters now is lifted |
+| Grouped rows with coloured dots, the current row lifted with a cyan bar | Interviews grouped by day (company on one line; review state, stage and role under it), priority mail by what it asks, overview by area; the row that matters now is lifted |
 | Add-task field with the voice button | *Open …* into OfferPath, the health line, and the cyan refresh button |
 | Clicking the ring tucks into an edge orb | The same: the orb shows OfferPath's mark and breathes cyan (warm once live) while an interview is close |
 
@@ -53,17 +53,20 @@ so none is implied.
 
 ## Window behaviour
 
-A 56 px strip inside a 12 px transparent margin that holds the soft shadow (332×80; the orb is 68×80; with the card
-open the window is 380 wide). Sizes are multiples of 4 so they stay exact at 125/150/175 % scaling. The transparent
-margin lets clicks through to the window behind. Frameless, always on top (optional), out of the taskbar and Alt+Tab,
+A 56 px strip inside a 12 px transparent margin that holds the soft shadow (356×80; the orb is 68×80 of it). The window
+is always 356 wide, so **the strip never moves or changes width when the card opens, switches view or folds**. Opening
+adds transparent room (up to 440 px) once, on the side the card unfolds to; the card's height is then animated by the
+page, not by resizing the window. Near the bottom edge that room is kept while folded, because Windows shows a window
+whose top edge moves with its old picture for a frame. Sizes are multiples of 4 so they stay exact at 125/150/175 %
+scaling. Everything transparent lets clicks through to the window behind. Frameless, always on top (optional), out of the taskbar and Alt+Tab,
 never takes focus on updates.
 
 Like Pebble it docks flush against the left or right screen edge, its body running into the edge, and mirrors itself
 on the left. Drag from anywhere on the strip (a 4 px threshold separates click from drag): it lifts off the edge with
 both ends rounded, and when dropped glides (320 ms) to the nearer side and docks there. *Dock to the screen edge* off
 leaves it floating where it is dropped. It remembers its position and is brought back onto a visible monitor when
-displays change. The card unfolds from under the strip (220 ms), down, or up near the bottom edge; the docked edge and
-the strip never move, and only the list scrolls when space is short. Escape or clicking away folds it away (unless
+displays change. The card unfolds from under the strip (240 ms), down, or up near the bottom edge (the same way for
+every view); clicking again mid-way reverses it smoothly, and only the list scrolls when space is short. Escape or clicking away folds it away (unless
 *Keep panel open* is on). Right-click, `⋯` on the card, or *Options…* opens the menu.
 
 ## Lifecycle

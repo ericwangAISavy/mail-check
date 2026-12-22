@@ -2,6 +2,14 @@
 
 Generated from releases.json. Use tools/release.py to add a release.
 
+## 4.25.2 — 2026-12-22
+
+OfferPath Mini opens smoothly
+
+- Desktop app 1.5.1: Mini's bar holds still when you click it. The card now unfolds, changes view and folds as one smooth movement, and a second click midway reverses it.
+- Interviews show the company in full, with review state, stage and role on a second line. The arrow folds away whichever view is open, and buttons are easier to hit.
+- Fixed Mini staying on "Connecting to OfferPath" for up to 20 seconds after it starts.
+
 ## 4.25.1 — 2026-12-21
 
 Job Discovery is owner-only

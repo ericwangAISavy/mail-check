@@ -40,25 +40,27 @@ function snap(rect, area, enabled = true) {
 }
 
 /**
- * Where the panel opens. Prefer downward; go upward only when there is not room
- * below but there is above. If neither fits, use the larger side and let the
- * panel scroll. Returns { direction, height } where height is the panel's room.
+ * Which way the card opens and how much room it gets, decided once for a resting place rather than
+ * per view, so every view opens the same way: down when `want` fits below, else the roomier side.
+ * Room is a multiple of 4 so it lands on whole device pixels at 125-200% scaling.
  */
-function panelRoom(anchor, area, wanted) {
+function cardRoom(anchor, area, want) {
   const below = bottom(area) - bottom(anchor), above = anchor.y - area.y
-  if (wanted <= below) return { direction: "down", height: wanted }
-  if (wanted <= above) return { direction: "up", height: wanted }
-  return below >= above ? { direction: "down", height: Math.max(0, below) } : { direction: "up", height: Math.max(0, above) }
+  const direction = below >= want || below >= above ? "down" : "up"
+  return { direction, room: Math.max(0, Math.floor(Math.min(want, direction === "down" ? below : above) / 4) * 4) }
 }
 
-/** Window bounds for an anchored bar plus an attached panel. The bar never moves on screen. */
-function expandedBounds(anchor, area, panelHeight, panelWidth = anchor.width) {
-  const { direction, height } = panelRoom(anchor, area, panelHeight)
-  const width = Math.max(anchor.width, panelWidth)
-  // Only shift sideways when the wider window would leave the screen; the bar then stays put relative to the panel edge.
-  const x = Math.min(Math.max(anchor.x, area.x), Math.max(area.x, right(area) - width))
-  const y = direction === "down" ? anchor.y : anchor.y - height
-  return { bounds: { x, y, width, height: anchor.height + height }, direction, panelHeight: height, barOffset: anchor.x - x }
+/**
+ * The window around the bar. Its width never changes, and `reserve` only adds height on the side the
+ * card opens to, so the bar's own pixels never move when the card opens or Mini tucks into its orb.
+ * `align` is the end the bar keeps when it is narrower than the window.
+ */
+function windowBounds(anchor, { width, align, direction, reserve }) {
+  return {
+    x: Math.round(align === "right" ? right(anchor) - width : anchor.x),
+    y: Math.round(direction === "up" ? anchor.y - reserve : anchor.y),
+    width, height: anchor.height + reserve,
+  }
 }
 
 const DOCK_MARGIN = 12 // kept from the top and bottom of the work area while docked
@@ -88,4 +90,4 @@ function restore(saved, size, areas) {
   return clamp(rect, pickArea(rect, areas))
 }
 
-module.exports = { SNAP, MARGIN, DOCK_MARGIN, dockSide, dock, pickArea, clamp, snap, panelRoom, expandedBounds, restore }
+module.exports = { SNAP, MARGIN, DOCK_MARGIN, dockSide, dock, pickArea, clamp, snap, cardRoom, windowBounds, restore }
