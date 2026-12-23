@@ -17,6 +17,11 @@ class BlockedCompanies(BaseModel):
     companies: list[Annotated[str, Field(min_length=1,max_length=200)]] = Field(max_length=1000)
 
 
+class CompanyLimits(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    completed_period: Literal["30_days", "permanent"]
+
+
 class BlockInterviewCompany(BaseModel):
     model_config = ConfigDict(extra="forbid")
     event_id: int = Field(gt=0)
@@ -419,6 +424,20 @@ def install(app, frontend_page, secure_cookies, *, gateway_managed=False):
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from None
             return {"companies": companies(conn)}
+
+    @router.get("/api/sourcing/company-limits")
+    def company_limits(req: Request):
+        admin(req)
+        from ..sourcing_limits import completed_period
+        with db.session() as conn:return {"completed_period":completed_period(conn)}
+
+    @router.post("/api/sourcing/company-limits")
+    def save_company_limits(body: CompanyLimits, req: Request):
+        admin(req)
+        from ..sourcing_limits import completed_period, set_completed_period
+        with db.session() as conn:
+            set_completed_period(conn,body.completed_period)
+            return {"completed_period":completed_period(conn)}
 
     @router.get("/api/sourcing/role-filters")
     def role_filters(req: Request):

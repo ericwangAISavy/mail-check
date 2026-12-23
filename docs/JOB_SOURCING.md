@@ -288,7 +288,10 @@ Two rules are always on. They apply to each email account, across all of its bid
   Cancelled and removed interviews do not count, and a company name corrected on the pipeline
   is used. An interview without a recognizable company name cannot block anything.
 - **Completed:** new links are left out once more than 2 links for that company, added in the
-  last 30 days, are checked. Links waiting to be completed do not count.
+  last 30 days, are checked. Links waiting to be completed do not count. An admin can make this
+  limit permanent for the whole workspace under **Job link filters → Company limits**; it then
+  counts every completed link, including those whose rows aged out. Companies of rows that aged out
+  before 4.29.0 were not kept and cannot be counted. Changing back to 30 days works at once.
 
 Company names join as on the pipeline: "Plaud" and "Plaud AI" are one company, while "United" is
 neither "United Airlines" nor "United Health" when both are known. Links already on a sheet are

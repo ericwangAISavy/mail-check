@@ -34,6 +34,11 @@ def expire_links(conn, now=None):
             checked = {row['id'] for row in expired if confirmation.row_checked(conn, tab_id, row['id'])}
             conn.executemany('INSERT INTO sourcing_retained_completions VALUES(?,?,?)',
                              [(row['id'], tab_id, row['work_date']) for row in expired if row['id'] in checked])
+            if checked and tab['account_id'] is not None:
+                conn.executemany("""INSERT INTO sourcing_retained_companies
+                    SELECT v.row_id,?,trim(v.value) FROM native_cells v JOIN native_columns c ON c.id=v.column_id
+                    WHERE v.row_id=? AND c.kind='company' AND trim(v.value)!=''""",
+                    [(tab['account_id'], row_id) for row_id in checked])
             if checked:
                 for proof in confirmation.approved_checked_applications(conn, tab_id):
                     if proof['row_id'] in checked:

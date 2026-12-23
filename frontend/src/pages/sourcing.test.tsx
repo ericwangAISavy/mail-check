@@ -791,6 +791,23 @@ it('shows real filtering progress and reaches 100 only when the saved sheet is d
  expect(post).toHaveBeenCalledTimes(1)
 })
 
+it('keeps naming the refused companies after the sheet refreshes itself, until dismissed',async()=>{
+ vi.spyOn(api,'post').mockResolvedValue({...snapshot,revision:'two',filtered:{duplicates:0,blocked_companies:0,completed:1,companies:[{company:'Northwind',reason:'completed',completed:3,links:1,until:null}]}})
+ const original=vi.mocked(fetch).getMockImplementation()!
+ mount();fireEvent.click(await screen.findByRole('button',{name:'Paste new jobs'}))
+ expect(await screen.findByText('Northwind',{},{timeout:4000})).toBeTruthy()
+ vi.mocked(fetch).mockImplementation((url,init)=>/\/api\/sourcing\/tabs\/\d+\?/.test(String(url))
+  ? Promise.resolve({ok:true,headers:new Headers({'content-type':'application/json'}),json:async()=>({...snapshot,revision:'three'})} as Response)
+  : original(url,init))
+ const before=vi.mocked(fetch).mock.calls.length
+ fireEvent.click(screen.getByRole('button',{name:'Refresh sheet'}))
+ await waitFor(()=>expect(vi.mocked(fetch).mock.calls.slice(before).some(([url])=>/tabs\/\d+\?/.test(String(url)))).toBe(true))
+ await screen.findByText('Saved')
+ expect(screen.getByText('Northwind')).toBeTruthy()
+ fireEvent.click(screen.getByRole('button',{name:'Dismiss'}))
+ expect(screen.queryByText('Northwind')).toBeNull()
+})
+
 it('never reports 100 percent when adding jobs fails',async()=>{
  vi.spyOn(api,'post').mockRejectedValue(new Error('Could not save jobs'))
  mount();fireEvent.click(await screen.findByRole('button',{name:'Paste new jobs'}))

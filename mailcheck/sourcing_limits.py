@@ -3,7 +3,8 @@
 Two rules, per email account and across all of its bidders:
 - Interviewing: from the moment an interview is on the calendar until 30 days after the
   latest one. The outcome does not matter; a cancelled or removed interview never counts.
-- Completed: more than two completed links added in the last 30 days.
+- Completed: more than two completed links, counted over the last 30 days or, when an admin
+  chooses "permanent", over everything this profile ever completed there.
 
 Only new links are refused. Nothing already on a sheet is touched.
 """
@@ -16,6 +17,20 @@ from .pipeline_engine import _compact, _parse, _prefixed, company_key, event_ali
 #: Links are kept for this long, so completed links can be counted for exactly as long.
 WINDOW = timedelta(seconds=LINK_RETENTION_SECONDS)
 MAX_COMPLETED = 2
+#: How long completed links count: "30_days" or "permanent".
+COMPLETED_PERIODS = ("30_days", "permanent")
+
+
+def completed_period(conn):
+    row = conn.execute("SELECT value FROM sourcing_settings WHERE key='completed_period'").fetchone()
+    return row[0] if row and row[0] in COMPLETED_PERIODS else COMPLETED_PERIODS[0]
+
+
+def set_completed_period(conn, period):
+    if period not in COMPLETED_PERIODS:
+        raise ValueError("Choose 30 days or permanent.")
+    conn.execute("INSERT INTO sourcing_settings VALUES('completed_period',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                 (period,))
 
 
 class Companies:
@@ -84,6 +99,25 @@ class Limits:
         self._conn, self._account, self._now = conn, account_id, now
         self._interviews = None
         self._completed = Companies()
+        self._permanent = completed_period(conn) == "permanent"
+        if self._permanent:
+            self._load_older()
+
+    def _load_older(self):
+        """Completed links from before the window: still waiting for cleanup, or already cleaned up."""
+        cutoff = (self._now - WINDOW).timestamp()
+        for company, count in self._conn.execute("""SELECT company,COUNT(*) FROM (
+                SELECT company FROM sourcing_retained_companies WHERE account_id=:account
+                UNION ALL
+                SELECT v.value FROM native_rows r JOIN native_tabs t ON t.id=r.tab_id
+                JOIN native_columns c ON c.tab_id=t.id AND c.kind='company' JOIN native_cells v ON v.row_id=r.id AND v.column_id=c.id
+                JOIN native_columns k ON k.tab_id=t.id AND k.kind='check' JOIN native_cells done ON done.row_id=r.id AND done.column_id=k.id
+                JOIN native_columns l ON l.tab_id=t.id AND l.kind='link' JOIN native_cells link ON link.row_id=r.id AND link.column_id=l.id
+                WHERE t.account_id=:account AND done.value='true' AND trim(link.value)!=''
+                  AND COALESCE(r.link_updated_at,r.created_at)<:cutoff
+            ) GROUP BY company""", {"account": self._account, "cutoff": cutoff}):
+            for _ in range(count):
+                self.completed(company, 0)
 
     def completed(self, company, added):
         key = company_key(company)
@@ -102,6 +136,8 @@ class Limits:
             return {"reason": "interviewing", "until": _day(max(starts) + WINDOW)}
         added = sorted(self._completed.find(key), reverse=True)
         if len(added) > MAX_COMPLETED:
+            if self._permanent:
+                return {"reason": "completed", "completed": len(added), "until": None}
             # The limit lifts when the third newest completed link ages out.
             until = datetime.fromtimestamp(added[MAX_COMPLETED], timezone.utc) + WINDOW
             return {"reason": "completed", "completed": len(added), "until": _day(until)}

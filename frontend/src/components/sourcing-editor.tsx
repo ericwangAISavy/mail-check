@@ -138,6 +138,11 @@ export default function SourcingEditor({
   const [showFilters, setShowFilters] = usePageState("/sourcing", `tab:${tab.id}:showFilters`, false);
   const client = useQueryClient();
   const {progress,run:runJobOperation} = useSourcingProgress(tab.id,snapshot?.revision);
+  // Only a save answers with what it left out. Keep that when the sheet refreshes itself,
+  // until the next save or a dismissal.
+  const [leftOut, setLeftOut] = useState<Snapshot["filtered"] | null>(null);
+  const filtered = snapshot?.filtered;
+  useEffect(() => { if (filtered) setLeftOut(filteredSummary(filtered) ? filtered : null); }, [filtered]);
   const compactAfterPaste = useRef(false);
   const [exportError,setExportError] = useState("");
   const [rowDeleteNotice, setRowDeleteNotice] = useState("");
@@ -1006,10 +1011,11 @@ export default function SourcingEditor({
         </div>
       )}
       {!importOpen && <SourcingProgress progress={progress}/>}
-      {!progress && filteredSummary(snapshot?.filtered) && <div role="status" className="form-hint">
-        <p>Left out of the new rows: {filteredSummary(snapshot?.filtered)}.</p>
-        {!!snapshot?.filtered?.companies?.length && <ul className="refused-companies">{snapshot.filtered.companies.map(item =>
-          <li key={item.reason + item.company}><strong>{item.company}</strong>: {refusedReason(item)}</li>)}</ul>}
+      {!progress && leftOut && <div role="status" className="left-out">
+        <div><strong>Left out of the new rows: {filteredSummary(leftOut)}.</strong>
+          {!!leftOut.companies?.length && <ul className="refused-companies">{leftOut.companies.map(item =>
+            <li key={item.reason + item.company}><strong>{item.company}</strong>: {refusedReason(item)}</li>)}</ul>}</div>
+        <Button size="sm" variant="ghost" onClick={() => setLeftOut(null)}>Dismiss</Button>
       </div>}
       {exportError && <p role="alert" className="inline-error">{exportError}</p>}
       {rowDeleteNotice && <p role="status" className="form-hint">{rowDeleteNotice}</p>}

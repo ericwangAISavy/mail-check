@@ -109,6 +109,34 @@ class LinkLimitTests(unittest.TestCase):
         self.complete('Acme', days_ago=31)
         self.assertEqual(self.add('Acme')['filtered']['completed'], 0)
 
+    def test_permanent_counts_links_of_any_age_even_after_their_rows_are_cleaned_up(self):
+        from mailcheck.link_history import expire_links
+        from mailcheck.sourcing_limits import completed_period, set_completed_period
+        self.complete('Acme', days_ago=31)
+        self.complete('Acme Inc.', days_ago=90)
+        self.assertEqual(completed_period(self.conn), '30_days')
+        set_completed_period(self.conn, 'permanent')
+        self.conn.commit()
+        self.complete('Acme')
+        self.conn.commit()
+        self.assertEqual(self.add('Acme')['filtered']['completed'], 1)
+        self.assertEqual(expire_links(self.conn), 2)
+        result = self.add('Acme', 'Beta')['filtered']
+        self.assertEqual(result['completed'], 1)
+        self.assertEqual([(c['company'], c['completed'], c['until']) for c in result['companies']], [('Acme', 3, None)])
+        # Back to 30 days: only the one recent link counts.
+        set_completed_period(self.conn, '30_days')
+        self.conn.commit()
+        self.assertEqual(self.add('Acme')['filtered']['completed'], 0)
+
+    def test_links_never_completed_are_not_remembered_when_they_age_out(self):
+        from mailcheck.link_history import expire_links
+        self.add('Acme')
+        self.conn.execute('UPDATE native_rows SET created_at=1,link_updated_at=NULL')
+        self.conn.commit()
+        self.assertEqual(expire_links(self.conn), 1)
+        self.assertEqual(self.conn.execute('SELECT COUNT(*) FROM sourcing_retained_companies').fetchone()[0], 0)
+
     def test_csv_and_grid_entry_follow_the_rules_and_a_retry_repeats_the_answer(self):
         self.interview('Acme', 3)
         csv = sourcing_csv.import_rows(self.conn, self.tab(), 'csv', self.snapshot()['revision'],

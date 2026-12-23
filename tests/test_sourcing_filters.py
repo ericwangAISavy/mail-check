@@ -177,11 +177,17 @@ class IncomingFilterTests(unittest.TestCase):
         response=self.client.post(f'/api/sourcing/role-filters/{self.account_id}',json={'keywords':['MLOps','Full stack']})
         self.assertEqual(response.status_code,200,response.text)
         data=self.client.get('/api/sourcing/role-filters').json()
+        self.assertEqual(self.client.get('/api/sourcing/company-limits').json(),{'completed_period':'30_days'})
+        self.assertEqual(self.client.post('/api/sourcing/company-limits',json={'completed_period':'forever'}).status_code,422)
+        self.assertEqual(self.client.post('/api/sourcing/company-limits',json={'completed_period':'permanent'}).json(),{'completed_period':'permanent'})
+        self.assertEqual(self.client.get('/api/sourcing/company-limits').json(),{'completed_period':'permanent'})
         self.assertEqual(data['accounts'][0]['keywords'],['Full stack','MLOps'])
         self.assertEqual(self.client.post('/api/sourcing/role-filters/9999',json={'keywords':['MLOps']}).status_code,404)
         from tests.web_client import sign_in_bidder
         sign_in_bidder(self.client,1)
         self.assertEqual(self.client.get('/api/sourcing/role-filters').status_code,403)
+        self.assertEqual(self.client.get('/api/sourcing/company-limits').status_code,403)
+        self.assertEqual(self.client.post('/api/sourcing/company-limits',json={'completed_period':'permanent'}).status_code,403)
         self.assertEqual(self.client.post(f'/api/sourcing/role-filters/{self.account_id}',json={'keywords':[]}).status_code,403)
 
     def test_role_settings_persist_and_keep_programming_language_symbols(self):

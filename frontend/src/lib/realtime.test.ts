@@ -103,7 +103,7 @@ it('refreshes active business views and filters after committed changes',async()
   vi.stubGlobal('fetch',vi.fn().mockResolvedValue(new Response('{"configured":true}',{headers:{'Content-Type':'application/json'}})))
   setWorkspaceIdentity('legacy','bidder')
   const client=new QueryClient({defaultOptions:{queries:{retry:false}}})
-  const keys=['sourcing-filters','sourcing-role-filters','bidder-management','bidder-visibility','bidder-access','followups','reply-context']
+  const keys=['sourcing-filters','sourcing-role-filters','sourcing-company-limits','bidder-management','bidder-visibility','bidder-access','followups','reply-context']
   const reads=keys.map(()=>vi.fn(async()=>'updated'))
   const stops=keys.map((key,index)=>{
     client.setQueryData([key],'initial')

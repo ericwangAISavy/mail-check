@@ -24,7 +24,7 @@ export interface SheetColumn {
 export type AutoBidRow = {queueItemId: string; status: 'queued' | 'claimed' | 'exposed' | 'submitting' | 'needs_verification' | 'submitted' | 'cancelled'; category?: string; mode?: string; attemptId?: string; reason?: string}
 export type ScreenshotEvidence = {id: string; decision: "pending" | "accepted" | "rejected" | "on_file"}
 
-export type RefusedCompany = {company: string; reason: "interviewing" | "completed"; links: number; until: string; completed?: number}
+export type RefusedCompany = {company: string; reason: "interviewing" | "completed"; links: number; until: string | null; completed?: number}
 export type FilteredLinks = {duplicates: number; blocked_companies: number; blocked_roles?: number; interviewing?: number; completed?: number; companies?: RefusedCompany[]}
 
 /** What was left out of the new rows, naming only what happened; "" when nothing was. */
@@ -38,8 +38,10 @@ export function filteredSummary(filtered?: FilteredLinks) {
 }
 /** Why a company's links were refused, and when new ones are accepted again. */
 export function refusedReason({ reason, completed, until }: RefusedCompany) {
+  const why = reason === "interviewing" ? "this profile is interviewing there" : `this profile already completed ${completed} links there`
+  if (!until) return `${why}. This limit is permanent; an admin can change it under Job link filters.`
   const day = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" }).format(new Date(`${until}T00:00:00Z`))
-  return `${reason === "interviewing" ? "this profile is interviewing there" : `this profile already completed ${completed} links there`}. New links are accepted after ${day}.`
+  return `${why}. New links are accepted after ${day}.`
 }
 
 export interface Snapshot {

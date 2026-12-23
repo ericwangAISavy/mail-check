@@ -74,7 +74,7 @@ export function useRealtimeUpdates() {
     if(!session?.workspace_id || session.must_change_password)return
     const keys=new Set(['bootstrap','accounts','triage','reader','dashboard','payments','interviews',
       'pipeline','interview-processes','sourcing','sourcing-index','sourcing-search','sourcing-viewer','dashboard-accounts',
-      'sourcing-filters','sourcing-role-filters','sourcing-delete-preview','bidder-management','bidder-access','bidder-visibility','followups','reply-context',
+      'sourcing-filters','sourcing-role-filters','sourcing-company-limits','sourcing-delete-preview','bidder-management','bidder-access','bidder-visibility','followups','reply-context',
       'interview-job','status','applications-today','realtime-accounts',
       'screenshot-reviews','screenshot-review-counts','profile-updates',BIDDER_ALERT_QUERY])
     return connectRealtime(session.workspace_id,

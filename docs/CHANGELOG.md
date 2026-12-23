@@ -2,6 +2,14 @@
 
 Generated from releases.json. Use tools/release.py to add a release.
 
+## 4.29.0 — 2026-12-23
+
+Choose how long the completed-link limit lasts
+
+- Job link filters has a new Company limits tab. Admins choose whether the limit of more than 2 completed links per company lasts 30 days or is permanent.
+- The permanent choice keeps counting completed links after their rows are cleaned up.
+- The message naming refused companies now stays on the sheet until you dismiss it or save again. Before, it disappeared after about a second.
+
 ## 4.28.0 — 2026-12-23
 
 Company limits for new job links, and a new desktop title bar

@@ -7,4 +7,13 @@
 .sourcing-progress-track.is-indeterminate>span{animation:sourcing-progress-slide 1.3s ease-in-out infinite}
 @keyframes sourcing-progress-slide{0%{transform:translateX(-100%)}100%{transform:translateX(340%)}}
 @media(prefers-reduced-motion:reduce){.sourcing-progress-track>span{transition:none}.sourcing-progress-track.is-indeterminate>span{animation:none;width:100%!important;opacity:.5}}
+.left-out { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin: 8px 0; padding: 10px 12px; border: 1px solid var(--border); border-left: 3px solid var(--primary); border-radius: 8px; font-size: 13px; }
 .refused-companies { margin: 4px 0 0; padding-left: 18px; display: grid; gap: 2px; max-height: 96px; overflow-y: auto; }
+.company-limits-view { display: grid; gap: 14px; margin-top: 12px; }
+.company-limits { border: 0; margin: 0; padding: 0; display: grid; gap: 8px; }
+.company-limits legend { font-weight: 600; margin-bottom: 8px; }
+.company-limits label { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }
+.company-limits label:has(input:checked) { border-color: var(--primary); }
+.company-limits input { margin-top: 3px; accent-color: var(--primary); }
+.company-limits span { display: grid; gap: 2px; }
+.company-limits small { color: var(--muted-foreground); }

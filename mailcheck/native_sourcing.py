@@ -81,6 +81,13 @@ CREATE TABLE IF NOT EXISTS sourcing_retained_completions (
  work_date TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_sourcing_retained_date ON sourcing_retained_completions(work_date);
+-- Companies of completed links whose rows aged out, for the permanent company limit.
+CREATE TABLE IF NOT EXISTS sourcing_retained_companies (
+ row_id TEXT PRIMARY KEY REFERENCES sourcing_retained_completions(row_id) ON DELETE CASCADE,
+ account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, company TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sourcing_retained_company ON sourcing_retained_companies(account_id,company);
+CREATE TABLE IF NOT EXISTS sourcing_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 
 
