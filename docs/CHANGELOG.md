@@ -2,6 +2,15 @@
 
 Generated from releases.json. Use tools/release.py to add a release.
 
+## 4.26.0 — 2026-12-23
+
+Review every screenshot in one place, and tell bidders when a resume changes
+
+- Job Sourcing has a Review screenshots window: every waiting screenshot from every bidder and account in one queue, with approve and reject buttons and keyboard shortcuts.
+- OfferPath Mini shows how many screenshots each bidder has waiting and lets you view, approve or reject them without opening the main app.
+- When an account's resume or personal info changes, its bidders are alerted right away. They must download the new resume and confirm before job links open again, with the changed lines highlighted.
+- Profile & resume shows which assigned bidders have confirmed the current version.
+
 ## 4.25.5 — 2026-12-22
 
 One meeting shows once on the calendar

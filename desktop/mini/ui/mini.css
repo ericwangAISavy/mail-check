@@ -99,10 +99,13 @@ svg { fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stro
 .badge[hidden] { display:none; }
 [data-tone="attention"] .badge { background:var(--accent-fill); color:var(--on-accent); }
 .round[hidden], .lines[hidden], .status[hidden] { display:none; }
-/* Screenshots waiting for review: a status number, not a control. Lavender, Pebble's attention colour. */
+/* Screenshots waiting for review: opens their list. Lavender, Pebble's attention colour. */
 .reviews { position:absolute; top:calc(var(--strip) / 2 - 10px); right:76px; height:20px; padding:0 7px 0 5px; border-radius:10px; display:flex; align-items:center; gap:4px;
   color:var(--accent); background:color-mix(in srgb,var(--accent) 13%,transparent); box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 34%,transparent);
-  font:600 10.4px/1 var(--text-font); pointer-events:auto; cursor:default; transition:opacity var(--t-fade); }
+  font:600 10.4px/1 var(--text-font); transition:opacity var(--t-fade), background var(--t-hover), box-shadow var(--t-hover), transform var(--t-hover) var(--ease); }
+.reviews::after { content:""; position:absolute; inset:-11px -4px; }
+.reviews:hover, .reviews[aria-expanded="true"] { background:color-mix(in srgb,var(--accent) 24%,transparent); box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 65%,transparent); }
+.reviews:active { transform:scale(.95); }
 .reviews svg { width:12px; height:12px; stroke-width:1.9; }
 .reviews b { color:var(--text); font-weight:600; }
 .reviews[hidden], [data-unavailable="true"] .reviews { display:none; }
@@ -216,6 +219,48 @@ button.row:active, .row[role="button"]:active { background:rgb(255 255 255 / .1)
 .bidder .bar i { display:block; height:100%; border-radius:2px; background:var(--c); transition:width var(--t-layout) var(--ease); }
 .bidder .r { width:30px; text-align:right; font-weight:600; color:var(--text); font-size:12px; }
 .bidder.zero .t, .bidder.zero .r { color:var(--text-3); }
+
+/* Screenshots: each bidder's waiting count, then one picture at a time. */
+.person { height:33px; }
+.person .av { flex:none; width:19px; height:19px; border-radius:50%; display:grid; place-items:center; font:600 9.6px/1 var(--text-font); color:var(--c); background:color-mix(in srgb,var(--c) 18%,transparent); }
+.person .r { font-size:12.4px; font-weight:600; color:var(--text); }
+.person.zero .t { color:var(--text-2); }
+.person .r svg { width:13px; height:13px; color:var(--success); }
+.ask { padding:8px 12px 0; }
+.go { display:grid; place-items:center; width:100%; height:32px; border-radius:9px; background:color-mix(in srgb,var(--cyan) 90%,transparent); color:var(--disc); font:600 12.4px/1 var(--text-font); transition:background var(--t-hover), transform var(--t-hover) var(--ease); }
+.go:hover { background:var(--cyan); }
+.go:active, .choice:active { transform:scale(.98); }
+.job { display:flex; align-items:center; gap:8px; padding:0 14px 8px 8px; }
+.job .t { flex:1 1 auto; display:flex; flex-direction:column; min-width:0; line-height:1.4; }
+.job .t > * { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.job b { font-weight:600; font-size:12.8px; }
+.job small, .job .r { font-size:10.8px; color:var(--text-2); }
+.job .r { flex:none; }
+.mini-btn { flex:none; display:grid; place-items:center; width:28px; height:30px; border-radius:8px; color:var(--text-2); transition:background var(--t-hover); }
+.mini-btn:hover { background:rgb(255 255 255 / .08); color:var(--text); }
+.mini-btn[disabled] { opacity:.35; pointer-events:none; }
+.mini-btn svg { width:14px; height:14px; }
+.shot-slot { height:222px; margin:0 12px; }
+.shot { position:relative; display:flex; width:100%; height:100%; overflow:hidden; border-radius:9px; background:var(--disc); box-shadow:0 0 0 1px rgb(255 255 255 / .1); }
+.shot img { display:block; max-width:100%; max-height:100%; margin:auto; cursor:zoom-in; animation:appear var(--t-fade) ease-out; }
+.shot img[hidden] { display:none; }
+.shot.zoomed img { flex:none; width:300%; max-width:none; max-height:none; cursor:zoom-out; }
+.shot.zoomed { overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:rgb(255 255 255 / .3) transparent; }
+.shot.veiled img { filter:blur(14px); pointer-events:none; }
+.shot-text { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; font-size:12px; color:var(--text-2); }
+.shot-text[hidden] { display:none; }
+.shot-text button { padding:7px 12px; border-radius:8px; background:var(--menu); box-shadow:inset 0 0 0 1px var(--menu-edge); color:var(--text); font-weight:600; }
+.fact { display:flex; align-items:center; gap:5px; margin:7px 14px 0; font-size:10.8px; line-height:1.3; color:var(--text-2); }
+.fact svg { width:12px; height:12px; color:var(--success); }
+.fact[data-tone="warn"] { color:var(--gold); }
+.decide { flex:none; display:flex; align-items:center; gap:2px; margin:10px 12px; }
+.choice { flex:1 1 0; display:flex; align-items:center; justify-content:center; gap:6px; height:34px; margin-left:6px; border-radius:9px; font:600 12.4px/1 var(--text-font); transition:background var(--t-hover), opacity var(--t-hover), transform var(--t-hover) var(--ease); }
+.choice svg { width:13px; height:13px; stroke-width:2.4; }
+.no { color:var(--text); background:rgb(255 255 255 / .05); box-shadow:inset 0 0 0 1px rgb(255 255 255 / .16); }
+.no:hover { color:var(--overdue); box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--overdue) 60%,transparent); }
+.yes { color:var(--disc); background:color-mix(in srgb,var(--cyan) 90%,transparent); }
+.yes:hover { background:var(--cyan); }
+.yes[disabled] { opacity:.4; pointer-events:none; }
 
 .empty { text-align:center; padding:22px 16px 18px; }
 .empty b { display:block; font-weight:400; font-size:12.4px; color:var(--text-2); }

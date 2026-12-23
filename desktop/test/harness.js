@@ -26,7 +26,26 @@ const base = (over = {}) => ({
   sync: { running: false, ok: true, message: "", updated_at: iso(-1), auto: true, interval_minutes: 5, next_in: 120 }, ...over })
 const state = (data, extra = {}, settings = {}) => ({ data, session: "ok", fetchedAt: Date.now(), error: false, settings: { compact: false, privacy: false, showSubjects: false, pinPanel: false, ...settings }, ...extra })
 
+const PAGE = `data:image/svg+xml;base64,${Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="860" font-family="Segoe UI"><rect width="1440" height="860" fill="#fff"/><rect width="1440" height="72" fill="#12323b"/><text x="60" y="46" font-size="26" fill="#fff">Northwind Labs Careers</text><text x="220" y="220" font-size="40" fill="#152">Thank you for applying!</text><text x="220" y="280" font-size="22" fill="#333">Your application for Senior Engineer was submitted. We will be in touch soon.</text><rect x="220" y="340" width="1000" height="320" rx="12" fill="#f1f4f5"/><text x="250" y="400" font-size="20" fill="#444">Application ID 48213-A</text></svg>`).toString("base64")}`
+const reviewItem = (n, bidder_id, company, over = {}) => ({ id: String(n).repeat(32), tab_id: bidder_id, bidder_id, row_id: "r", received_at: Date.now() / 1000 - 5400 * (6 - n), account: "daniel@work", company, role: "Senior Engineer", job_host: "job-boards.greenhouse.io", page_host: "job-boards.greenhouse.io", email: false, ...over })
+const reviewQueue = (items) => ({ ok: true, queue: { total: items.length, items, bidders: [[1, "Daniel"], [2, "Darah2"], [3, "EW"]].map(([id, name]) => { const mine = items.filter((i) => i.bidder_id === id); return { id, name, color: id, removed: false, waiting: mine.length, oldest: mine[0] ? mine[0].received_at : null, approved_today: 4, rejected_today: 0 } }) } })
+const queued = [reviewItem(1, 1, "Northwind Labs", { email: true }), reviewItem(2, 1, "Contoso"), reviewItem(3, 1, "Fabrikam"), reviewItem(4, 2, "Bartholomew Featherstonehaugh Industries", { page_host: "jobs.lever.co" }), reviewItem(5, 2, "Acme")]
+let reviewAnswer = reviewQueue(queued)
+ipcMain.handle("mini:reviews", () => reviewAnswer)
+ipcMain.handle("mini:review-image", () => ({ ok: true, url: PAGE }))
+ipcMain.handle("mini:review-decide", () => ({ ok: true }))
+const startAll = `document.querySelector("[data-act=review-start]").click()`
+
+const only = process.argv[3] || "" // e.g. "4": just the scenarios whose name starts with it
 const scenarios = {
+  "40-reviews": { s: state(base()), click: "m-reviews" },
+  "41-review-one": { s: state(base()), click: "m-reviews", js: startAll },
+  "42-review-other-site": { s: state(base()), click: "m-reviews", js: `document.querySelector(".person[data-id='2']").click()`, dock: "left" },
+  "43-review-zoomed": { s: state(base()), click: "m-reviews", js: `${startAll};setTimeout(()=>document.dispatchEvent(new KeyboardEvent("keydown",{key:"z",bubbles:true})),200)` },
+  "44-review-privacy": { s: state(base(), {}, { privacy: true }), click: "m-reviews", js: startAll },
+  "45-review-done": { s: state(base()), click: "m-reviews", reviews: reviewQueue([]) },
+  "46-review-error": { s: state(base()), click: "m-reviews", reviews: { ok: false, error: "Can't reach OfferPath." } },
+  "47-review-up": { s: state(base()), click: "m-reviews", js: startAll, bottom: true },
   "01-standard": { s: state(base()) },
   "02-compact": { s: state(base(), {}, { compact: true }) },
   "34-no-reviews": { s: state(base({ reviews: { screenshots: 0 } })) },
@@ -71,6 +90,8 @@ const scenarios = {
 app.on("window-all-closed", () => {})
 app.whenReady().then(async () => {
   for (const [name, sc] of Object.entries(scenarios)) {
+    if (!name.startsWith(only)) continue
+    reviewAnswer = sc.reviews || reviewQueue(queued)
     nativeTheme.themeSource = sc.theme || "dark"
     const compact = !!sc.s.settings.compact
     const size = SIZES[compact ? "compact" : "standard"]

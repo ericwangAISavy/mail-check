@@ -12,7 +12,7 @@ import uuid
 import zlib
 from urllib.parse import urlsplit
 
-from . import auto_bid_queue, db, native_sourcing, sourcing_postings
+from . import account_profiles, auto_bid_queue, db, native_sourcing, sourcing_postings
 from .workspaces import current_workspace
 
 SCHEMA = """
@@ -181,6 +181,7 @@ def launch(conn, tab, row_id, created_at, bidder_id, operation=None, version=Non
         account_id, tab_id = tab["account_id"], tab["id"]
         if tab["bidder_id"] != bidder_id or tab["archived"]:
             raise PermissionError("This candidate assignment is unavailable.")
+        account_profiles.require_confirmed(conn, bidder_id, account_id)
         generation = auto_bid_queue.credential_scope(conn, account_id, bidder_id)
         row = source(conn, tab_id, row_id)
         if (not row or row["created_at"] != created_at or version is not None and row["version"] != version
@@ -406,19 +407,68 @@ def statuses(conn, tab_id):
     return {r["row_id"]: {"id": r["id"], "decision": r["decision"]} for r in rows}
 
 
-def pending_review_counts(conn):
-    rows = conn.execute(f"""WITH latest AS (
-        SELECT a.tab_id, t.book_id, e.decision, e.received_at, e.image IS NOT NULL AS available,
+# The newest screenshot of each unfinished job; the counts and the review queue both read this.
+_WAITING = f"""WITH latest AS (
+        SELECT a.tab_id, a.row_id, a.application_id, a.original_url, t.book_id, t.account_id,
+            e.id, e.decision, e.received_at, e.capture_page, e.image IS NOT NULL AS available,
             ROW_NUMBER() OVER (PARTITION BY a.tab_id,a.row_id ORDER BY e.received_at DESC,e.id DESC) AS rank
         {_CURRENT_LINK_EVIDENCE}
         JOIN native_tabs t ON t.id=a.tab_id
         JOIN native_books b ON b.id=t.book_id
         JOIN bidders p ON p.id=b.bidder_id
         WHERE (t.archived=0 OR p.removed_at IS NOT NULL) AND NOT {_ATTEMPT_ROW_CHECKED}
-    )
-    SELECT tab_id,book_id,COUNT(*) AS pending FROM latest
-    WHERE rank=1 AND decision='pending' AND available AND received_at>?
-    GROUP BY tab_id,book_id""", (time.time()-IMAGE_TTL,))
+    ), waiting AS (
+        SELECT * FROM latest WHERE rank=1 AND decision='pending' AND available AND received_at>?
+    ) """
+
+
+def review_queue(conn, *, details=True, limit=300):
+    """Every screenshot waiting for a decision, across bidders and accounts, oldest first,
+    with where each bidder stands today. Images are fetched one at a time, never here."""
+    def cell(kind):
+        return f"""(SELECT v.value FROM native_columns c JOIN native_cells v ON v.column_id=c.id
+            WHERE c.tab_id=w.tab_id AND c.kind='{kind}' AND v.row_id=w.row_id LIMIT 1)"""
+    cutoff = time.time() - IMAGE_TTL
+    rows = conn.execute(_WAITING + f"""SELECT w.id,w.tab_id,w.row_id,w.received_at,w.original_url,w.capture_page,
+            p.id AS bidder_id,COALESCE(ac.label,t.title) AS account,{cell('company')} AS company,{cell('role')} AS role,
+            EXISTS(SELECT 1 FROM browser_application_receipts r WHERE r.application_id=w.application_id) AS email
+        FROM waiting w JOIN native_tabs t ON t.id=w.tab_id JOIN native_books b ON b.id=w.book_id
+        JOIN bidders p ON p.id=b.bidder_id LEFT JOIN accounts ac ON ac.id=w.account_id
+        ORDER BY w.received_at,w.id""", (cutoff,)).fetchall()
+    people = {}
+    for index, row in enumerate(conn.execute("SELECT id,name,removed_at FROM bidders ORDER BY removed_at IS NOT NULL,name")):
+        people[row["id"]] = {"id": row["id"], "name": row["name"], "color": index % 7, "removed": row["removed_at"] is not None,
+                             "waiting": 0, "oldest": None, "approved_today": 0, "rejected_today": 0}
+    for row in rows:
+        person = people[row["bidder_id"]]
+        person["waiting"] += 1
+        person["oldest"] = person["oldest"] or row["received_at"]
+    from datetime import datetime
+    from . import payments
+    midnight = datetime.combine(payments.today(), datetime.min.time(), payments.ZONE).timestamp()
+    for row in conn.execute("""SELECT a.bidder_id,e.decision,COUNT(*) AS total FROM browser_evidence e
+            JOIN browser_attempts a ON a.id=e.attempt_id WHERE e.decided_at>=? GROUP BY a.bidder_id,e.decision""", (midnight,)):
+        if row["bidder_id"] in people and row["decision"] in ("accepted", "rejected"):
+            people[row["bidder_id"]]["approved_today" if row["decision"] == "accepted" else "rejected_today"] = row["total"]
+    items = []
+    for row in rows[:limit]:
+        item = {"id": row["id"], "tab_id": row["tab_id"], "bidder_id": row["bidder_id"], "received_at": row["received_at"]}
+        if details:
+            job, page = browser_url(row["original_url"]), browser_url(row["capture_page"])
+            item.update(account=row["account"] or "", company=row["company"] or "", role=row["role"] or "",
+                        row_id=row["row_id"], job_url=row["original_url"] if job else None, email=bool(row["email"]),
+                        job_host=job.hostname if job else "", page_host=page.hostname if page else "")
+        items.append(item)
+    active = [person for person in people.values() if not person["removed"] or person["waiting"] or person["approved_today"] or person["rejected_today"]]
+    if not details:
+        for person in active:
+            person["name"] = ""
+    return {"total": len(rows), "items": items, "bidders": active}
+
+
+def pending_review_counts(conn):
+    rows = conn.execute(_WAITING + "SELECT tab_id,book_id,COUNT(*) AS pending FROM waiting GROUP BY tab_id,book_id",
+                        (time.time()-IMAGE_TTL,))
     tabs, books = {}, {}
     for row in rows:
         tab, book, count = row["tab_id"], row["book_id"], row["pending"]

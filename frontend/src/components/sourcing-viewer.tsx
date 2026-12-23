@@ -123,6 +123,8 @@ export default function SourcingViewer({tab,highlightId,highlightRow,initialDay,
    }:sheet)
   }catch{
    setOpenError(true)
+   // Refused because the account's resume or info just changed: show that step now.
+   void client.invalidateQueries({queryKey:["profile-updates"]})
   }finally{
    setOpening(jobs=>{
     if(jobs.get(rowId)!==createdAt)return jobs

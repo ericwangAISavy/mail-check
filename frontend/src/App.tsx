@@ -19,6 +19,7 @@ import type { Bootstrap } from "@/lib/types"
 import { AuthGate, useAuth } from "@/components/auth"
 import { LocationLockout, MyConnectionAlarm, MyConnectionChip, useLocationLock } from "@/components/my-connection"
 import { useRealtimeUpdates } from "@/lib/realtime"
+import { ProfileUpdateNotice } from "@/components/profile-update-step"
 import { bidderAlertScope, useBidderAlertPreferences, useBidderMailAlerts } from "@/lib/bidder-mail-alerts"
 
 // Each page's code downloads on demand. Navigation can start that download
@@ -352,6 +353,7 @@ function Workspace({ bootstrap }: { bootstrap: Bootstrap }) {
 
     <section className={`app-content ${["/sourcing","/job-links"].includes(location.pathname) ? "sourcing-workspace" : ""}`}>
       {role === "bidder" && <MyConnectionAlarm />}
+      {role === "bidder" && <ProfileUpdateNotice onSourcing={location.pathname === "/sourcing"} />}
       {session?.workspace_id && <div className="workspace-banner"><span>Workspace: <strong>{session.workspace_name}</strong></span><span>{session.is_owner ? session.workspace_id === "legacy" ? "Owner’s original workspace" : "Owner access · another admin’s workspace" : session.username}</span>{session.is_owner && <NavLink to="/admin-management">Manage admins / switch workspace</NavLink>}</div>}
       {admin && location.pathname !== "/admin-management" && location.pathname !== "/sourcing" && location.pathname !== "/job-links" && location.pathname !== "/settings" && (!bootstrap.readiness.accounts) ? <div className="setup-ribbon"><span><CircleHelp size={17} />Your workspace is almost ready.</span><span>Connect an email account</span><Button variant="outline" size="sm" onClick={() => navigate("/accounts")}>Finish setup <ChevronRight size={15} /></Button></div> : null}
       <main className="page-content"><PageQueryBoundary><Suspense fallback={<Loading />}><Routes>

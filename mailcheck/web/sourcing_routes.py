@@ -7,7 +7,7 @@ from datetime import date
 from fastapi import APIRouter, Request, HTTPException, Query
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, model_validator
-from .. import db, native_sourcing as sheets, sourcing_csv, payments
+from .. import account_profiles, db, native_sourcing as sheets, sourcing_csv, payments
 
 Text = Annotated[str, Field(max_length=50_000)]
 Key = Annotated[str, Field(min_length=1, max_length=64)]
@@ -284,6 +284,14 @@ def install(app, frontend_page, secure_cookies, *, gateway_managed=False):
         admin(req)
         with db.session() as conn:
             return JSONResponse(confirmation.pending_review_counts(conn), headers={"Cache-Control": "private, no-store"})
+
+    @router.get("/api/browser-confirmation/reviews")
+    def browser_reviews(req: Request, details: bool = True):
+        """The one review queue behind Job Sourcing's review window and OfferPath Mini."""
+        admin(req)
+        with db.session() as conn:
+            conn.execute("PRAGMA query_only=ON")
+            return JSONResponse(confirmation.review_queue(conn, details=details), headers={"Cache-Control": "private, no-store"})
 
     @router.post("/api/browser-confirmation/tabs/{tab_id}/launch")
     def browser_launch(tab_id: int, body: BrowserLaunch, req: Request):
@@ -611,6 +619,12 @@ def install(app, frontend_page, secure_cookies, *, gateway_managed=False):
         try:
             with db.session() as conn, db.atomic_write(conn):
                 tab = owned(conn, tab_id, req)
+                who = principal(req)
+                if who["role"] == "bidder":
+                    try:
+                        account_profiles.require_confirmed(conn, who["bidder_id"], tab["account_id"])
+                    except FileExistsError as exc:
+                        raise HTTPException(409, str(exc)) from None
                 result = auto_bid_queue.manual_open(conn, tab, body.row_id, body.job_created_at,
                                                     str(body.operationId) if body.operationId else None, operator(req))
                 if result is not None:

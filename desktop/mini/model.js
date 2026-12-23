@@ -213,6 +213,20 @@
     return Number.isSafeInteger(n) && n > 0 ? n : 0
   }
 
+  /** Screenshots still to decide, oldest first: the whole queue or one bidder's. `decided` ids left the screen already. */
+  function reviewItems(queue, decided, bidder = 0) {
+    return ((queue && queue.items) || []).filter((item) => !decided.has(item.id) && (!bidder || item.bidder_id === bidder))
+  }
+
+  /** Where each bidder stands: most waiting first, then the ones already finished today. */
+  function reviewPeople(queue, decided) {
+    const gone = new Map()
+    for (const item of (queue && queue.items) || []) if (decided.has(item.id)) gone.set(item.bidder_id, (gone.get(item.bidder_id) || 0) + 1)
+    return ((queue && queue.bidders) || [])
+      .map((p) => ({ ...p, waiting: Math.max(0, p.waiting - (gone.get(p.id) || 0)), done: p.approved_today + p.rejected_today + (gone.get(p.id) || 0) }))
+      .sort((a, b) => b.waiting - a.waiting || b.done - a.done || a.id - b.id)
+  }
+
   /** Overview rows in order of relevance; empty sections are left out, problems never are. */
   function overviewItems({ data, health: h, now = new Date(), zone }) {
     const items = []
@@ -232,5 +246,5 @@
     return items
   }
 
-  return { STALE_AFTER_MS, inTime, interviewLines, interviewGroups, priorityGroups, formatCount, countdown, nextTick, pickInterview, bidderRows, health, failure, barStatus, syncCycle, ago, priorityCell, reviewCount, overviewItems, dayDistance }
+  return { STALE_AFTER_MS, inTime, interviewLines, interviewGroups, priorityGroups, formatCount, countdown, nextTick, pickInterview, bidderRows, health, failure, barStatus, syncCycle, ago, priorityCell, reviewCount, reviewItems, reviewPeople, overviewItems, dayDistance }
 })

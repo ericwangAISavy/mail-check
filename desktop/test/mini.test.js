@@ -266,3 +266,13 @@ test("card groups: interviews by day, priority mail by what it asks", () => {
   const pri = M.priorityGroups([{ tier: "act" }, { tier: "reply" }, { tier: "act" }])
   assert.deepEqual(pri.map((g) => [g.title, g.items.length]), [["Needs action", 2], ["Needs a reply", 1]])
 })
+
+test("each bidder's waiting screenshots drop as they are decided, finished bidders last", () => {
+  const item = (id, bidder_id) => ({ id, bidder_id }), who = (id, waiting) => ({ id, waiting, approved_today: 1, rejected_today: 0 })
+  const queue = { total: 3, items: [item("a", 1), item("b", 2), item("c", 1)], bidders: [who(1, 2), who(2, 1), who(3, 0)] }
+  const decided = new Map([["b", "accept"]])
+  assert.deepEqual(M.reviewItems(queue, decided).map((i) => i.id), ["a", "c"])
+  assert.deepEqual(M.reviewItems(queue, decided, 2), [])
+  assert.deepEqual(M.reviewPeople(queue, decided).map((p) => [p.id, p.waiting, p.done]), [[1, 2, 1], [2, 0, 2], [3, 0, 1]])
+  assert.deepEqual(M.reviewItems(null, decided), [])
+})

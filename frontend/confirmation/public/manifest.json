@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "OfferPath",
   "description": "Capture application confirmation evidence for OfferPath.",
-  "version": "4.25.5",
+  "version": "4.26.0",
   "minimum_chrome_version": "116",
   "action": {
     "default_icon": "offerpath-icon.png",

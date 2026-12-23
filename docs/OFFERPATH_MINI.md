@@ -14,10 +14,10 @@ Segoe UI Variable, and every metric at Pebble's 0.8 UI scale. It is dark only, l
 | --- | --- |
 | Ring disc with today's progress | Applications today in the centre; the arc fills toward the next automatic mail check (cyan → blue → lavender sweep, bright tip), and spins while a check runs |
 | Title and cyan "3:00 PM · in 15 min" | The next interview and when it is ("9:12 AM · in 12 min", "Tomorrow · 4:00 AM", "Live now · ends in 40 min") |
-| Lavender number beside it | Application screenshots waiting for review in Job Sourcing; a status, not a button, hidden at zero |
+| Lavender number beside it | Application screenshots waiting for review; opens the Screenshots view, hidden at zero |
 | Outlined round button | Priority inbox, with Triage's red "new" count as a badge (lavender while an offer, interview or assessment is unacknowledged) |
 | Filled cyan round button | Opens Overview; while any view is open it folds the card away |
-| "Today ⌄" view menu on the list card | Switches the card between Overview, Applications, Priority inbox and Interviews; *Options…* opens the full menu |
+| "Today ⌄" view menu on the list card | Switches the card between Overview, Applications, Priority inbox, Interviews and Screenshots; *Options…* opens the full menu |
 | Grouped rows with coloured dots, the current row lifted with a cyan bar | Interviews grouped by day (company on one line; review state, stage and role under it), priority mail by what it asks, overview by area; the row that matters now is lifted |
 | Add-task field with the voice button | *Open …* into OfferPath, the health line, and the cyan refresh button |
 | Clicking the ring tucks into an edge orb | The same: the orb shows OfferPath's mark and breathes cyan (warm once live) while an interview is close |
@@ -32,6 +32,15 @@ Segoe UI Variable, and every metric at Pebble's 0.8 UI scale. It is dark only, l
 | Two lines | Live interview, else the soonest upcoming (next 7 days) | `interviews.list_events`, cancelled and finished events excluded |
 | Ring arc | Progress toward the next automatic mail check | the server's own schedule (`sync.next_in`, `interval_minutes`). No arc when auto-check is off |
 | Badge on the ring | Mail sync health (hidden while healthy) | the `/api/status` job state and last collection time |
+
+## Reviewing screenshots
+
+The Screenshots view lists each bidder with how many are waiting, the oldest one's age, and what was reviewed today
+(`GET /api/browser-confirmation/reviews`, the queue behind Job Sourcing's *Review screenshots* window). A bidder's row,
+or *Review all*, shows one picture at a time: click to zoom, drag to move around, then *Approve* (A) or *Reject* (R), and
+the next one appears at once. J/K move without deciding; Esc steps back. Approve works only once the picture has loaded.
+A decision that could not be saved returns to the queue with the reason. In privacy mode names are left out and each
+picture stays blurred until *Show screenshot*.
 
 Bars in the Applications view are each bidder's **share of the top bidder**. The app defines no per-bidder target,
 so none is implied.
@@ -84,9 +93,12 @@ every view); clicking again mid-way reverses it smoothly, and only the list scro
 
 ## Privacy and security
 
+* Mini changes one thing on the server: a screenshot's approval or rejection, on your click, through the same endpoints as
+  the web app. The page can name only screenshots the main process has just listed. Pictures reach the page as image data
+  and are dropped when the card folds.
 * Mini reads `GET /api/auth/session` to learn the signed-in workspace, then `GET /api/mini/summary` with the
   `X-OfferPath-Workspace` header the gateway requires (admin only; bidder sessions get 403), using the app's existing
-  session cookie, from the main process. A workspace switch between the two calls (409) is retried once. The Mini page has no network, no cookies and no Node access, and a strict CSP.
+  session cookie, from the main process. A workspace switch between the two calls (409) is retried once. The Mini page has no network, no cookies and no Node access, and a strict CSP (`data:` images are allowed for the pictures).
 * By default message subjects/senders are **not** requested. *Show message subjects* and *Privacy mode* (hides bidder,
   company and mailbox names) are separate options. The bar itself only ever shows counts and times.
 * Windows logoff/shutdown and update restarts bypass hide-to-tray, so they are never blocked.

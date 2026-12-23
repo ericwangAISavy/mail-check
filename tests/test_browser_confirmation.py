@@ -106,6 +106,17 @@ def test_one_admin_action_checks_and_approves_screenshot(
         assert sum(bidder_stats["workload_checked_daily"]) == 0
         assert bidder_stats["workload_todo"] == 1
         assert teams.member_week_activity(tmp_path / "mail.db", payments.monday(payments.today()))["applications_total"] == 0
+    reviews_path = "/api/browser-confirmation/reviews"
+    assert client.get(reviews_path, headers=bidder).status_code == 403
+    queue = client.get(reviews_path, headers=admin).json()
+    assert queue["total"] == client.get(counts_path, headers=admin).json()["total"] == 1
+    waiting, = queue["items"]
+    assert (waiting["id"], waiting["tab_id"], waiting["row_id"], waiting["company"], waiting["role"], waiting["account"]) == (
+        uuid.UUID(operation).hex, tab, row, "Acme", "Engineer", "personal")
+    person, = queue["bidders"]
+    assert person["name"] == "Current" and person["waiting"] == 1 and person["oldest"] == waiting["received_at"]
+    private = client.get(reviews_path + "?details=false", headers=admin).json()
+    assert set(private["items"][0]) == {"id", "tab_id", "bidder_id", "received_at"} and private["bidders"][0]["name"] == ""
     image_path = browser_path + "/evidence/" + operation
     assert client.get(image_path + "?image=true", headers=bidder).status_code == 403
     image = client.get(image_path + "?image=true", headers=admin)
@@ -172,6 +183,8 @@ def test_one_admin_action_checks_and_approves_screenshot(
     assert checked.json()["screenshot_rows"][row]["decision"] == "accepted"
     assert client.post(image_path + "/accept", headers=admin).json() == {"ok": True}
     assert client.get(counts_path, headers=admin).json() == {"total": 0, "books": {}, "tabs": {}}
+    done = client.get(reviews_path, headers=admin).json()
+    assert done["items"] == [] and [(p["waiting"], p["approved_today"]) for p in done["bidders"]] == [(0, 1)]
     assert client.post(attempt + "/status", headers=bidder, json={"grant":context["grant"]}).json() == {
         "decision":"accepted", "completed":True,
     }

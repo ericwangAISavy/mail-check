@@ -15,3 +15,32 @@
   background: var(--muted); font-family: inherit; font-size: 13px; line-height: 1.6;
   white-space: pre-wrap; overflow-wrap: anywhere; max-height: 50vh; overflow-y: auto;
 }
+
+.account-profile-readers { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.account-profile-readers li { display: flex; align-items: center; gap: 7px; }
+.account-profile-readers svg { flex: none; color: var(--primary); }
+.account-profile-readers li[data-confirmed="false"] svg { color: var(--warning); }
+.account-profile-readers small { margin-inline-start: auto; color: var(--muted-foreground); font-size: 12px; }
+
+/* The bidder's step after an update */
+.profile-update { display: grid; gap: 18px; width: 100%; }
+.sourcing-page > .profile-update { max-width: 720px; margin: 0 auto; padding: 32px 24px; overflow-y: auto; }
+.profile-update header { display: grid; gap: 4px; }
+.profile-update h2 { margin: 0; font-size: 19px; line-height: 26px; font-weight: 620; text-wrap: balance; }
+.profile-update header p, .profile-update-part p { margin: 0; color: var(--muted-foreground); font-size: 13px; line-height: 19px; overflow-wrap: anywhere; }
+.profile-update-part { display: grid; grid-template-columns: 30px minmax(0,1fr) auto; align-items: center; gap: 12px; }
+.profile-update-part.is-text { align-items: start; grid-template-columns: 30px minmax(0,1fr); }
+.profile-update-part h3 { margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; }
+.profile-update-part .account-profile-text { margin-top: 8px; max-height: min(44vh,420px); }
+.profile-update-mark { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--ui-selected); color: var(--primary); transition: background-color var(--ui-motion), color var(--ui-motion); }
+.profile-update-part[data-done="true"] .profile-update-mark { background: var(--primary); color: var(--primary-foreground); }
+.profile-update-lines > * { display: block; margin-inline: -14px; padding-inline: 14px; text-decoration: none; }
+.profile-update-lines ins { background: color-mix(in srgb,var(--primary) 20%,transparent); color: var(--foreground); font-weight: 600; }
+.profile-update-lines del { color: var(--muted-foreground); text-decoration: line-through; }
+.profile-update footer { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+.profile-update footer span { color: var(--muted-foreground); font-size: 13px; }
+.profile-update-notice { display: flex; flex-shrink: 0; align-items: center; gap: 10px; padding: 9px var(--ui-gutter,20px); border-bottom: 1px solid var(--ui-selected-edge); background: var(--ui-selected); color: var(--foreground); font-size: 13px; }
+.profile-update-notice > svg { flex: none; color: var(--primary); }
+.profile-update-notice > span { min-width: 0; margin-inline-end: auto; }
+.profile-update-dialog { max-width: 600px; }
+@media (max-width:560px) { .profile-update-part { grid-template-columns: 30px minmax(0,1fr); } .profile-update-part > .btn { grid-column: 2; justify-self: start; } }

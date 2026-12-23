@@ -49,6 +49,7 @@ def initialize(conn: sqlite3.Connection) -> None:
         'sourcing_check_activity': 'sourcing', 'sourcing_activity_runs': 'sourcing',
         'sourcing_activity_samples': 'sourcing',
         'browser_evidence': 'sourcing',
+        'account_profiles': 'accounts', 'account_resumes': 'accounts', 'account_profile_reads': 'accounts',
         'bidders': 'accounts', 'bidder_assignments': 'accounts',
         'payment_deduction_rule': 'payments', 'bidder_payment_amounts': 'payments',
         'application_receipts': 'payments', 'bidder_payments': 'payments',

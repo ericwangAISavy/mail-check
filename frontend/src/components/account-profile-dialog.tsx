@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react"
-import { FileText, LoaderCircle, Paperclip } from "lucide-react"
+import { CircleCheck, Clock, FileText, LoaderCircle, Paperclip } from "lucide-react"
 import { api, request } from "@/lib/api"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -10,7 +10,8 @@ const ACCEPTED_RESUME_TYPES = "application/pdf,application/msword,application/vn
 const MAX_RESUME_BYTES = 8 * 1024 * 1024
 
 type ResumeMeta = { filename: string; content_type: string; size: number; revision: string; updated_at: string }
-type Profile = { text: string | null; resume: ResumeMeta | null }
+type Reader = { bidder_id: number; name: string; confirmed: boolean; read_at: string | null }
+type Profile = { text: string | null; resume: ResumeMeta | null; readers?: Reader[] }
 const EMPTY: Profile = { text: "", resume: null }
 
 async function resumeBase64(file: File) {
@@ -68,8 +69,8 @@ export default function AccountProfileDialog({ open, onOpenChange, accountId, ac
       const data = await resumeBase64(file)
       const result = await api.post<{ revision: string }>(`/api/accounts/${accountId}/resume`, { filename: file.name, content_type: file.type, data })
       setValues((v) => ({ ...v, resume: { filename: file.name, content_type: file.type, size: file.size, revision: result.revision, updated_at: new Date().toISOString() } }))
-      toast("Resume uploaded.", "success")
-      onSaved()
+      toast("Resume uploaded. Assigned bidders must download it before their next job.", "success")
+      onSaved(); void refreshReaders()
     } catch (e) { setError(e instanceof Error ? e.message : "Could not upload the resume.") }
     finally { setResumeBusy(false) }
   }
@@ -80,10 +81,14 @@ export default function AccountProfileDialog({ open, onOpenChange, accountId, ac
       await api.post(`/api/accounts/${accountId}/resume/remove`)
       setValues((v) => ({ ...v, resume: null }))
       toast("Resume removed.", "success")
-      onSaved()
+      onSaved(); void refreshReaders()
     } catch (e) { setError(e instanceof Error ? e.message : "Could not remove the resume.") }
     finally { setResumeBusy(false) }
   }
+
+  // An upload changes who is up to date; unsaved text in the box is left alone.
+  const refreshReaders = () => request<Profile>(`/api/accounts/${accountId}/profile`)
+    .then(({ readers }) => setValues((v) => ({ ...v, readers }))).catch(() => undefined)
 
   const busy = pending || resumeBusy
   return <Dialog open={open} onOpenChange={(next) => { if (!busy) onOpenChange(next) }}>
@@ -113,6 +118,15 @@ export default function AccountProfileDialog({ open, onOpenChange, accountId, ac
           </div>
           <small>PDF, DOC, or DOCX, up to 8 MB.</small>
         </div>
+
+        {!!values.readers?.length && (values.text || values.resume) && <div className="account-resume-section">
+          <h3>Who has this version</h3>
+          <ul className="account-profile-readers">{values.readers.map((reader) => <li key={reader.bidder_id} data-confirmed={reader.confirmed}>
+            {reader.confirmed ? <CircleCheck size={14} aria-hidden="true" /> : <Clock size={14} aria-hidden="true" />}{reader.name}
+            <small>{reader.confirmed && reader.read_at ? `Confirmed ${new Date(reader.read_at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}` : "Not confirmed yet"}</small>
+          </li>)}</ul>
+          <small>Bidders are told right away when you change the info or resume, and job links stay locked until they confirm.</small>
+        </div>}
 
         {error && <p role="alert" className="inline-error">{error}</p>}
         <div className="dialog-footer">

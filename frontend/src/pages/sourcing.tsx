@@ -1,5 +1,5 @@
 import { isPageDate, usePageState } from "@/lib/page-state";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import {
@@ -17,6 +17,7 @@ import {
   SlidersHorizontal,
   Trash2,
   UserRound,
+  Images,
 } from "lucide-react";
 import { api, request } from "@/lib/api";
 import type { AutoBidRow, Index, QueueCounts, Snapshot, Tab } from "@/lib/sourcing";
@@ -31,8 +32,11 @@ import { ScreenshotReviewCount, useScreenshotReviewCounts } from "@/components/s
 import {AutoBidLink} from "@/components/auto-bid-link";
 import SourcingFilters from "@/components/sourcing-filters";
 import SourcingSettings from "@/components/sourcing-settings";
+import ProfileUpdateStep from "@/components/profile-update-step";
+import { useProfileUpdates } from "@/lib/profile-updates";
 import AccountProfileView from "@/components/account-profile-view";
 import "./sourcing.css";
+const ScreenshotReviewQueue = lazy(() => import("@/components/screenshot-review-queue"));
 interface SearchResult {
   tab_id: number;
   row_id: string;
@@ -117,6 +121,15 @@ export default function SourcingPage({ fullToolbar = false }: { fullToolbar?: bo
   const tabs = book?.tabs.filter((t) => !t.archived || admin && !!book.removed_at) || [],
     tab = tabs.find((t) => t.id === requestedTab) || tabs[0];
   const tabTodo = tab ? (liveQueue?.tab === tab.id ? liveQueue.counts.todo : tab.queue?.todo) : undefined;
+  const updates = useProfileUpdates();
+  const lockedFor = (accountId?: number | null) => updates.find(update => update.account_id === accountId);
+  const update = lockedFor(tab?.account_id);
+  const otherUpdated = tabs.find(t => t.id !== tab?.id && lockedFor(t.account_id));
+  const setReviewing = (open: boolean) => setParams(current => {
+    const next = new URLSearchParams(current);
+    if (open) next.set("review", "1"); else { next.delete("review"); next.delete("bidder"); }
+    return next;
+  }, { replace: !open });
   const accountReviews = admin && tab ? reviewCounts?.tabs?.[tab.id] ?? 0 : 0;
   const selectBook = (id: number) => {
     setBookId(id);
@@ -218,7 +231,7 @@ export default function SourcingPage({ fullToolbar = false }: { fullToolbar?: bo
                 onChange={(e) => setParams({ tab: e.target.value })}
               >
                 {!tabs.length && <option value="">No profile sheets yet</option>}
-                {tabs.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
+                {tabs.map((t) => <option key={t.id} value={t.id}>{t.title}{lockedFor(t.account_id) ? " · updated" : ""}</option>)}
               </select>
               {tabTodo != null && <span className="sourcing-select-count" aria-label={`${tabTodo} to do`}>{tabTodo.toLocaleString()}</span>}
               {accountReviews > 0 && <span id={accountReviewId}><ScreenshotReviewCount count={accountReviews}/></span>}
@@ -230,9 +243,15 @@ export default function SourcingPage({ fullToolbar = false }: { fullToolbar?: bo
           </>}
         </div>
         <div className="sourcing-topbar-end">
+          {admin && reviewCounts && <Button variant={reviewCounts.total ? "secondary" : "ghost"} size="sm" className="sourcing-topbar-button" onClick={() => setReviewing(true)}>
+            <Images size={14} aria-hidden="true" />Review screenshots<ScreenshotReviewCount count={reviewCounts.total}/>
+          </Button>}
+          {otherUpdated && <Button variant="secondary" size="sm" className="sourcing-topbar-button" onClick={() => setParams({ tab: String(otherUpdated.id) })}>
+            <FileText size={14} aria-hidden="true" />{otherUpdated.title} was updated
+          </Button>}
           <Button asChild variant="outline" size="sm" className="sourcing-topbar-button">
-            <a href="/downloads/offerpath-confirmation-chrome.zip" download>
-              <Download size={14} aria-hidden="true" />Download Chrome extension
+            <a href="/downloads/offerpath-confirmation-chrome.zip" download title="Download the Chrome extension">
+              <Download size={14} aria-hidden="true" />Chrome extension
             </a>
           </Button>
           {missingLinks.length > 0 && <MissingLinks day={linkDay} names={missingLinks.map(book => book.name)} />}
@@ -308,7 +327,7 @@ export default function SourcingPage({ fullToolbar = false }: { fullToolbar?: bo
                     </td>
                     <td>{r.work_date || "Undated"}</td>
                     <td>
-                      {r.auto_bid && r.auto_bid.category !== "complex" ? <AutoBidLink tabId={r.tab_id} rowId={r.row_id} createdAt={r.created_at} job={r.auto_bid} admin={admin} /> :
+                      {lockedFor(index.data?.books.flatMap(b => b.tabs).find(t => t.id === r.tab_id)?.account_id) ? "Confirm the account update first" : r.auto_bid && r.auto_bid.category !== "complex" ? <AutoBidLink tabId={r.tab_id} rowId={r.row_id} createdAt={r.created_at} job={r.auto_bid} admin={admin} /> :
                         /^https?:\/\//i.test(r.link) ? (
                         <a href={r.link} target="_blank" rel="noreferrer">
                           Open job <ExternalLink size={13} />
@@ -324,6 +343,8 @@ export default function SourcingPage({ fullToolbar = false }: { fullToolbar?: bo
             </table>
           )}
         </div>
+      ) : tab && update ? (
+        <ProfileUpdateStep key={tab.id} update={update} />
       ) : tab && !admin ? (
         <SourcingViewer key={tab.id} tab={tab} initialDay={workDay} onDayChange={setWorkDay} onQueueCounts={counts => reportQueue(tab.id, counts)} queueEnd={filterToggle} filterBar={{open: showTools, content: searchForm}} highlightId={params.get("row_id")||undefined} highlightRow={params.has("row")?Number(params.get("row")):undefined}/>
       ) : tab ? (
@@ -365,6 +386,12 @@ export default function SourcingPage({ fullToolbar = false }: { fullToolbar?: bo
           )}
         </div>
       )}
+      {admin && params.has("review") && <Suspense fallback={null}><ScreenshotReviewQueue bidder={Number(params.get("bidder")) || 0} onClose={() => {
+        setReviewing(false);
+        // The open sheet reloads on this event; it keeps any unsaved draft.
+        window.dispatchEvent(new Event("mailcheck:check-completed"));
+        void client.invalidateQueries();
+      }} onOpenJob={dirty ? undefined : (tabId, rowId) => setParams({ tab: String(tabId), row_id: rowId })} /></Suspense>}
       <Dialog open={filtersOpen} onOpenChange={setFiltersOpen}>{filtersOpen && <SourcingFilters accountId={tab?.account_id}/>}</Dialog>
       <Dialog open={profileViewOpen} onOpenChange={setProfileViewOpen}>
         {profileViewOpen && tab?.account_id != null && <DialogContent><DialogTitle>Profile &amp; resume · {tab.title}</DialogTitle>

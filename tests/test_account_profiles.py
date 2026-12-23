@@ -106,3 +106,86 @@ class AccountProfileTests(TestCase):
         self.conn.commit()
         sign_in_bidder(self.client, bidder_id=3)
         self.assertEqual(self.client.get(self.profile_url).status_code, 404)
+
+
+class ProfileUpdateTests(TestCase):
+    """A bidder sees every resume or info change, and confirms it, before opening jobs."""
+
+    def setUp(self):
+        fixtures.FrontendApiTests.setUp(self)
+        from mailcheck import account_profiles
+        self.profiles = account_profiles
+        self.conn.execute("INSERT INTO bidders(id,name,created_at) VALUES(1,'Bidder 1','2020-01-01')")
+        self.conn.execute("INSERT INTO bidder_assignments(bidder_id,account_id,account_label,start_date) "
+                          "VALUES(1,?,'personal','2020-01-01')", (self.account_id,))
+        self.conn.commit()
+        self.base = f"/api/accounts/{self.account_id}/profile"
+
+    def resume(self, data, name="resume.pdf"):
+        with self.conn:
+            self.profiles.save_resume(self.conn, self.account_id, self.profiles.ResumeUpload(
+                filename=name, content_type="application/pdf", data=base64.b64encode(data).decode()))
+
+    def text(self, value):
+        with self.conn:
+            self.profiles.save_profile(self.conn, self.account_id, self.profiles.ProfileText(text=value))
+
+    def updates(self):
+        return self.client.get("/api/profile-updates").json()["updates"]
+
+    def test_change_is_announced_until_downloaded_and_confirmed(self):
+        sign_in_bidder(self.client, bidder_id=1)
+        self.assertEqual(self.updates(), [])
+        self.text("Phone 555-0100")
+        self.resume(b"%PDF one")
+        update, = self.updates()
+        self.assertEqual((update["first"], update["text"], update["resume"], update["downloaded"]), (True, True, "new", False))
+        confirm = lambda version: self.client.post(self.base + "/confirm", json={"version": version})
+        self.assertEqual(confirm(update["version"]).status_code, 409)
+        self.assertEqual(self.client.get(self.base[:-7] + "resume").status_code, 200)
+        self.assertTrue(self.updates()[0]["downloaded"])
+        self.assertEqual(confirm(update["version"]).status_code, 200)
+        self.assertEqual(self.updates(), [])
+
+        self.text("Phone 555-0100")
+        self.resume(b"%PDF one")
+        self.assertEqual(self.updates(), [], "saving the same thing again is not news")
+
+        self.text("Phone 555-0199")
+        seen, = self.updates()
+        self.assertEqual((seen["first"], seen["text"], seen["resume"]), (False, True, None))
+        profile = self.client.get(self.base).json()
+        self.assertEqual((profile["previous_text"], profile["text"]), ("Phone 555-0100", "Phone 555-0199"))
+        self.resume(b"%PDF two")
+        self.assertEqual(confirm(seen["version"]).status_code, 409, "a version they did not see")
+        with self.assertRaises(FileExistsError):
+            self.profiles.require_confirmed(self.conn, 1, self.account_id)
+
+    def test_admin_sees_who_confirmed_and_cannot_confirm_for_them(self):
+        self.text("Phone 555-0100")
+        reader, = self.client.get(self.base).json()["readers"]
+        self.assertEqual((reader["name"], reader["confirmed"]), ("Bidder 1", False))
+        self.assertEqual(self.client.get("/api/profile-updates").status_code, 403)
+        self.assertEqual(self.client.post(self.base + "/confirm", json={"version": "x"}).status_code, 403)
+
+    def test_upgrade_does_not_lock_bidders_already_at_work(self):
+        self.text("Phone 555-0100")
+        self.resume(b"%PDF one")
+        with self.conn:
+            self.profiles.seed_reads(self.conn)
+        self.assertEqual(self.profiles.pending_updates(self.conn, 1), [])
+        self.resume(b"%PDF two")
+        self.assertEqual(len(self.profiles.pending_updates(self.conn, 1)), 1)
+
+    def test_gateway_lets_bidders_reach_only_the_two_new_endpoints(self):
+        from mailcheck.bidder_access import viewer_read_allowed
+        self.assertTrue(viewer_read_allowed("/api/profile-updates", "GET"))
+        self.assertTrue(viewer_read_allowed("/api/accounts/5/profile/confirm", "POST"))
+        self.assertFalse(viewer_read_allowed("/api/accounts/5/profile", "POST"))
+        self.assertFalse(viewer_read_allowed("/api/browser-confirmation/reviews", "GET"))
+
+    def test_other_bidders_are_not_told(self):
+        self.text("Phone 555-0100")
+        sign_in_bidder(self.client, bidder_id=2)
+        self.assertEqual(self.updates(), [])
+        self.assertEqual(self.client.post(self.base + "/confirm", json={"version": "x"}).status_code, 404)

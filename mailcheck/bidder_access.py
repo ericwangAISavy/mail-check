@@ -18,12 +18,12 @@ VIEWER_APIS = frozenset(('/api/auth/location', '/api/applications/today', '/api/
                          '/api/inbox/alerts',
                          '/api/realtime/capabilities', '/api/realtime/events',
                          '/api/payments', '/api/payments/activity', '/api/sourcing', '/api/sourcing/search',
-                         '/api/browser-confirmation/todo', '/api/triage'))
+                         '/api/browser-confirmation/todo', '/api/profile-updates', '/api/triage'))
 VIEWER_PAGES = frozenset(('/', '/dashboard', '/payments', '/login', '/sourcing', '/inbox', '/settings', CONFIRMATION_DOWNLOAD))
 
 
 def viewer_read_allowed(path, method):
-    """Explicit reads and two bidder actions with endpoint-level ownership checks."""
+    """Explicit reads and a few bidder actions with endpoint-level ownership checks."""
     import re
     if method == 'POST' and re.fullmatch(
         r'/api/browser-confirmation/(?:tabs/[0-9]+/launch|attempts/[a-f0-9]{32}/(?:status|upload))', path
@@ -34,7 +34,7 @@ def viewer_read_allowed(path, method):
     if re.fullmatch(r'/api/auth/avatars/bidder/[0-9]+', path):
         return method in ('GET', 'HEAD')
     if method == 'POST':
-        return re.fullmatch(r'/api/(?:messages/[0-9]+/handled|sourcing/tabs/[0-9]+/(?:opened|application-outcome))', path) is not None
+        return re.fullmatch(r'/api/(?:messages/[0-9]+/handled|accounts/[0-9]+/profile/confirm|sourcing/tabs/[0-9]+/(?:opened|application-outcome))', path) is not None
     return method in ('GET', 'HEAD') and (re.fullmatch(r'/api/messages/[0-9]+',path) is not None or path in VIEWER_APIS or path in VIEWER_PAGES
         or re.fullmatch(r'/api/sourcing/tabs/[0-9]+',path) is not None
         or re.fullmatch(r'/api/accounts/[0-9]+/(?:profile|resume)', path) is not None

@@ -20,6 +20,7 @@ const GLIDE_MS = 320 // Pebble's dock time: sliding to the screen edge after a d
 const POLL_MS = 20000, POLL_MAX_MS = 120000, STALE_MS = 15000
 const SHORTCUT = "CommandOrControl+Alt+M"
 const MAX_REVIVES = 3
+const MAX_IMAGE_BYTES = 12 * 1024 * 1024
 
 function createMini({ appUrl, settingsFile, getMainWindow, showMain, quit, iconPath, onChange = () => {}, mainStartsVisible = false, pollMs = POLL_MS }) {
   const origin = new URL(appUrl).origin
@@ -153,8 +154,8 @@ function createMini({ appUrl, settingsFile, getMainWindow, showMain, quit, iconP
   // The gateway only answers /api calls that name the signed-in workspace, exactly as the web
   // app does. Ask who is signed in first (public endpoint, same cookie), then send that id.
   // `pathname` may be a function of the signed-in identity (it can be async).
-  async function authed(pathname, init = {}) {
-    const base = { credentials: "include", cache: "no-store", signal: AbortSignal.timeout(10000) }
+  async function authed(pathname, { timeout = 10000, ...init } = {}) {
+    const base = { credentials: "include", cache: "no-store", signal: AbortSignal.timeout(timeout) }
     const who = await session.defaultSession.fetch(`${origin}/api/auth/session`, { ...base, headers: { Accept: "application/json" } })
     if (who.status === 401) return { status: 401 }
     if (!who.ok) throw new Error(`HTTP ${who.status} (session)`)
@@ -240,15 +241,16 @@ function createMini({ appUrl, settingsFile, getMainWindow, showMain, quit, iconP
     if ((sessionCookies.get(cookie.name) ?? null) === value) return
     if (value === null) sessionCookies.delete(cookie.name); else sessionCookies.set(cookie.name, value)
     clearTimeout(cookieTimer)
-    cookieTimer = setTimeout(() => { epoch++; applied = seq; snapshot = { data: null, session: "loading", fetchedAt: 0, error: false, refreshing: false }; failures = 0; push(); pollNow() }, 250)
+    cookieTimer = setTimeout(() => { epoch++; applied = seq; reviewTabs.clear(); snapshot = { data: null, session: "loading", fetchedAt: 0, error: false, refreshing: false }; failures = 0; push(); pollNow() }, 250)
   }
 
   /* ----- navigation ----- */
-  const ROUTES = { home: "/", triage: "/", bidders: "/payments", calendar: "/interviews", sourcing: "/sourcing" }
+  const ROUTES = { home: "/", triage: "/", bidders: "/payments", calendar: "/interviews", sourcing: "/sourcing", reviews: "/sourcing?review=1" }
   function routeFor(target) {
     if (!target || typeof target !== "object") return null
     const id = Number.isSafeInteger(target.id) && target.id > 0 ? target.id : null
     if (target.kind === "message") return id ? `/?message=${id}` : null
+    if (target.kind === "reviews" && id) return `/sourcing?review=1&bidder=${id}`
     if (target.kind === "event") return id ? `/interviews?event=${id}` : null
     return Object.prototype.hasOwnProperty.call(ROUTES, target.kind) ? ROUTES[target.kind] : null
   }
@@ -279,6 +281,59 @@ function createMini({ appUrl, settingsFile, getMainWindow, showMain, quit, iconP
       if (parsed.protocol === "https:" && !parsed.username && !parsed.password) await shell.openExternal(parsed.href)
     } catch { /* the meeting stays reachable from the calendar */ }
   }
+
+  /* ----- screenshot review ----- */
+  // The same queue, image and decision endpoints as Job Sourcing's review window. The page names a
+  // screenshot only by an id this process has just listed, so it cannot ask the server for anything else.
+  const reviewTabs = new Map() // evidence id -> sheet id
+  async function reviewCall(work) {
+    const mine = epoch
+    try {
+      const result = await work()
+      return mine === epoch ? result : { ok: false, error: "You switched workspace." }
+    } catch (e) {
+      const reason = String((e && e.message) || e).slice(0, 80)
+      note(`review failed: ${reason}`)
+      return { ok: false, error: /timeout|aborted/i.test(reason) ? "OfferPath did not answer in time." : "Can't reach OfferPath." }
+    }
+  }
+  /** What the server said, in words; its own message when it sent one. */
+  async function refusal(status, res) {
+    if (status === 401 || (res && res.status === 401)) return "Sign in to OfferPath first."
+    if (status === 403) return "An admin account is needed."
+    if (res.status === 410) return "This screenshot has expired."
+    let text = ""
+    try { const body = await res.json(); text = body.error || body.detail || "" } catch {}
+    return typeof text === "string" && text && text.length <= 200 ? text : `OfferPath answered ${res.status}.`
+  }
+  const loadReviews = () => reviewCall(async () => {
+    const { res, status } = await authed(`/api/browser-confirmation/reviews?details=${!settings.privacy}`)
+    if (res && res.status === 404) return { ok: false, unsupported: true, error: "This OfferPath server needs an update first." }
+    if (!res || !res.ok) return { ok: false, error: await refusal(status, res) }
+    const queue = await res.json()
+    reviewTabs.clear()
+    for (const item of queue.items) if (/^[0-9a-f]{32}$/.test(item.id) && Number.isSafeInteger(item.tab_id)) reviewTabs.set(item.id, item.tab_id)
+    return { ok: true, queue: { ...queue, items: queue.items.filter((item) => reviewTabs.has(item.id)) } }
+  })
+  const reviewPath = (id) => (typeof id === "string" && reviewTabs.has(id) ? `/api/browser-confirmation/tabs/${reviewTabs.get(id)}/evidence/${id}` : null)
+  const loadReviewImage = (id) => reviewCall(async () => {
+    const path = reviewPath(id)
+    if (!path) return { ok: false, error: "This screenshot is no longer waiting." }
+    const { res, status } = await authed(`${path}?image=true`, { timeout: 20000 })
+    if (!res || !res.ok) return { ok: false, error: await refusal(status, res) }
+    const type = (res.headers.get("content-type") || "").split(";")[0]
+    const bytes = Buffer.from(await res.arrayBuffer())
+    if (!["image/webp", "image/png"].includes(type) || !bytes.length || bytes.length > MAX_IMAGE_BYTES) return { ok: false, error: "Could not display the screenshot." }
+    return { ok: true, url: `data:${type};base64,${bytes.toString("base64")}` }
+  })
+  const decideReview = (id, decision) => reviewCall(async () => {
+    const path = reviewPath(id)
+    if (!path || !["accept", "reject"].includes(decision)) return { ok: false, error: "This screenshot is no longer waiting." }
+    const { res, status } = await authed(`${path}/${decision}`, { method: "POST" })
+    if (!res || !res.ok) return { ok: false, error: await refusal(status, res) }
+    pollNow() // the number on the strip follows
+    return { ok: true }
+  })
 
   /** Plain facts for a support request: no names, mail or cookies. */
   function diagnostics() {
@@ -381,7 +436,7 @@ function createMini({ appUrl, settingsFile, getMainWindow, showMain, quit, iconP
     if (tray && !tray.isDestroyed()) tray.destroy()
     tray = null
     snapshot = { data: null, session: "loading", fetchedAt: 0, error: false, refreshing: false } // nothing stays in memory while off
-    sessionCookies.clear()
+    sessionCookies.clear(); reviewTabs.clear()
   }
   const onResume = () => setTimeout(() => { reposition(); pollNow() }, 1500)
   function reposition() {
@@ -445,6 +500,10 @@ function createMini({ appUrl, settingsFile, getMainWindow, showMain, quit, iconP
   })
   ipcMain.on("mini:open", (event, target) => { if (fromMini(event)) void open(target) })
   ipcMain.on("mini:join", (event, id) => { if (fromMini(event)) void join(id) })
+  const refused = { ok: false, error: "Not allowed." }
+  ipcMain.handle("mini:reviews", (event) => (fromMini(event) ? loadReviews() : refused))
+  ipcMain.handle("mini:review-image", (event, id) => (fromMini(event) ? loadReviewImage(id) : refused))
+  ipcMain.handle("mini:review-decide", (event, id, decision) => (fromMini(event) ? decideReview(id, decision) : refused))
   ipcMain.on("mini:refresh", (event) => { if (fromMini(event)) { failures = 0; snapshot = { ...snapshot, refreshing: snapshot.fetchedAt > 0 }; push(); pollNow() } })
   ipcMain.on("mini:refresh-if-stale", (event) => { if (fromMini(event) && Date.now() - snapshot.fetchedAt > STALE_MS) pollNow() })
 

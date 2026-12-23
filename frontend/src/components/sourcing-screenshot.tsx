@@ -13,6 +13,16 @@ export const screenshotLabels = {
   on_file: "Screenshot on file",
 }
 
+export async function loadScreenshot(tabId: number, evidenceId: string, signal?: AbortSignal) {
+  const workspace = getWorkspaceIdentity()
+  const response = await fetch(`/api/browser-confirmation/tabs/${tabId}/evidence/${evidenceId}?image=true`, {signal,
+    headers: workspace ? {"X-OfferPath-Workspace":workspace} : {}})
+  if (response.status === 410) throw new Error("This screenshot has expired.")
+  const mime = response.headers.get("content-type")
+  if (!response.ok || (mime !== "image/webp" && mime !== "image/png")) throw new Error("Could not load the screenshot.")
+  return response.blob()
+}
+
 export function ScreenshotLaunch({tabId, rowId, created}: {tabId: number; rowId: string; created: number}) {
   const [message, setMessage] = useState("")
   const timeout = useRef<number>(undefined)
@@ -63,13 +73,7 @@ export function ScreenshotReview({tabId, evidence, onReviewed}: {
     setZoomed(false)
     setError("")
     const load = async () => {
-      const workspace = getWorkspaceIdentity()
-      const response = await fetch(path + "?image=true", {signal: controller.signal,
-        headers: workspace ? {"X-OfferPath-Workspace":workspace} : {}})
-      if (response.status === 410) throw new Error("This screenshot has expired.")
-      const mime = response.headers.get("content-type")
-      if (!response.ok || (mime !== "image/webp" && mime !== "image/png")) throw new Error("Could not load the screenshot.")
-      const blob = await response.blob()
+      const blob = await loadScreenshot(tabId, evidence.id, controller.signal)
       if (controller.signal.aborted) return
       objectUrl = URL.createObjectURL(blob)
       setPreview(objectUrl)
@@ -79,7 +83,7 @@ export function ScreenshotReview({tabId, evidence, onReviewed}: {
       controller.abort()
       if (objectUrl) URL.revokeObjectURL(objectUrl)
     }
-  }, [open, path])
+  }, [open, tabId, evidence.id])
   const review = async (decision: "accept" | "reject") => {
     setError("")
     setBusy(true)

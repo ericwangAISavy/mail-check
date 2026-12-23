@@ -17,7 +17,7 @@
 :root body .app-frame .sourcing-page .sourcing-select-label { flex:none; color:var(--muted-foreground); font-size:12px; font-weight:500; }
 :root body .app-frame .sourcing-page .sourcing-topbar .sourcing-select select { font-size:13.5px; font-weight:650; min-width:4em; }
 :root body .app-frame .sourcing-page .sourcing-topbar .sourcing-select:not(.is-account) select { field-sizing:content; max-width:220px; }
-.sourcing-bidder-picker { position:relative; min-width:0; max-width:100%; }
+.sourcing-bidder-picker { position:relative; flex:none; min-width:0; max-width:100%; }
 :root body .app-frame .sourcing-page .sourcing-bidder-trigger { width:100%; white-space:nowrap; }
 .sourcing-bidder-trigger:disabled { opacity:.64; cursor:default; }
 .sourcing-bidder-name {

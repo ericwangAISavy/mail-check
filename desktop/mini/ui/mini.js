@@ -13,14 +13,18 @@ const ICON = {
   video: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m16 13 5.2 3.5a.5.5 0 0 0 .8-.4V7.9a.5.5 0 0 0-.8-.4L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/></svg>',
   refresh: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 4v5h-5"/></svg>',
   chev: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
+  back: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>',
+  next: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>',
+  check: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
+  cross: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>',
   dots: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></svg>',
 }
 const STATUS_ICON = { home: "M7 17 17 7M8 7h9v9", refresh: "M20 12a8 8 0 1 1-2.3-5.7M20 4v4.5h-4.5" }
 const CHEVRON = { down: "m6 9 6 6 6-6", up: "m18 15-6-6-6 6" }
-const VIEWS = { overview: "Overview", apps: "Applications", priority: "Priority inbox", interviews: "Interviews" }
+const VIEWS = { overview: "Overview", apps: "Applications", priority: "Priority inbox", interviews: "Interviews", reviews: "Screenshots" }
 
 let state = { settings: {}, data: null, session: "loading", fetchedAt: 0, error: false }
-let open = "" // "", "overview", "apps", "priority", "interviews"
+let open = "" // "", or one of VIEWS
 let direction = "down", dock = "right", align = "right"
 let room = 0 // what the window can give the card, beyond the strip
 let menuOpen = false
@@ -168,8 +172,8 @@ function showReviews(count) {
   chip.hidden = !count
   if (!count) { strip.style.removeProperty("--buttons-in"); return }
   setText($("v-reviews"), M.formatCount(count))
-  const label = `${M.formatCount(count)} screenshot${count === 1 ? "" : "s"} to review in Job Sourcing`
-  chip.setAttribute("aria-label", label); chip.title = label
+  const label = `${M.formatCount(count)} screenshot${count === 1 ? "" : "s"} to review`
+  chip.setAttribute("aria-label", `${label}. Show screenshots`); chip.title = label
   strip.style.setProperty("--buttons-in", `${76 + Math.ceil(chip.offsetWidth) + 6}px`)
 }
 
@@ -229,7 +233,7 @@ function header(view, left) {
 function viewMenu() {
   if (!menuOpen) return ""
   const item = (v) => `<button type="button" role="menuitemradio" aria-checked="${v === open}" data-view="${v}">${esc(VIEWS[v])}</button>`
-  return `<div class="menu" role="menu">${["overview", "apps", "priority", "interviews"].map(item).join("")}<hr><button type="button" role="menuitem" data-act="options">Options…</button></div>`
+  return `<div class="menu" role="menu">${Object.keys(VIEWS).map(item).join("")}<hr><button type="button" role="menuitem" data-act="options">Options…</button></div>`
 }
 function banner(h) {
   if (["ok", "syncing", "loading"].includes(h.kind)) return ""
@@ -257,7 +261,7 @@ function overviewView(data) {
   for (const [kind, title, tone] of sections) {
     for (const i of items.filter((x) => x.kind === kind)) {
       if (title !== last) { html += group(title, tone); last = title }
-      const act = { interview: "event", urgent: "priority", reviews: "sourcing", priority: "priority", backlog: "priority", applications: "apps" }[i.kind]
+      const act = { interview: "event", urgent: "priority", reviews: "reviews", priority: "priority", backlog: "priority", applications: "apps" }[i.kind]
       const isNow = !nowMarked && ["live", "imminent", "soon", "hour", "attention"].includes(i.tone)
       if (isNow) nowMarked = true
       const extra = i.extra ? ` <span class="tag">+${i.extra} overlapping</span>` : ""
@@ -299,6 +303,177 @@ function priorityView(data) {
   return header("priority", left) + banner(health()) + `<div class="list">${html || empty("You're all caught up", "Nothing new in 24 hours")}</div>` + foot("Open Triage", "triage")
 }
 
+/* ---------- screenshots: who has any waiting, then one at a time ---------- */
+let queue = null, queueError = "", queueLoading = false, queueAgain = false
+let reviewing = null // { bidder: 0 for everyone, id: the screenshot on screen }
+let reviewNote = "" // a decision that was not saved
+let decided = new Map() // id -> decision, off the screen before the server has answered
+const shots = new Map() // id -> { url } or { error }, only the one on screen and the next ones
+let seenShot = "", unveiled = ""
+
+const shot = document.createElement("div")
+shot.className = "shot"; shot.tabIndex = -1
+const shotImage = document.createElement("img")
+shotImage.draggable = false; shotImage.alt = "Application screenshot"
+const shotText = document.createElement("div")
+shotText.className = "shot-text"
+shot.append(shotImage, shotText)
+
+function forgetReviews() {
+  queue = null; queueError = reviewNote = ""; reviewing = null; decided = new Map(); shots.clear(); seenShot = unveiled = ""
+  shotImage.removeAttribute("src")
+}
+const pendingDone = () => queue.items.filter((item) => decided.has(item.id)).length
+async function loadReviews() {
+  if (queueLoading) { queueAgain = true; return }
+  queueLoading = true
+  const result = await api.reviews()
+  queueLoading = false
+  if (result.ok) {
+    queue = result.queue; queueError = ""
+    // What the server no longer lists is settled; keep only decisions still on their way.
+    const listed = new Set(queue.items.map((item) => item.id))
+    for (const id of decided.keys()) if (!listed.has(id)) decided.delete(id)
+  } else queueError = result.error
+  if (queueAgain) { queueAgain = false; void loadReviews() }
+  if (open === "reviews") renderPanel()
+}
+function currentReview() {
+  const items = M.reviewItems(queue, decided, reviewing.bidder)
+  const at = Math.max(0, items.findIndex((item) => item.id === reviewing.id))
+  if (items[at]) reviewing.id = items[at].id
+  return { items, at, item: items[at] }
+}
+async function fetchShot(id) {
+  if (shots.has(id)) return
+  shots.set(id, {})
+  const result = await api.reviewImage(id)
+  if (!shots.has(id)) return
+  shots.set(id, result.ok ? { url: result.url } : { error: result.error })
+  if (open === "reviews" && reviewing && reviewing.id === id) mountShot()
+}
+// The picture lives outside the card's HTML, so a clock tick does not reload it or lose the zoomed place.
+function mountShot() {
+  const slot = open === "reviews" && inner.querySelector(".shot-slot")
+  if (!slot) return
+  const { items, at, item } = currentReview()
+  const near = items.slice(at, at + 3).map((x) => x.id)
+  for (const id of [...shots.keys()]) if (!near.includes(id)) shots.delete(id)
+  for (const id of near) void fetchShot(id)
+  const place = [shot.scrollLeft, shot.scrollTop], entry = shots.get(item.id) || {}
+  if (shot.parentNode !== slot) { slot.append(shot); shot.scrollTo(...place) }
+  if (shot.dataset.id !== item.id) { shot.dataset.id = item.id; shot.classList.remove("zoomed"); shot.scrollTo(0, 0); shotImage.removeAttribute("src") }
+  if (entry.url && shotImage.getAttribute("src") !== entry.url) shotImage.src = entry.url
+  const veiled = privacy() && unveiled !== item.id
+  shot.classList.toggle("veiled", veiled)
+  shotImage.hidden = !entry.url
+  shotText.innerHTML = entry.error ? `<span>${esc(entry.error)}</span><button data-act="review-retry">Try again</button>` : !entry.url ? "<span>Loading screenshot…</span>" : veiled ? '<button data-act="review-show">Show screenshot</button>' : ""
+  shotText.hidden = !shotText.innerHTML
+  const approve = inner.querySelector("[data-act=review-accept]")
+  if (approve) approve.disabled = seenShot !== item.id || veiled
+}
+shotImage.addEventListener("load", () => { seenShot = shot.dataset.id; if (open === "reviews" && reviewing) mountShot() })
+shotImage.addEventListener("error", () => { if (shotImage.getAttribute("src")) { shots.set(shot.dataset.id, { error: "Could not display the screenshot." }); shotImage.removeAttribute("src"); mountShot() } })
+
+/** Zoom on the point that was clicked (or the top middle), so small text is one click away. */
+function zoomShot(event) {
+  if (shotImage.hidden || shot.classList.contains("veiled")) return
+  const box = shotImage.getBoundingClientRect()
+  const x = event ? (event.clientX - box.left) / box.width : 0.5, y = event ? (event.clientY - box.top) / box.height : 0
+  if (shot.classList.toggle("zoomed")) shot.scrollTo(x * shot.scrollWidth - shot.clientWidth / 2, y * shot.scrollHeight - shot.clientHeight / 2)
+}
+let pan = null
+shot.addEventListener("pointerdown", (event) => { if (event.button === 0 && event.target === shotImage) pan = { x: event.clientX, y: event.clientY, left: shot.scrollLeft, top: shot.scrollTop, moved: false } })
+shot.addEventListener("pointermove", (event) => {
+  if (!pan || !shot.classList.contains("zoomed")) return
+  const dx = event.clientX - pan.x, dy = event.clientY - pan.y
+  if (!pan.moved && Math.hypot(dx, dy) < 4) return
+  if (!pan.moved) { pan.moved = true; try { shot.setPointerCapture(event.pointerId) } catch { /* pointer already gone */ } }
+  shot.scrollTo(pan.left - dx, pan.top - dy)
+})
+shot.addEventListener("pointerup", (event) => { const was = pan; pan = null; if (was && !was.moved) zoomShot(event) })
+shot.addEventListener("pointercancel", () => { pan = null })
+
+function step(by) {
+  const { items, at } = currentReview()
+  if (!items[at + by]) return
+  reviewing.id = items[at + by].id; reviewNote = ""
+  renderPanel()
+}
+async function decide(decision) {
+  const { items, at, item } = currentReview()
+  if (!item || (decision === "accept" && (seenShot !== item.id || (privacy() && unveiled !== item.id)))) return
+  const next = items[at + 1] || items[at - 1]
+  decided.set(item.id, decision); reviewNote = ""
+  reviewing.id = next ? next.id : ""
+  renderPanel()
+  const result = await api.reviewDecide(item.id, decision)
+  if (result.ok) return void loadReviews()
+  // Not saved: it goes back in the queue, and the card says so.
+  decided.delete(item.id)
+  reviewNote = `${(!privacy() && item.company) || "The last screenshot"} was not saved. ${result.error}`
+  if (open === "reviews") renderPanel()
+  void loadReviews()
+}
+function reviewAct(target) {
+  const id = Number(target.dataset.id) || 0
+  switch (target.dataset.act) {
+    case "reviews": return open !== "reviews" && setOpen("reviews")
+    case "review-start": reviewing = { bidder: id, id: "" }; reviewNote = ""; renderPanel(); { const list = inner.querySelector(".list"); if (list) list.classList.add("arrive") } return
+    case "review-back": reviewing = null; return renderPanel()
+    case "review-prev": return step(-1)
+    case "review-next": return step(1)
+    case "review-accept": return decide("accept")
+    case "review-reject": return decide("reject")
+    case "review-show": unveiled = reviewing.id; return mountShot()
+    case "review-retry": shots.delete(reviewing.id); shotImage.removeAttribute("src"); return mountShot()
+    case "review-reload": queueError = ""; renderPanel(); return loadReviews()
+    case "review-app": return api.open({ kind: "reviews", ...(reviewing && reviewing.bidder ? { id: reviewing.bidder } : {}) })
+  }
+}
+const personName = (people, id) => { const at = people.findIndex((p) => p.id === id); return at < 0 ? "" : privacy() || !people[at].name ? `Bidder ${people[at].id}` : people[at].name }
+
+function reviewsView() {
+  const appFoot = foot("Open in OfferPath", "review-app")
+  if (!queue) {
+    const body = queueError ? empty(queueError, "") + '<div class="ask"><button class="go" data-act="review-reload">Try again</button></div>' : empty("Loading screenshots…")
+    return header("reviews", "") + `<div class="list">${body}</div>` + appFoot
+  }
+  const waiting = M.reviewItems(queue, decided), left = Math.max(0, queue.total - pendingDone())
+  const people = M.reviewPeople(queue, decided)
+  const problem = reviewNote || queueError ? `<div class="note" role="alert"><span>${esc(reviewNote || queueError)}</span></div>` : ""
+  if (reviewing) {
+    const { items, at, item } = currentReview()
+    if (item) {
+      const title = privacy() ? "Job application" : item.company || item.job_host || "Unnamed job"
+      const who = [!privacy() && item.role, personName(people, item.bidder_id), !privacy() && item.account].filter(Boolean).join(" · ")
+      const otherSite = item.page_host && item.job_host && item.page_host !== item.job_host
+      const fact = otherSite ? `<div class="fact" data-tone="warn">Taken on ${esc(item.page_host)}, job is on ${esc(item.job_host)}</div>` : item.email ? `<div class="fact" data-tone="good">${ICON.check}Confirmation email received</div>` : ""
+      return header("reviews", `${at + 1} of ${items.length}`) + problem + `<div class="list review">
+        <div class="job"><button class="mini-btn" data-act="review-back" aria-label="Back to bidders" title="Back (Esc)">${ICON.back}</button>
+          <span class="t"><b title="${esc(title)}">${esc(title)}</b><small title="${esc(who)}">${esc(who)}</small></span>
+          <span class="r">${esc(M.ago(new Date(item.received_at * 1000).toISOString()))}</span></div>
+        <div class="shot-slot"></div>${fact}</div>
+        <div class="decide"><button class="mini-btn" data-act="review-prev" aria-label="Previous screenshot" title="Previous (K)"${at ? "" : " disabled"}>${ICON.back}</button>
+          <button class="mini-btn" data-act="review-next" aria-label="Next screenshot" title="Next (J)"${at < items.length - 1 ? "" : " disabled"}>${ICON.next}</button>
+          <button class="mini-btn" data-act="review-app" aria-label="Open in OfferPath" title="Open in OfferPath">${ICON.open}</button>
+          <button class="choice no" data-act="review-reject" title="Reject (R)">${ICON.cross}Reject</button>
+          <button class="choice yes" data-act="review-accept" title="Approve (A)" disabled>${ICON.check}Approve</button></div>`
+    }
+    if (left && reviewing.bidder) return header("reviews", `${M.formatCount(left)} waiting`) + problem + `<div class="list">${empty(`${personName(people, reviewing.bidder) || "This bidder"} is all reviewed`, `${M.formatCount(left)} waiting from other bidders`)}
+      <div class="ask"><button class="go" data-act="review-start" data-id="0">Review the rest</button></div></div>` + appFoot
+    reviewing = null
+  }
+  const rows = people.map((p) => {
+    const name = personName(people, p.id), detail = p.waiting ? (p.oldest ? `oldest ${M.ago(new Date(p.oldest * 1000).toISOString())}` : "") : p.done ? `${p.done} reviewed today` : "nothing waiting"
+    const body = `<span class="av" aria-hidden="true">${esc(privacy() ? "·" : initial(name))}</span><span class="t">${esc(name)}<small>${esc(detail)}</small></span>`
+    return p.waiting ? `<button class="row person" data-act="review-start" data-id="${Number(p.id)}" data-c="${Number(p.color) % 7}">${body}<span class="r num">${M.formatCount(p.waiting)}</span></button>`
+      : `<div class="row person zero" data-c="${Number(p.color) % 7}">${body}<span class="r" role="img" aria-label="All reviewed">${ICON.check}</span></div>`
+  }).join("")
+  const start = waiting.length && people.filter((p) => p.waiting).length > 1 ? `<div class="ask"><button class="go" data-act="review-start" data-id="0">Review all ${M.formatCount(left)}</button></div>` : ""
+  return header("reviews", left ? `${M.formatCount(left)} waiting` : "") + banner(health()) + problem + `<div class="list">${left ? "" : empty("Everything is reviewed", "New screenshots show here")}${rows}</div>${start}` + appFoot
+}
+
 const when = (e, cd) => (cd.level === "live" ? "Live" : clockAt(e.start))
 function interviewsView(data) {
   const { primary } = M.pickInterview(data.interviews, now())
@@ -333,7 +508,7 @@ function unavailableView() {
 function renderPanel() {
   if (!open) return
   const data = unavailable() ? null : state.data
-  const html = (!data ? unavailableView() : { apps: appsView, priority: priorityView, interviews: interviewsView, overview: overviewView }[open](data)) + viewMenu()
+  const html = (!data ? unavailableView() : { apps: appsView, priority: priorityView, interviews: interviewsView, reviews: reviewsView, overview: overviewView }[open](data)) + viewMenu()
   // Re-render only when something visible changed, so hover and focus survive live updates.
   const signature = open + "|" + html
   if (signature === lastSignature) return
@@ -353,6 +528,7 @@ function renderPanel() {
     next.addEventListener("scroll", edge, { passive: true })
   }
   spinRefresh()
+  mountShot()
   if (focused) { const again = [...inner.querySelectorAll("button,[tabindex]")].find((el) => (el.dataset.act || el.dataset.view || el.id || "") + (el.dataset.id || "") === focused); if (again) again.focus({ preventScroll: true }) }
 }
 
@@ -404,6 +580,7 @@ function setOpen(next) {
   if (open === "priority" && state.data) acknowledged = state.data.priority.urgent // the person has now looked at them
   if (card.hidden) { card.hidden = false; card.style.height = "0px" }
   renderPanel()
+  if (open === "reviews") void loadReviews()
   if (was) { const list = inner.querySelector(".list"); if (list) list.classList.add("arrive") }
   else {
     void card.offsetHeight // the folded state is the start of the animation, also when unfolding again mid-fold
@@ -422,6 +599,7 @@ function finishClose() {
   card.classList.remove("scrolled")
   inner.innerHTML = ""
   lastSignature = lastView = ""
+  shots.clear()
   api.panel({ open: false })
 }
 // One turn of the refresh arrow for every press, however quickly the answer comes.
@@ -460,6 +638,7 @@ document.addEventListener("click", (event) => {
   if (target.dataset.panel) { opener = target; return setOpen(target.id === "expand" && open ? "" : target.dataset.panel) }
 })
 function act(target, event) {
+  if (target.dataset.act.startsWith("review")) return reviewAct(target)
   const id = Number(target.dataset.id) || null
   switch (target.dataset.act) {
     case "home": return api.open({ kind: "home" })
@@ -470,7 +649,7 @@ function act(target, event) {
     case "message": return id && api.open({ kind: "message", id })
     case "event": { if (event.target.closest("[data-act=join]")) return; return api.open(id ? { kind: "event", id } : { kind: "calendar" }) }
     case "join": return id && api.join(id)
-    case "refresh": spinUntil = performance.now() + 700; spinRefresh(); return api.refresh()
+    case "refresh": spinUntil = performance.now() + 700; spinRefresh(); if (open === "reviews") void loadReviews(); return api.refresh()
     case "options": { menuOpen = false; renderPanel(); const r = $("more").getBoundingClientRect(); return api.menu({ x: Math.round(r.left), y: Math.round(r.bottom) }) }
     case "priority": return open !== "priority" && setOpen("priority")
     case "apps": return open !== "apps" && setOpen("apps")
@@ -479,7 +658,14 @@ function act(target, event) {
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
     if (menuOpen) { event.preventDefault(); menuOpen = false; renderPanel(); $("view") && $("view").focus(); return }
+    if (open === "reviews" && reviewing) { event.preventDefault(); reviewing = null; renderPanel(); return }
     if (open) { event.preventDefault(); setOpen(open); (opener || $("expand")).focus(); return }
+  }
+  if (open === "reviews" && reviewing && !menuOpen && !event.repeat && !event.ctrlKey && !event.altKey && !event.metaKey) {
+    const key = event.key.toLowerCase(), onStrip = document.activeElement && document.activeElement.closest(".strip")
+    const run = key === "a" ? () => decide("accept") : key === "r" ? () => decide("reject") : key === "z" ? () => zoomShot()
+      : key === "j" || (key === "arrowright" && !onStrip) ? () => step(1) : key === "k" || (key === "arrowleft" && !onStrip) ? () => step(-1) : null
+    if (run) { event.preventDefault(); return run() }
   }
   if ((event.key === "Enter" || event.key === " ") && event.target.matches("[role=button][data-act]")) { event.preventDefault(); event.target.click() }
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -555,6 +741,9 @@ api.onState((next) => {
   if (state.data && state.data.priority.urgent < acknowledged) acknowledged = state.data.priority.urgent
   if (!state.data || state.session !== "ok") { acknowledged = 0; if (!state.data) bidderOrder = null }
   if (compact()) foldCard()
+  // Another person, workspace or privacy setting: nothing fetched before may stay on screen.
+  if (!state.data || state.session !== "ok") forgetReviews()
+  else if (open === "reviews" && queue && M.reviewCount(state.data) !== queue.total - pendingDone()) void loadReviews()
   renderBar()
   if (open) renderPanel()
   if (wasCompact !== compact()) requestAnimationFrame(fitTitle)

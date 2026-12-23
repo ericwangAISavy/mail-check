@@ -15,7 +15,7 @@ from . import config, mail_search
 from .models import Classification, NormalizedMessage
 
 # Version 39 was used by a later-reverted release; do not reuse it.
-SCHEMA_VERSION = 76
+SCHEMA_VERSION = 77
 SHARED_SCHEMA_MIN_VERSION = 50
 
 #: ``INSERT ... RETURNING`` needs SQLite 3.35 (2021). Python 3.11 bundles far
@@ -407,6 +407,9 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
                             SELECT 1 FROM application_receipts r
                             WHERE r.account_id=t.account_id AND r.category='application_ack'
                             AND julianday(r.received_at)>=julianday('now','-10 days'))""")
+                if version < 77:
+                    from .account_profiles import seed_reads
+                    seed_reads(conn)
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             conn.commit()
         except BaseException:

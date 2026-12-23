@@ -71,6 +71,16 @@ function chime() {
 }
 
 export function showBidderMailAlert(preferences: number, message?: { id: number; scope: string }) {
+  return notifyBidder(preferences, {
+    title: message ? "New email in OfferPath" : "OfferPath alerts are ready",
+    body: message ? "Open your Inbox to view the new mail." : "This is a test of your new email alerts.",
+    tag: message ? `offerpath-mail:${message.scope}:${message.id}` : "offerpath-mail-test",
+    path: message ? `/inbox?message=${message.id}` : undefined,
+  })
+}
+
+/** Sound and desktop notification, each only if this bidder turned it on. */
+export function notifyBidder(preferences: number, { title, path, ...options }: { title: string; body: string; tag: string; path?: string }) {
   let played = false
   if (preferences & SOUND_ALERT) {
     try { played = chime() } catch { /* Audio can become unavailable while the browser is in the background. */ }
@@ -78,14 +88,10 @@ export function showBidderMailAlert(preferences: number, message?: { id: number;
   if (preferences & DESKTOP_ALERT && typeof Notification !== "undefined" && Notification.permission === "granted") {
     try {
       const identity = getWorkspaceIdentityRevision()
-      const note = new Notification(message ? "New email in OfferPath" : "OfferPath alerts are ready", {
-        body: message ? "Open your Inbox to view the new mail." : "This is a test of your new email alerts.",
-        tag: message ? `offerpath-mail:${message.scope}:${message.id}` : "offerpath-mail-test",
-        silent: true,
-      })
+      const note = new Notification(title, { ...options, silent: true })
       note.onclick = () => {
         window.focus()
-        if (message && identity === getWorkspaceIdentityRevision()) window.location.assign(`/inbox?message=${message.id}`)
+        if (path && identity === getWorkspaceIdentityRevision()) window.location.assign(path)
         note.close()
       }
       return true

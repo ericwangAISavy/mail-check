@@ -75,7 +75,8 @@ export function useRealtimeUpdates() {
     const keys=new Set(['bootstrap','accounts','triage','reader','dashboard','payments','interviews',
       'pipeline','interview-processes','sourcing','sourcing-index','sourcing-search','sourcing-viewer','dashboard-accounts',
       'sourcing-filters','sourcing-role-filters','sourcing-delete-preview','bidder-management','bidder-access','bidder-visibility','followups','reply-context',
-      'interview-job','status','applications-today','realtime-accounts',BIDDER_ALERT_QUERY])
+      'interview-job','status','applications-today','realtime-accounts',
+      'screenshot-reviews','screenshot-review-counts','profile-updates',BIDDER_ALERT_QUERY])
     return connectRealtime(session.workspace_id,
       ()=>client.invalidateQueries({predicate:query=>keys.has(String(query.queryKey[0]))}),
       ()=>{void client.invalidateQueries({queryKey:['auth']})})

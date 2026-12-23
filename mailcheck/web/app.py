@@ -2489,8 +2489,35 @@ def create_app(*, allowed_hosts: list[str] | None = None, secure_cookies: bool =
             if not db.get_account_by_id(conn, account_id):
                 return _err("No such account.", 404)
             fields = account_profiles.profile(conn, account_id) or {}
-            resume = account_profiles.resume_meta(conn, account_id)
-        return {"text": fields.get("text"), "resume": resume}
+            data = {"text": fields.get("text"), "resume": account_profiles.resume_meta(conn, account_id)}
+            if request.state.role == "bidder":
+                data["update"] = account_profiles.pending_update(conn, request.state.bidder_id, account_id)
+                if data["update"] and data["update"]["text"]:
+                    data["previous_text"] = account_profiles.confirmed_text(conn, request.state.bidder_id, account_id)
+            else:
+                data["readers"] = account_profiles.readers(conn, account_id)
+        return data
+
+    @app.get("/api/profile-updates")
+    def api_profile_updates(request: Request):
+        """Accounts whose resume or info changed since this bidder last confirmed them."""
+        if request.state.role != "bidder":
+            return _err("Bidder access required.", 403)
+        with db.session(read_deadline=page_read_deadline(request)) as conn:
+            return {"updates": account_profiles.pending_updates(conn, request.state.bidder_id)}
+
+    @app.post("/api/accounts/{account_id}/profile/confirm")
+    def api_confirm_account_profile(account_id: int, body: account_profiles.ProfileConfirm, request: Request):
+        if request.state.role != "bidder":
+            return _err("Bidder access required.", 403)
+        try:
+            with db.session() as conn, db.atomic_write(conn):
+                account_profiles.confirm(conn, request.state.bidder_id, account_id, body.version)
+        except LookupError:
+            return _err("No such account.", 404)
+        except (FileExistsError, account_profiles.ProfileError) as exc:
+            return _err(str(exc), 409)
+        return {"ok": True}
 
     @app.post("/api/accounts/{account_id}/profile")
     def api_save_account_profile(account_id: int, body: account_profiles.ProfileText, request: Request):
@@ -2533,6 +2560,8 @@ def create_app(*, allowed_hosts: list[str] | None = None, secure_cookies: bool =
             if not db.get_account_by_id(conn, account_id):
                 return _err("No such account.", 404)
             resume = account_profiles.resume_bytes(conn, account_id)
+            if resume and request.state.role == "bidder" and request.method == "GET":
+                account_profiles.record_download(conn, request.state.bidder_id, account_id)
         if not resume:
             return _err("No resume uploaded.", 404)
         return Response(resume["data"], media_type=resume["content_type"],

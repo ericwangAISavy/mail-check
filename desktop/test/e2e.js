@@ -13,7 +13,11 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 async function until(fn, ms = 6000) { const end = Date.now() + ms; while (Date.now() < end) { try { const v = await fn(); if (v) return v } catch { /* keep waiting */ } await wait(60) } return false }
 
 // ---- stub server: two workspaces, selected by the session cookie ----
-const hits = { summary: 0, meeting: [], seen: [] }
+const hits = { summary: 0, meeting: [], seen: [], decided: [] }
+const PIXEL = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64")
+const shotId = (n) => String(n).repeat(32)
+let waiting = [1, 2, 3, 4, 5, 6].map((n) => ({ id: shotId(n), tab_id: n < 5 ? 10 : 20, row_id: "r" + n, bidder_id: n < 5 ? 1 : 2, received_at: Date.now() / 1000 - 3600 * (7 - n), account: "ann@work", company: "Company " + n, role: "Dev", job_url: "https://jobs.example.test/" + n, job_host: "jobs.example.test", page_host: "jobs.example.test", email: n === 1 }))
+let refuseDecision = false
 let slowFirst = false
 let conflictOnce = false // the next summary answers 409, as when the workspace switches mid-request
 const server = http.createServer(async (req, res) => {
@@ -41,8 +45,21 @@ const server = http.createServer(async (req, res) => {
     res.setHeader("content-type", "application/json")
     return res.end(JSON.stringify({ generated_at: new Date().toISOString(), applications: { today, unassigned: 0, day: "x", timezone: "America/Chicago", bidders: [{ id: 1, name: "Ann", count: today, color: 0 }] },
       priority: { total: 3, recent: 1, new: url.searchParams.get("seen") === "41" ? 2 : null, urgent: 0, waiting: 0, items: [] },
-      reviews: { screenshots: cookie === "alpha" || cookie === "slow" ? 6 : 0 }, interviews: [{ id: 11, start: soon, end, status: "Scheduled", stage: "Phone Screen", platform: "Zoom", can_join: true, needs_review: false, company: "Acme", role: "Dev" }],
+      reviews: { screenshots: cookie === "alpha" || cookie === "slow" ? waiting.length : 0 }, interviews: [{ id: 11, start: soon, end, status: "Scheduled", stage: "Phone Screen", platform: "Zoom", can_join: true, needs_review: false, company: "Acme", role: "Dev" }],
       sync: { running: false, ok: true, message: "", updated_at: new Date().toISOString(), auto: true, interval_minutes: 5, next_in: 100 } }))
+  }
+  if (url.pathname === "/api/browser-confirmation/reviews") {
+    res.setHeader("content-type", "application/json")
+    return res.end(JSON.stringify({ total: waiting.length, items: waiting, bidders: [1, 2].map((id) => { const mine = waiting.filter((w) => w.bidder_id === id); return { id, name: id === 1 ? "Ann" : "Ben", color: id, removed: false, waiting: mine.length, oldest: mine[0] ? mine[0].received_at : null, approved_today: 0, rejected_today: 0 } }) }))
+  }
+  const evidence = /^\/api\/browser-confirmation\/tabs\/(\d+)\/evidence\/(\w+)(?:\/(accept|reject))?$/.exec(url.pathname)
+  if (evidence) {
+    if (!evidence[3]) { res.setHeader("content-type", "image/png"); return res.end(PIXEL) }
+    // Like the gateway: a write from another origin is refused.
+    if (req.method !== "POST" || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) || req.headers["sec-fetch-site"] === "cross-site") { res.statusCode = 403; return res.end("{}") }
+    if (refuseDecision) { refuseDecision = false; res.statusCode = 409; res.setHeader("content-type", "application/json"); return res.end(JSON.stringify({ error: "Already changed." })) }
+    hits.decided.push(evidence.slice(1).join(" ")); waiting = waiting.filter((w) => w.id !== evidence[2])
+    res.setHeader("content-type", "application/json"); return res.end('{"ok":true}')
   }
   const m = /^\/api\/mini\/interviews\/(\d+)\/meeting$/.exec(url.pathname)
   if (m) { hits.meeting.push(m[1]); res.setHeader("content-type", "application/json"); return res.end(JSON.stringify({ url: m[1] === "11" ? "https://meet.example.test/j/1" : "http://insecure.example.test/j/2" })) }
@@ -76,8 +93,8 @@ app.whenReady().then(async () => {
   check("shows real data from the signed-in session", !!(await until(async () => (await text("v-apps")) === "184")), await text("v-apps"))
   check("the two lines show the next interview, its time in minutes, marked soon", !!(await until(async () => (await text("v-title")) === "Acme" && / · in \d+ min$/.test(await text("v-interviews")) && (await call(`document.getElementById("m-interviews").dataset.tone`)) === "soon")), await text("v-interviews"))
   const b = miniWin().getContentBounds()
-  check("screenshots to review show as a number beside the mail button, not as another button", !!(await until(async () => (await text("v-reviews")) === "6" && !(await call(`document.getElementById("m-reviews").hidden`)))) &&
-    (await call(`document.getElementById("m-reviews").tagName`)) === "SPAN" && /6 screenshots to review/.test(await call(`document.getElementById("m-reviews").getAttribute("aria-label")`)), await text("v-reviews"))
+  check("screenshots to review show as a number beside the mail button, as a button that opens them", !!(await until(async () => (await text("v-reviews")) === "6" && !(await call(`document.getElementById("m-reviews").hidden`)))) &&
+    (await call(`document.getElementById("m-reviews").tagName`)) === "BUTTON" && /6 screenshots to review/.test(await call(`document.getElementById("m-reviews").getAttribute("aria-label")`)), await text("v-reviews"))
   const gap = await call(`(() => { const l = document.getElementById("m-interviews").getBoundingClientRect(), c = document.getElementById("m-reviews").getBoundingClientRect(), m = document.getElementById("m-priority").getBoundingClientRect()
     const between = c.left >= l.right ? c.left - l.right : l.left - c.right, toMail = c.left >= m.right ? c.left - m.right : m.left - c.right
     return [Math.round(between), Math.round(toMail)] })()`)
@@ -132,6 +149,29 @@ app.whenReady().then(async () => {
     await wait(500)
     check("rapid clicks end in the state last asked for, fully drawn", (await panelOf()) === "interviews" && (await call(`document.getElementById("panel").offsetHeight > 100`)), await panelOf())
     await realClick("expand"); await until(() => miniWin().getContentBounds().height === 80)
+  }
+  {
+    const approve = "[data-act=review-accept]", seen = () => until(() => call(`(() => { const b = document.querySelector("${approve}"); return b && !b.disabled })()`))
+    const company = () => call(`(document.querySelector(".job b") || {}).textContent || ""`)
+    await realClick("m-reviews")
+    check("the screenshot number opens each bidder's status", !!(await until(async () => (await call(`[...document.querySelectorAll(".person")].map((r) => r.querySelector(".r").textContent).join()`)) === "4,2")), await call(`document.getElementById("panel-inner").textContent`))
+    await realClick(".person[data-id='2']")
+    check("a bidder's row opens their own screenshots only", !!(await until(async () => (await company()) === "Company 5")) && /1 of 2/.test(await call(`document.querySelector(".left").textContent`)), await company())
+    await call(`document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))`)
+    await realClick(".go")
+    check("Approve waits for the picture", !!(await seen()) && (await company()) === "Company 1")
+    await realClick(approve)
+    check("approving moves straight to the next one and reaches the server", !!(await until(async () => (await company()) === "Company 2" && hits.decided[0] === `10 ${shotId(1)} accept`)), JSON.stringify(hits.decided))
+    check("the number on the strip follows", !!(await until(async () => (await text("v-reviews")) === "5")), await text("v-reviews"))
+    await seen(); refuseDecision = true
+    await realClick("[data-act=review-reject]")
+    check("a decision that was not saved comes back and says so", !!(await until(async () => /Company 2 was not saved. Already changed./.test(await call(`document.getElementById("panel-inner").textContent`)))) && hits.decided.length === 1, await call(`document.getElementById("panel-inner").textContent`))
+    await call(`window.offerpathMini.reviewDecide("${"f".repeat(32)}", "accept")`)
+    await call(`window.offerpathMini.reviewDecide("${shotId(3)}", "../delete")`)
+    check("only listed screenshots and the two decisions are ever sent", hits.decided.length === 1, JSON.stringify(hits.decided))
+    await call(`document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))`)
+    await call(`document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))`)
+    check("Escape steps back to the bidders, then folds the card", !!(await until(async () => (await panelOf()) === "" && miniWin().getContentBounds().height === 80)), await panelOf())
   }
   await realClick("expand"); await wait(300)
   await realClick("view")
