@@ -1,6 +1,6 @@
 """Private workspace worker routes for the OfferPath Bid companion."""
 
-from typing import Annotated, Any, Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -13,12 +13,6 @@ from .. import db, native_sourcing
 
 class Payload(BaseModel):
     model_config = ConfigDict(extra="forbid")
-
-
-class Ingest(Payload):
-    batchId: UUID
-    source: Literal["jobright", "manual"]
-    jobs: list[Any] = Field(min_length=1, max_length=100)
 
 
 class Claim(Payload):
@@ -87,14 +81,6 @@ def install(app):
                 return operation(conn, *args, **kwargs)
         except queue.QueueError as exc:
             return queue_error(exc)
-
-    @router.post(base + "/ingest")
-    def ingest(account_id: int, body: Ingest, request: Request):
-        return run(queue.ingest, account_id, body.model_dump(mode="json"), **companion_scope(request, account_id))
-
-    @router.post(base + "/ingest-complex")
-    def ingest_complex(account_id: int, body: Ingest, request: Request):
-        return run(queue.ingest_complex, account_id, body.model_dump(mode="json"), **companion_scope(request, account_id))
 
     @router.get(base + "/changes")
     def changes(account_id: int, request: Request, after: Annotated[str, Query(max_length=128)] = "",

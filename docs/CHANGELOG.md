@@ -2,6 +2,18 @@
 
 Generated from releases.json. Use tools/release.py to add a release.
 
+## 4.28.0 — 2026-12-23
+
+Company limits for new job links, and a new desktop title bar
+
+- New job links for a company are left out while a profile is interviewing there and for 30 days after its last interview.
+- New job links for a company are also left out once a profile completed more than 2 links there in the last 30 days.
+- When links are left out, the sheet names each company, the reason and the date new links are accepted again. Links already on a sheet stay.
+- Auto-Bid no longer adds job links to sheets. Jobs already in its queue can still be finished.
+- Desktop app 1.7.0: one slim title bar in your theme's colors, with menus, back, forward and reload.
+- Desktop app 1.7.0: the title bar always shows the update status, from checking to download progress to Restart to update, and checking again never starts over.
+- Desktop app 1.7.0: OfferPath asks before closing, reloading or updating would lose unsaved work.
+
 ## 4.27.0 — 2026-12-23
 
 New mail and events appear sooner, with less work

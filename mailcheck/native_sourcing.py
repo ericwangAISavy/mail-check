@@ -708,7 +708,7 @@ def save(conn, tab, operation, changes, *, work_date="all", compact_rows=False, 
             from .sourcing_activity import record
             record(conn, "manual-edit")
             compacted=compact_blank_rows(conn, tab["id"]) if compact_rows or cleared_content else False
-            record_operation(conn, tab["id"], operation, payload, structural=compacted or bool(sum(filtered.values())), filtered=filtered)
+            record_operation(conn, tab["id"], operation, payload, structural=compacted or bool(sourcing_filters.removed_count(filtered)), filtered=filtered)
         from .sourcing_filters import result
         return result(conn, tab, operation)
 

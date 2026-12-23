@@ -40,6 +40,8 @@ import {
   nativeChanges,
   normalStyle,
   readSourcingSheet,
+  filteredSummary,
+  refusedReason,
   reconcileScreenshotReview,
   type CellStyle,
   type Change,
@@ -1004,7 +1006,11 @@ export default function SourcingEditor({
         </div>
       )}
       {!importOpen && <SourcingProgress progress={progress}/>}
-      {!progress && snapshot?.filtered && (snapshot.filtered.duplicates + snapshot.filtered.blocked_companies + (snapshot.filtered.blocked_roles||0) > 0) && <p role="status" className="form-hint">Filtered new rows: {snapshot.filtered.duplicates} duplicate links, {snapshot.filtered.blocked_companies} blocked companies, {snapshot.filtered.blocked_roles||0} blocked roles.</p>}
+      {!progress && filteredSummary(snapshot?.filtered) && <div role="status" className="form-hint">
+        <p>Left out of the new rows: {filteredSummary(snapshot?.filtered)}.</p>
+        {!!snapshot?.filtered?.companies?.length && <ul className="refused-companies">{snapshot.filtered.companies.map(item =>
+          <li key={item.reason + item.company}><strong>{item.company}</strong>: {refusedReason(item)}</li>)}</ul>}
+      </div>}
       {exportError && <p role="alert" className="inline-error">{exportError}</p>}
       {rowDeleteNotice && <p role="status" className="form-hint">{rowDeleteNotice}</p>}
       {snapshot && counts && (

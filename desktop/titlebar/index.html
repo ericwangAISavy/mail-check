@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'">
+<title>OfferPath title bar</title>
+<link rel="stylesheet" href="titlebar.css">
+<body>
+<header id="bar">
+  <img src="../mini/ui/offerpath.png" alt="" width="16" height="16" draggable="false">
+  <nav id="menus" role="menubar" aria-label="Application menu"></nav>
+  <div class="nav" role="group" aria-label="Page navigation">
+    <button id="back" class="icon" title="Back (Alt+Left)" aria-label="Back"><svg viewBox="0 0 16 16"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg></button>
+    <button id="forward" class="icon" title="Forward (Alt+Right)" aria-label="Forward"><svg viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5"/></svg></button>
+    <button id="reload" class="icon" title="Reload (Ctrl+R)" aria-label="Reload"><svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.6v2.6h-2.6"/></svg></button>
+  </div>
+  <button id="update" hidden><span class="fill"></span><svg class="mark" viewBox="0 0 16 16" aria-hidden="true"><path/></svg><span class="label"></span></button>
+</header>
+<div id="backdrop" hidden></div>
+<div id="menu" role="menu" hidden></div>
+<div id="installing" hidden><div class="card" role="alertdialog" aria-labelledby="installing-title" aria-describedby="installing-text">
+  <span class="ring" aria-hidden="true"></span><h1 id="installing-title"></h1>
+  <p id="installing-text">OfferPath closes now and opens again by itself, usually within a minute. You don’t need to open it.</p></div></div>
+<p id="announce" role="status" class="hidden-text"></p>
+<script src="titlebar.js"></script>

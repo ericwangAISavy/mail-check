@@ -76,13 +76,13 @@ export function DesktopAppSettings() {
       </p>}
 
       {running && release && <p className="form-hint">{behind
-        ? `This app is on ${running}. It downloads ${release.version} by itself; choose Restart now when it offers, or quit and reopen OfferPath.`
+        ? `This app is on ${running}. It downloads ${release.version} by itself; its progress shows at the top of the window. Choose Restart to update when it appears there.`
         : `This app is already on the latest version (${running}).`}</p>}
 
       <ol className="desktop-app-steps">
         <li><span>1</span><div><strong>Run the installer</strong><small>The installer is not code-signed yet, so Windows may say “Windows protected your PC”. Choose <b>More info</b>, then <b>Run anyway</b>.</small></div></li>
         <li><span>2</span><div><strong>Sign in</strong><small>Use the same OfferPath account you use here.</small></div></li>
-        <li><span>3</span><div><strong>Turn on OfferPath Mini</strong><small>Press <kbd>Alt</kbd>, then <b>OfferPath → Turn on OfferPath Mini</b>, for a small status capsule docked to the screen edge.</small></div></li>
+        <li><span>3</span><div><strong>Turn on OfferPath Mini</strong><small>In the menu at the top left, choose <b>OfferPath → Turn on OfferPath Mini</b>, for a small status capsule docked to the screen edge.</small></div></li>
       </ol>
 
       {release && <div className="desktop-app-foot">

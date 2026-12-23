@@ -59,6 +59,9 @@ function apply() {
   root.style.colorScheme = dark ? "dark" : "light"
   if (state.theme === "classic") delete root.dataset.palette
   else root.dataset.palette = state.theme
+  // Browsers and the desktop app's title bar match this color.
+  const background = getComputedStyle(root).getPropertyValue("--background").trim()
+  if (background) document.querySelector('meta[name="theme-color"]')?.setAttribute("content", background)
 }
 function emit() { apply(); listeners.forEach(listener => listener()) }
 function watchSystem() {

@@ -279,6 +279,25 @@ are protected during grid edits. Formatting edits do not trigger filtering.
 The save response reports duplicate and blocked-company counts. Operation retries
 reuse the recorded filtering result and do not insert the same batch twice.
 
+### Company limits per profile
+
+Two rules are always on. They apply to each email account, across all of its bidders:
+
+- **Interviewing:** new links for a company are left out from the moment an interview with it
+  is on the Interviews calendar until 30 days after the latest one, whatever the outcome.
+  Cancelled and removed interviews do not count, and a company name corrected on the pipeline
+  is used. An interview without a recognizable company name cannot block anything.
+- **Completed:** new links are left out once more than 2 links for that company, added in the
+  last 30 days, are checked. Links waiting to be completed do not count.
+
+Company names join as on the pipeline: "Plaud" and "Plaud AI" are one company, while "United" is
+neither "United Airlines" nor "United Health" when both are known. Links already on a sheet are
+never removed by these rules. The save message names each company, the reason and the date new
+links are accepted again.
+
+Grid entry and CSV import are the only ways job links enter a sheet. The Auto-Bid queue no longer
+accepts links; jobs already in it can still be finished and reconciled.
+
 ### Select and protect rows
 
 Click any cell or row number to select the whole job row. Drag or Shift-select to

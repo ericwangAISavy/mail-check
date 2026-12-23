@@ -284,7 +284,8 @@ class PaymentTests(unittest.TestCase):
         base = sheets.snapshot(self.conn, tab)
         prefix = f"https://jobs.test/{who}/{account}/{base['revision']}/"
         sheets.append(self.conn, tab, f"checks-{who}-{account}-{base['revision']}", base["revision"],
-            [["Acme", "Engineer", f"{prefix}{i}"] for i in range(count)], work_date=day)
+            # Different companies: a profile takes no new links once it completed enough at one.
+            [[f"Acme{who}x{base['revision']}x{i}", "Engineer", f"{prefix}{i}"] for i in range(count)], work_date=day)
         # Pasted rows never carry a check, so mark these jobs checked directly.
         mark_checked(self.conn, tab_id, prefix)
 

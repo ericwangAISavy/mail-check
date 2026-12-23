@@ -8,6 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from mailcheck import db, native_sourcing as sheets, sourcing_filters
+from tests.auto_bid_seed import queued
 
 
 def uid():
@@ -32,12 +33,9 @@ class AutoBidQueueTests(unittest.TestCase):
         self.tab = sheets.owned(self.conn, self.tab_id, {"role":"admin"})
         self.scope = dict(bidder_id=1, account_generation=self.q.credential_scope(self.conn, self.a, 1), device_id="test-device")
         self.q.set_mode(self.conn, self.a, "pilot")
-        self.item = dict(clientItemId="job-1", company="Acme", role="Engineer",
-                         applyUrl="https://boards.greenhouse.io/acme/jobs/501",
-                         applicationType="one-page", applicationVariant="hosted")
 
-    def ingest(self, *items, batch=None):
-        return self.q.ingest(self.conn,self.a, {"batchId":batch or uid(),"jobs":list(items),"source":"jobright"}, **self.scope)
+    def queued(self):
+        return queued(self.conn, self.a, self.tab_id)
 
     def change(self, key, action, attempt=None, **scope):
         payload = {"operationId":uid(),"action":action, "mode":"auto"}
@@ -49,26 +47,11 @@ class AutoBidQueueTests(unittest.TestCase):
         return self.q.outcome(self.conn,self.a,{"eventId":uid(),"queueItemId":key,"attemptId":attempt,
                               "outcome":result,"evidence":evidence},**self.scope)
 
-    def test_batch_replay_identity_filters_and_native_dock(self):
-        sourcing_filters.add_company(self.conn, "Example")
-        sourcing_filters.set_roles(self.conn, self.a, ["Vice President"])
-        self.conn.commit()
-        batch=uid()
-        rows=[self.item, self.item | dict(clientItemId="alias", applyUrl="https://job-boards.greenhouse.io/embed/job_app?for=acme&token=501", applicationVariant="greenhouse_embed"),
-              self.item | dict(clientItemId="blocked",company="Example Corp"),
-              self.item | dict(clientItemId="role",role="Vice-President"),
-              self.item | dict(clientItemId="other",applyUrl="https://boards.greenhouse.io/acme/jobs/502")]
-        result=self.ingest(*rows,batch=batch)
-        self.assertEqual(result,self.ingest(*rows,batch=batch))
-        self.assertEqual(["job-1","other"],[r["clientItemId"] for r in result["accepted"]])
-        self.assertEqual(["duplicate_in_batch","blocked_company","blocked_role"],[r["reason"] for r in result["skipped"]])
-        self.assertEqual("Vice President",result["skipped"][2]["matchedRule"])
-        self.assertEqual(2,len(self.q.row_statuses(self.conn,self.tab_id)))
-        with self.assertRaises(self.q.QueueError):
-            self.ingest(self.item,batch=batch)
+    def test_the_queue_no_longer_takes_links(self):
+        self.assertFalse(hasattr(self.q, "ingest") or hasattr(self.q, "ingest_complex"))
 
     def test_claim_fence_and_nonexpiring_dispatch(self):
-        key=self.ingest(self.item)["accepted"][0]["queueItemId"]
+        key=self.queued()
         claim=self.change(key,"claim")
         attempt=claim["attemptId"]
         with self.assertRaises(self.q.QueueError):
@@ -89,7 +72,7 @@ class AutoBidQueueTests(unittest.TestCase):
         self.assertEqual(0,self.conn.execute("SELECT count(*) FROM sourcing_check_activity").fetchone()[0])
 
     def test_manual_hold_and_authorized_release(self):
-        key=self.ingest(self.item)["accepted"][0]["queueItemId"]
+        key=self.queued()
         row_id=next(iter(self.q.row_statuses(self.conn,self.tab_id)))
         stamp=self.conn.execute("SELECT created_at FROM native_rows WHERE id=?",(row_id,)).fetchone()[0]
         opened=self.q.manual_open(self.conn,self.tab,row_id,stamp,uid(),"bidder:1")
@@ -100,7 +83,7 @@ class AutoBidQueueTests(unittest.TestCase):
         self.assertEqual("queued",self.q.manual_outcome(self.conn,self.tab,row_id,payload,"bidder:1")["status"])
 
     def test_native_mutation_emits_tombstone_and_preserves_history(self):
-        key=self.ingest(self.item)["accepted"][0]["queueItemId"]
+        key=self.queued()
         row=next(iter(self.q.row_statuses(self.conn,self.tab_id)))
         self.conn.execute("DELETE FROM native_rows WHERE id=?",(row,))
         self.conn.commit()
@@ -108,10 +91,9 @@ class AutoBidQueueTests(unittest.TestCase):
         self.assertEqual("cancelled",feed["changes"][-1]["status"])
         with self.assertRaises(self.q.QueueError):
             self.change(key,"claim")
-        self.assertEqual("already_queued",self.ingest(self.item)["skipped"][0]["reason"])
 
     def test_late_policy_or_generation_change_fences_exposure(self):
-        key=self.ingest(self.item)["accepted"][0]["queueItemId"]
+        key=self.queued()
         attempt=self.change(key,"claim")["attemptId"]
         sourcing_filters.add_company(self.conn,"acme")
         self.conn.commit()
@@ -123,7 +105,7 @@ class AutoBidQueueTests(unittest.TestCase):
     def test_disabled_legacy_event_survives_activation(self):
         self.q.set_mode(self.conn,self.a,"draining")
         self.q.set_mode(self.conn,self.a,"disabled")
-        event=dict(eventId=uid(),action="legacy_reconciliation",outcome="submitted",applyUrl=self.item["applyUrl"])
+        event=dict(eventId=uid(),action="legacy_reconciliation",outcome="submitted",applyUrl="https://boards.greenhouse.io/acme/jobs/501")
         self.assertEqual("submitted",self.q.outcome(self.conn,self.a,event,**self.scope)["status"])
         self.q.set_mode(self.conn,self.a,"pilot")
-        self.assertEqual("previously_applied",self.ingest(self.item)["skipped"][0]["reason"])
+        self.assertEqual("submitted",self.conn.execute("SELECT status FROM auto_bid_jobs").fetchone()[0])

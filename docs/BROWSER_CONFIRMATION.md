@@ -4,7 +4,7 @@ OfferPath's Chrome side panel shows the bidder's assigned Sourcing To do rows. O
 
 ## Screenshot review availability
 
-The To do list and screenshot submission follow current bidder assignments. Bidders can submit screenshots for manually worked HTTPS jobs in their own Sourcing sheets, including complex links imported by Auto-Bid. Managed one-page queue jobs use the queue’s existing completion workflow. The `OFFERPATH_BROWSER_CONFIRMATION_PILOT` setting controls optional email matching and pilot reporting.
+The To do list and screenshot submission follow current bidder assignments. Bidders can submit screenshots for manually worked HTTPS jobs in their own Sourcing sheets, including complex links Auto-Bid added before its link intake was removed. Managed one-page queue jobs use the queue’s existing completion workflow. The `OFFERPATH_BROWSER_CONFIRMATION_PILOT` setting controls optional email matching and pilot reporting.
 
 Images live in the private workspace database, expire from the review interface after 30 days and are purged from live storage during later uploads. Database archives can keep their own copies.
 

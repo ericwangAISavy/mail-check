@@ -81,7 +81,7 @@ class IncomingFilterTests(unittest.TestCase):
         rows=[['blocked-co.','Engineer','https://jobs.test/new'],['Allowed','Engineer','https://jobs.test/ok']]
         result=self.native.append(self.conn,self.tab(),'filtered',revision,rows)
         replay=self.native.append(self.conn,self.tab(),'filtered',revision,rows)
-        self.assertEqual(result['filtered'],{'duplicates':0,'blocked_companies':1,'blocked_roles':0})
+        self.assertEqual(result['filtered'],{'duplicates':0,'blocked_companies':1,'blocked_roles':0,'interviewing':0,'completed':0})
         self.assertEqual(replay['filtered'],result['filtered'])
         self.assertEqual([r[0]['value'] for r in self.jobs()],['Blocked Co','Allowed'])
 

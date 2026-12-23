@@ -515,7 +515,7 @@ function createMini({ appUrl, settingsFile, getMainWindow, showMain, quit, iconP
     enabled: () => settings.enabled,
     /** True when closing the main window should hide it to the tray rather than quit. */
     hidesOnClose: () => settings.enabled && settings.closeToTray && !quitting,
-    markQuitting: () => { quitting = true },
+    markQuitting: (value = true) => { quitting = value },
     mainChanged: () => {
       const main = getMainWindow()
       const next = !!main && !main.isDestroyed() && main.isVisible() && !main.isMinimized() && main.isFocused()

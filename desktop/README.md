@@ -14,9 +14,14 @@ automatically.
   status bar with today's applications, new priority mail and the next interview, plus attached panels for
   bidders, the priority inbox, interviews and an overview. With Mini on, closing the main window hides it to
   the tray; use the tray icon or Mini's menu to quit. See [docs/OFFERPATH_MINI.md](../docs/OFFERPATH_MINI.md).
-- Updates itself from the GitHub release marked "Latest": it checks at start
-  and every 4 hours, downloads in the background, then offers "Restart now"
-  or installs the next time OfferPath closes. Menu: OfferPath → Check for updates…
+- One slim title bar in the colors of the chosen theme: menus (mouse, or Alt and the arrow keys), back,
+  forward, reload, update status, and Windows' own window buttons. `window.js` lays it out above the web
+  app, `titlebar/` draws it, and `menu.js` is the one list behind both menus and shortcuts.
+- Updates itself from the GitHub release marked "Latest": it checks at start and every 4 hours. The title
+  bar always shows the current step (checking, download progress, **Restart to update**, installing, failed)
+  and the taskbar button shows download progress. Asking again never starts a second check. A finished
+  update also installs the next time OfferPath closes. Menu: Help → Check for updates. States: `updater.js`.
+- Asks before closing, reloading or updating would lose unsaved work.
 
 ## Build the Windows installer
 

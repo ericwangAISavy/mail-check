@@ -52,6 +52,7 @@ export default function AutoBidSettings({workspace}: {workspace: string}) {
   return <section id="auto-bid" className="settings-section">
     <div className="settings-section-title"><h2>Auto-Bid</h2></div>
     <Card className="settings-card">
+      <p className="form-hint">Auto-Bid no longer adds job links to sheets. Jobs already in its queue can still be finished here.</p>
       {scopes.error && <p role="alert">{scopes.error.message}</p>}
       {devices.error && <p role="alert">{devices.error.message}</p>}
       <form className="settings-grid" onSubmit={add}>

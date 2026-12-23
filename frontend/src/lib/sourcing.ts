@@ -24,8 +24,26 @@ export interface SheetColumn {
 export type AutoBidRow = {queueItemId: string; status: 'queued' | 'claimed' | 'exposed' | 'submitting' | 'needs_verification' | 'submitted' | 'cancelled'; category?: string; mode?: string; attemptId?: string; reason?: string}
 export type ScreenshotEvidence = {id: string; decision: "pending" | "accepted" | "rejected" | "on_file"}
 
+export type RefusedCompany = {company: string; reason: "interviewing" | "completed"; links: number; until: string; completed?: number}
+export type FilteredLinks = {duplicates: number; blocked_companies: number; blocked_roles?: number; interviewing?: number; completed?: number; companies?: RefusedCompany[]}
+
+/** What was left out of the new rows, naming only what happened; "" when nothing was. */
+export function filteredSummary(filtered?: FilteredLinks) {
+  if (!filtered) return ""
+  const parts: [number | undefined, string][] = [
+    [filtered.duplicates, filtered.duplicates === 1 ? "duplicate link" : "duplicate links"], [filtered.blocked_companies, "from blocked companies"],
+    [filtered.blocked_roles, "with blocked roles"], [filtered.interviewing, "where the profile is interviewing"],
+    [filtered.completed, "over the completed-link limit"]]
+  return parts.filter(([n]) => n).map(([n, label]) => `${n} ${label}`).join(", ")
+}
+/** Why a company's links were refused, and when new ones are accepted again. */
+export function refusedReason({ reason, completed, until }: RefusedCompany) {
+  const day = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" }).format(new Date(`${until}T00:00:00Z`))
+  return `${reason === "interviewing" ? "this profile is interviewing there" : `this profile already completed ${completed} links there`}. New links are accepted after ${day}.`
+}
+
 export interface Snapshot {
-  filtered?: {duplicates: number; blocked_companies: number; blocked_roles?:number};
+  filtered?: FilteredLinks;
   verification?: {day: string; timezone: string; checked: number; future_checked?: number; account_email?:string|null; unmatched_count?:number; unmatched?:{row_id:string;sheet_row:number;work_date:string;company:string;reason:string}[]};
   id: number;
   rows: Cell[][];

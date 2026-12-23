@@ -14,6 +14,7 @@ export default function SourcingFilters({accountId}:{accountId?:number|null}) {
   const save = useMutation({mutationFn:()=>api.post<{companies:string[]}>("/api/sourcing/filters",{companies:(draft ?? query.data?.companies.join("\n") ?? "").split("\n").map(s=>s.trim()).filter(Boolean)}),onSuccess:data=>{client.setQueryData(["sourcing-filters"],data);setDraft(null)}})
   return <DialogContent style={{maxHeight:"90dvh",overflowY:"auto"}}><DialogTitle>Job link filters</DialogTitle>
     <DialogDescription>Duplicate links and blocked companies are removed from new job rows.</DialogDescription>
+    <p className="form-hint">Always on, for each profile: new links are left out while it is interviewing with a company and for 30 days after the last interview, or once more than 2 links for that company were completed in the last 30 days.</p>
     <div role="group" aria-label="Job filter type" style={{display:"flex",gap:8}}>
       <Button aria-pressed={view==="companies"} variant={view==="companies"?"default":"outline"} onClick={()=>setView("companies")}>Companies</Button>
       <Button aria-pressed={view==="roles"} variant={view==="roles"?"default":"outline"} onClick={()=>setView("roles")}>Roles by account</Button>

@@ -3,6 +3,7 @@ import json
 import re
 import time
 import unicodedata
+from datetime import datetime, timezone
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
 
@@ -97,23 +98,30 @@ def filter_rows(conn,tab,ids):
     """Only supplied incoming rows can be deleted. Keep the first incoming copy."""
     from .sourcing_structure import reorder, ordered_rows
     from .native_sourcing import LINK_RETENTION_SECONDS
+    from .sourcing_limits import Limits
     from .sourcing_progress import report
     ids=set(ids)
     report(0,len(ids))
-    summary={'duplicates':0,'blocked_companies':0,'blocked_roles':0}
+    summary={'duplicates':0,'blocked_companies':0,'blocked_roles':0,'interviewing':0,'completed':0}
     if not ids:return summary
     blocked={company_key(name) for name in companies(conn)}
     blocked_roles=[role_key(keyword) for keyword in roles(conn,tab['account_id'])]
-    cutoff = time.time() - LINK_RETENTION_SECONDS
-    rows=conn.execute('''SELECT r.id,r.tab_id,c.kind,v.value FROM native_rows r
+    now = time.time()
+    cutoff = now - LINK_RETENTION_SECONDS
+    rows=conn.execute('''SELECT r.id,r.tab_id,c.kind,v.value,COALESCE(r.link_updated_at,r.created_at) AS added FROM native_rows r
         JOIN native_tabs t ON t.id=r.tab_id JOIN native_columns c ON c.tab_id=t.id
         JOIN native_cells v ON v.row_id=r.id AND v.column_id=c.id
         WHERE (t.account_id=? OR t.id=?) AND c.kind IN ('company','role','link','check')
         AND COALESCE(r.link_updated_at,r.created_at,?)>=?
         ORDER BY r.position,r.id''',(tab['account_id'],tab['id'],cutoff,cutoff))
     values={}
-    for row in rows:values.setdefault(row['id'],{})[row['kind']]=row['value']
+    for row in rows:values.setdefault(row['id'],{'added':row['added']})[row['kind']]=row['value']
     seen={link_key(v['link']) for key,v in values.items() if key not in ids and v.get('link','').strip()}
+    limits=Limits(conn,tab['account_id'],datetime.fromtimestamp(now,timezone.utc))
+    for key,v in values.items():
+        if key not in ids and v.get('check')=='true' and v.get('link','').strip():
+            limits.completed(v.get('company',''),v['added'] or now)
+    refused={}
     processed=0
     for key,v in values.items():
         if key not in ids:continue
@@ -128,13 +136,26 @@ def filter_rows(conn,tab,ids):
         reason=('blocked_companies' if any(name in company for name in blocked) else
                 'blocked_roles' if any(keyword in role for keyword in blocked_roles) else
                 'duplicates' if link in seen else None)
+        limit=None if reason else limits.check(v.get('company',''))
+        if limit:
+            reason=limit['reason']
+            entry=refused.setdefault((reason,company),{'company':v['company'].strip()[:200],'links':0,**limit})
+            entry['links']+=1
         if reason:
             conn.execute('DELETE FROM native_rows WHERE id=? AND tab_id=?',(key,tab['id']))
             summary[reason]+=1
-        else:seen.add(link)
+        else:
+            seen.add(link)
+            if v.get('check')=='true':limits.completed(v.get('company',''),now)
     report(len(ids),len(ids))
     if sum(summary.values()):reorder(conn,ordered_rows(conn,tab['id']))
+    # Name the companies, so a refused link is never a mystery. The list is bounded for storage.
+    if refused:summary['companies']=list(refused.values())[:50]
     return summary
+
+
+def removed_count(summary):
+    return sum(count for name,count in summary.items() if name!='companies')
 
 
 def result(conn,tab,operation):
