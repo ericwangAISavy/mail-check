@@ -1,6 +1,7 @@
 // The real main.js in a real window against a stub site (development only).
 // Run: node_modules/.bin/electron test/window.js [folder for screenshots]
-const { app, BaseWindow, clipboard, dialog } = require("electron")
+const { app, BaseWindow, Notification, dialog } = require("electron")
+Notification.isSupported = () => false // a real one makes Windows add a Start menu shortcut
 const http = require("node:http"), fs = require("node:fs"), os = require("node:os"), path = require("node:path")
 const shots = process.argv.find((a) => a.startsWith("shots="))?.slice(6)
 app.setPath("userData", fs.mkdtempSync(path.join(os.tmpdir(), "offerpath-window-"))) // never the real profile

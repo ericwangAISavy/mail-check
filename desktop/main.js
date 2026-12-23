@@ -176,7 +176,9 @@ if (!app.requestSingleInstanceLock()) {
   app.on("second-instance", () => { if (mainWindow) showMain() })
   app.on("before-quit", () => { if (mini) mini.markQuitting() })
   app.whenReady().then(() => {
-    app.setAppUserModelId("bid.offerpath.desktop") // the installer's own id, so Windows shows our notifications
+    // The installer's own id, so Windows shows our notifications. A development copy must not use it:
+    // Windows would then give the installed app the development copy's name and icon.
+    if (app.isPackaged) app.setAppUserModelId("bid.offerpath.desktop")
     const refresh = () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.refresh() }
     const notify = (title, body, click) => {
       if (!Notification.isSupported()) return
