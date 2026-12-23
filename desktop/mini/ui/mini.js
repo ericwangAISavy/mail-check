@@ -115,10 +115,12 @@ function renderBar() {
   const cycle = M.syncCycle(state.data && state.data.sync, state.fetchedAt, Date.now())
   setRing(cycle == null ? 0 : cycle, ["stale", "offline"].includes(h.kind) ? "warn" : ["error", "signed-out", "forbidden"].includes(h.kind) ? "bad" : "", h.kind === "syncing")
   brand.dataset.cycle = cycle == null ? "none" : "on"
-  swapText($("v-apps"), data ? M.formatCount(data.applications.today) : "–")
+  const today = data ? M.formatCount(data.applications.today) : "–"
+  swapText($("v-apps"), today)
+  $("v-apps").toggleAttribute("data-long", today.length > 3)
   const appsText = data ? `${plural(data.applications.today, "application")} today. ` : ""
-  brand.setAttribute("aria-label", compact() ? `Show OfferPath Mini. ${h.label}` : `${appsText}${h.label}. Tuck into the edge`)
-  brand.title = compact() ? "Show OfferPath Mini" : `${appsText}${h.label}${h.hint ? `. ${h.hint}` : ""}`
+  brand.setAttribute("aria-label", compact() ? `${appsText}${h.label}. Show OfferPath Mini` : `${appsText}${h.label}. Tuck into the edge`)
+  brand.title = `${appsText}${h.label}${h.hint ? `. ${h.hint}` : ""}${compact() ? ". Click to open" : ""}`
 
   const lines = $("m-interviews"), sub = $("sub"), act = $("status-act")
   const status = M.barStatus(h, !!data)

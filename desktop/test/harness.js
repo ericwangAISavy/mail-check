@@ -81,6 +81,9 @@ const scenarios = {
   "36-review-heavy": { s: state(base({ interviews: ["Castelion", "Pushpay", "Korrine with 1872 consulting", "Farm Credit Bank of Texas", "The Walt Disney Company"].map((company, i) => ({ id: i + 1, start: iso([180, 270, 275, 1500, 9000][i]), end: iso([240, 300, 330, 1560, 9060][i]), status: "Scheduled", stage: ["Phone Screen", "Other", "Phone Screen", "Onsite", "Phone Screen"][i], platform: "", can_join: false, needs_review: i < 4, company, role: i === 4 ? "Sr Software Engineer" : "" })) })), click: "m-interviews" },
   "37-up-menu": { s: state(base()), click: "expand", bottom: true, js: `document.getElementById("view").click()` },
   "38-empty-menu": { s: state(base({ interviews: [] })), click: "m-interviews", js: `document.getElementById("view").click()` },
+  "48-orb-thousands": { s: state(base({ applications: { ...base().applications, today: 1284 } }), {}, { compact: true }) },
+  "49-orb-zero": { s: state(base({ applications: { ...base().applications, today: 0 } }), {}, { compact: true }) },
+  "50-orb-offline": { s: state(base(), { error: true, reason: "fetch failed", fetchedAt: Date.now() - 20 * 60000 }, { compact: true }) },
   "39-orb-left": { s: state(base(), {}, { compact: true }), dock: "left" },
   "32-floating": { s: state(base()), dock: "" },
   "33-long-title": { s: state(base({ interviews: [{ ...base().interviews[0], company: "Bartholomew Featherstonehaugh Industries International" }] })) },
@@ -112,7 +115,7 @@ app.whenReady().then(async () => {
     ipcMain.on("mini:panel", onPanel)
     win.webContents.send("mini:layout", layoutFor(false))
     win.webContents.send("mini:state", sc.s)
-    await new Promise((r) => setTimeout(r, 250))
+    await new Promise((r) => setTimeout(r, 900))
     if (sc.view) {
       await win.webContents.executeJavaScript(`document.getElementById("expand").click()`); await new Promise((r) => setTimeout(r, 400))
       await win.webContents.executeJavaScript(`document.getElementById("view").click()`); await new Promise((r) => setTimeout(r, 100))

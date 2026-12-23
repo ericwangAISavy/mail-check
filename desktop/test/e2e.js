@@ -67,6 +67,8 @@ const server = http.createServer(async (req, res) => {
 })
 
 app.on("window-all-closed", () => {})
+// An error here must end the run with its reason, never leave it waiting.
+process.on("unhandledRejection", (error) => { console.log("FAIL ", error); app.exit(1) })
 app.whenReady().then(async () => {
   await new Promise((r) => server.listen(0, "127.0.0.1", r))
   const origin = `http://127.0.0.1:${server.address().port}`
@@ -122,6 +124,7 @@ app.whenReady().then(async () => {
   const orb = () => call(`(() => { const r = document.getElementById("bar").getBoundingClientRect(); return [Math.round(r.width)] })()`)
   await realClick("brand")
   check("clicking the ring tucks Mini into an orb at the same edge", !!(await until(() => { const c = miniWin().getContentBounds(); return flush(c) })) && !!(await until(async () => (await orb())[0] === 56)), JSON.stringify(miniWin().getContentBounds()))
+  check("the orb keeps showing today's number", !!(await until(() => call(`(() => { const s = (q) => getComputedStyle(document.querySelector(q)).opacity; return s(".count") === "1" && s(".ring .disc") === "1" && s(".ring .mark") === "0" })()`))) && (await text("v-apps")) === "184" && /184 applications today/.test(await call(`document.getElementById("brand").title`)), await call(`document.getElementById("brand").title`))
   await realClick("brand")
   check("clicking the orb brings the capsule back", !!(await until(() => { const c = miniWin().getContentBounds(); return flush(c) })) && !!(await until(async () => (await orb())[0] === 344)), JSON.stringify(miniWin().getContentBounds()))
   conflictOnce = true

@@ -2,6 +2,12 @@
 
 Generated from releases.json. Use tools/release.py to add a release.
 
+## 4.29.1 — 2026-12-23
+
+OfferPath Mini shows today's number when tucked away
+
+- Desktop app 1.7.1: tucked into the screen edge, OfferPath Mini keeps showing today's applications and its ring instead of only the logo.
+
 ## 4.29.0 — 2026-12-23
 
 Choose how long the completed-link limit lasts

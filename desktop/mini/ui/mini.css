@@ -125,10 +125,16 @@ svg { fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stro
 [data-mode="compact"][data-dock=""][data-align="left"] .pill { left:7px; right:3px; }
 [data-mode="compact"] .ring { left:3px; width:46px; height:46px; top:5px; }
 [data-mode="compact"][data-align="left"] .ring { left:auto; right:3px; }
-[data-mode="compact"] .ring .disc, [data-mode="compact"] .count { opacity:0; }
-[data-mode="compact"] .ring .mark { opacity:1; transform:none; }
-[data-mode="compact"] .ring:hover { background:rgb(255 255 255 / .05); }
-[data-mode="compact"] .pulse { right:6px; bottom:6px; box-shadow:0 0 0 2px var(--surface); }
+/* Tucked, it still counts: the same ring and today's number, a size smaller. */
+[data-mode="compact"] .count .value { font-size:13.4px; }
+[data-mode="compact"] .count .value[data-long] { font-size:10.4px; }
+[data-mode="compact"] .count i { font-size:7.4px; margin-top:1.5px; }
+[data-mode="compact"] .pulse { right:3px; bottom:3px; }
+/* The logo stands in only while there is no number to show. */
+[data-mode="compact"][data-unavailable="true"] .ring .disc, [data-mode="compact"][data-unavailable="true"] .count { opacity:0; }
+[data-mode="compact"][data-unavailable="true"] .ring .mark { opacity:1; transform:none; }
+[data-mode="compact"][data-unavailable="true"] .ring:hover { background:rgb(255 255 255 / .05); }
+[data-mode="compact"][data-unavailable="true"] .pulse { right:6px; bottom:6px; }
 [data-mode="compact"] .lines, [data-mode="compact"] .round, [data-mode="compact"] .reviews { opacity:0; pointer-events:none; visibility:hidden; transition:opacity 90ms, visibility 0s 90ms; }
 /* Breathes a soft glow while an interview is close: cyan when coming up, warm once it is live. */
 .glow { position:absolute; left:3px; top:5px; width:46px; height:46px; border-radius:50%; pointer-events:none; opacity:0; }

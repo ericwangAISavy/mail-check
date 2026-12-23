@@ -1,5 +1,13 @@
 [
   {
+    "version": "4.29.1",
+    "date": "2026-12-23",
+    "title": "OfferPath Mini shows today's number when tucked away",
+    "changes": [
+      "Desktop app 1.7.1: tucked into the screen edge, OfferPath Mini keeps showing today's applications and its ring instead of only the logo."
+    ]
+  },
+  {
     "version": "4.29.0",
     "date": "2026-12-23",
     "title": "Choose how long the completed-link limit lasts",
