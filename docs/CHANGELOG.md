@@ -2,12 +2,6 @@
 
 Generated from releases.json. Use tools/release.py to add a release.
 
-## 4.27.1 — 2026-12-23
-
-Full checks use much less processor time
-
-- Full checks and sheet matching no longer search the same unchanged emails again and again. Matches and payment counts are unchanged.
-
 ## 4.27.0 — 2026-12-23
 
 New mail and events appear sooner, with less work
