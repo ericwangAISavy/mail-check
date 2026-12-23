@@ -94,6 +94,16 @@ opaque dispatch identity. Manual checks remain usable without realtime opt-in.
   coalesce by workspace/account/kind; changes received during a scan request one
   follow-up. Capacity returns a retryable webhook error rather than accepting
   undurable work. Other workspaces retain their own independent allowance.
+- Each collection process reads up to four mailboxes at once, using threads rather
+  than more processes. Set `OFFERPATH_COLLECTION_CONCURRENCY` (1-16) before starting
+  to change it; 1 restores one at a time. Mail and calendar of one account still
+  never run together.
+- "Something new arrived" notices are published with message priority 9, which
+  RabbitMQ 4.0+ quorum queues deliver ahead of routine checks. A notice for an account
+  whose routine check is already waiting sends an urgent copy of that same job; the
+  copy left over is dropped. Older brokers ignore the priority.
+- The scheduler looks for changes to announce every second, and works out what is due
+  in each workspace about every five seconds.
 - Retry tiers are 5, 30, 120 and 600 seconds; there are five application attempts.
   Repeated consumer crashes also have a broker delivery limit. Dead letters remain
   in separate queues. A copied dead-letter notice releases only its matching

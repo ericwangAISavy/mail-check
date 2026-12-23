@@ -1,5 +1,26 @@
 [
   {
+    "version": "4.27.0",
+    "date": "2026-12-23",
+    "title": "New mail and events appear sooner, with less work",
+    "changes": [
+      "New emails and calendar events are picked up sooner: each collection worker reads four mailboxes at once, and 'something new arrived' notices go ahead of routine checks.",
+      "Checks that find nothing new no longer make every open page reload.",
+      "The background scheduler uses less processor time while nothing is happening.",
+      "System monitoring shows how long new mail takes to be saved after it was sent.",
+      "More pages can stay open with live updates in the same workspace."
+    ]
+  },
+  {
+    "version": "4.26.2",
+    "date": "2026-12-23",
+    "title": "Monitoring runs only when you want it",
+    "changes": [
+      "Independent monitoring no longer starts with OfferPath, which saves CPU and memory on the server PC. Run monitor.bat when you need it and close its window to stop it.",
+      "Starting the server no longer opens a second blank window."
+    ]
+  },
+  {
     "version": "4.26.1",
     "date": "2026-12-23",
     "title": "Copy links in the desktop app",

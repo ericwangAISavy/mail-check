@@ -24,7 +24,7 @@ from ..realtime.runtime import Runtime, AccountDisabled, WorkDeferred
 from ..realtime.graph import GraphSubscriptions
 from ..sources.base import collection_scope
 from ..workspaces import WorkspaceContext, bind_workspace, bind_commit_guard, copy_context
-from .broker import RabbitBroker, PendingCapacityError, touch_pending
+from .broker import RabbitBroker, PendingCapacityError, touch_pending, superseded
 from .state import JobState, OperationLock, RuntimeStateUnavailable, account_lease, atomic_json, runtime_root
 
 log = logging.getLogger(__name__)
@@ -182,12 +182,18 @@ class WorkspaceOperations(Runtime):
                 mailbox = mail_checkpoints.mailbox_key(account)
                 checkpoint = runtime_root(self.context)/f'mail-{account_id}.json'
                 since = mail_collection_since(checkpoint, mailbox, started, cfg.check.lookback_days)
+                # A first import brings in old mail; its age says nothing about delay.
+                caught_up = started-since < timedelta(hours=1)
                 # Preserve catch-up lower bound across provider outages/crashes.
                 atomic_json(checkpoint, {'mailbox':mailbox,'pending':since.isoformat()})
                 with collection_scope(lambda _: check()):
                     messages = pipeline.fetch_account(account, since, cfg)
+                arrived = []
                 for message in messages:
                     check()
+                    if caught_up and message.date_utc and not conn.execute(
+                            'SELECT 1 FROM messages WHERE account_id=? AND message_id=?',(message.account_id,message.message_id)).fetchone():
+                        arrived.append(message.date_utc.replace(tzinfo=message.date_utc.tzinfo or timezone.utc))
                     pk = db.upsert_message(conn,message)
                     read_marking.enqueue(conn, account, message.uid, is_read=message.is_read)
                     if db.get_cached(conn,pk,None) is not None:
@@ -201,6 +207,12 @@ class WorkspaceOperations(Runtime):
                 check()
                 conn.commit()
                 atomic_json(checkpoint, {'mailbox':mailbox,'checked':started.isoformat()})
+                if arrived:
+                    from .telemetry import record_arrivals
+                    saved = datetime.now(timezone.utc)
+                    delays = [(saved-at).total_seconds() for at in arrived]
+                    # Sender clocks can be wrong; ignore the future and anything over an hour.
+                    record_arrivals(self.context.control_root/'shared-runtime',self.workspace_id,[d for d in delays if 0 <= d <= 3600])
                 read_errors = read_marking.drain(conn, account, pipeline.build_source(account, cfg) if account.provider == "outlook" else None, check)
                 for warning in read_errors:
                     # The same pending reconnect repeats on every run; say it once, keep the rest at debug.
@@ -422,6 +434,9 @@ def _execute_job(reader, legacy_paths, fields, *, handler=None):
 
 #: With Microsoft change notifications active, polling is only a safety net.
 CALENDAR_FALLBACK_SECONDS = 15 * 60
+#: Every workspace gets a full pass (what is due, what is pending) this often. In
+#: between, each one-second tick only looks for changes to announce to open pages.
+FULL_PASS_SECONDS = 5
 
 
 def _calendar_notifications_live(root, wid, account_id):
@@ -439,6 +454,7 @@ class Coordinator:
         self.stop = threading.Event()
         self.due = {}
         self.cursor = {}
+        self.databases = {}  # workspace -> (root, database path) from its last full pass
         from .health_evidence import WorkerProgress
         self.health = WorkerProgress(poll_timeout=180)
         self.subscription_health = WorkerProgress(poll_timeout=180)
@@ -509,6 +525,54 @@ class Coordinator:
                 log.warning('Workspace subscription discovery unavailable; retrying. error=%s raised_at=%s',type(exc).__name__,_raised_at(exc))
             self.stop.wait(60)
 
+    def _announce(self, broker, workspaces):
+        """Publish waiting change hints. Returns the workspaces that need a full pass instead.
+
+        A quiet workspace costs one small read. Its database is closed again each
+        time: a file held open could not be replaced by a restore on Windows.
+        """
+        from contextlib import closing
+        from ..maintenance import MaintenanceLock, lock_path
+        changed,retry = [],[]
+        if not workspaces:
+            return retry
+        def failed(workspace, exc):
+            self.health.failed(exc)
+            retry.append(workspace)
+            log.warning('Workspace change publication unavailable; retrying. workspace=%s error=%s raised_at=%s',workspace['id'],type(exc).__name__,_raised_at(exc))
+        try:
+            with MaintenanceLock(lock_path(self.legacy_paths[0])):
+                for workspace in workspaces:
+                    try:
+                        with closing(sqlite3.connect(self.databases[workspace['id']][1],timeout=1)) as conn:
+                            if conn.execute('SELECT 1 FROM realtime_outbox LIMIT 1').fetchone():
+                                changed.append(workspace)
+                    except (OSError,sqlite3.Error) as exc:
+                        failed(workspace,exc)
+        except Exception as exc:  # maintenance is running: the full pass reports it per workspace
+            self.health.failed(exc)
+            return list(workspaces)
+        for workspace in changed:
+            broker.process_events()
+            try:
+                with bind_workspace(WorkspaceContext.from_record(workspace,self.legacy_paths,self.reader.root)):
+                    with db.session() as conn:
+                        publish_outbox(conn,broker,workspace['id'])
+            except Exception as exc:
+                failed(workspace,exc)
+        return retry
+
+    def _quiet(self, workspace, now):
+        """True while a workspace only needs its change hints checked."""
+        from .live_inbox import SharedLiveInbox
+        wid = workspace['id']
+        known = self.databases.get(wid)
+        if not known or known[0]!=workspace['root'] or now>=self.due.get((wid,0,'full-pass'),0) or not known[1].is_file():
+            return False
+        # Someone opening the live inbox should not wait for the next full pass.
+        return now<self.due.get((wid,0,'live-inbox'),0) or not SharedLiveInbox(
+            self.reader.root/'shared-runtime'/wid/'live-inbox.json').due()
+
     def tick(self, broker):
         from ..link_history import expire_links
         from ..native_sourcing import LINK_CLEANUP_INTERVAL
@@ -522,16 +586,26 @@ class Coordinator:
             broker.abandon_unique(fields,self.reader.root/'shared-runtime')
             finish_manual(fields,self.reader.root/'shared-runtime')
             broker.ack(tag)
-        for workspace in self.reader.enabled_workspaces():
+        now = time.monotonic()
+        workspaces = list(self.reader.enabled_workspaces())
+        live.update(workspace['id'] for workspace in workspaces)
+        quiet = [workspace for workspace in workspaces if self._quiet(workspace,now)]
+        retry = self._announce(broker,quiet)
+        for index,workspace in enumerate(workspaces):
             if self.stop.is_set():
                 return
+            if workspace in quiet and workspace not in retry:
+                continue
             broker.process_events()
             wid = workspace['id']
-            live.add(wid)
+            # The first round is spread out so full passes do not all land on one tick.
+            full = (wid,0,'full-pass')
+            self.due[full] = now+(FULL_PASS_SECONDS if full in self.due else 1+index%FULL_PASS_SECONDS)-.5
             context = WorkspaceContext.from_record(workspace,self.legacy_paths,self.reader.root)
             with bind_workspace(context):
                 if not config.db_path().is_file():
                     continue
+                self.databases[wid] = (workspace['root'],config.db_path())
                 try:
                     with db.session() as conn:
                         now = time.monotonic()
@@ -557,7 +631,8 @@ class Coordinator:
                         from .. import realtime_coverage
                         minutes=realtime_coverage.interval_minutes(conn,cfg)
                         if not cfg.watch.auto_check:
-                            schedule.update(next_due=None)
+                            if schedule['next_due'] is not None:
+                                schedule.update(next_due=None)
                         elif schedule['next_due'] is None:
                             schedule.update(next_due=time.time()+minutes*60)
                         elif time.time()>=schedule['next_due']:
@@ -590,137 +665,193 @@ class Coordinator:
                                     interval=30 if kind=='mail' and account.provider!='outlook' else 120
                                     if kind=='calendar' and _calendar_notifications_live(self.reader.root,wid,account.id):
                                         interval=CALENDAR_FALLBACK_SECONDS
-                                    self.due[key]=now+interval
+                                    # Passes are seconds apart, so round to the nearest one, not the next.
+                                    self.due[key]=now+interval-FULL_PASS_SECONDS/2
                 except Exception as exc:
                     self.health.failed(exc)
                     log.warning('Workspace background coordination unavailable; retrying. workspace=%s error=%s raised_at=%s',wid,type(exc).__name__,_raised_at(exc))
         self.due={key:value for key,value in self.due.items() if key[0] in live}
         self.cursor={key:value for key,value in self.cursor.items() if key in live}
+        self.databases={key:value for key,value in self.databases.items() if key in live}
+
+
+COLLECTION_CONCURRENCY_ENV = 'OFFERPATH_COLLECTION_CONCURRENCY'
+
+
+def collection_concurrency(environ=None):
+    """Mailboxes one collection process reads at once (1-16, default 4).
+
+    Collection mostly waits for the provider, so threads add speed without the
+    memory of another process.
+    """
+    raw = (os.environ if environ is None else environ).get(COLLECTION_CONCURRENCY_ENV,'').strip()
+    try:
+        return min(16,max(1,int(raw))) if raw else 4
+    except ValueError:
+        log.warning('%s must be a whole number from 1 to 16; using 4.',COLLECTION_CONCURRENCY_ENV)
+        return 4
+
+
+class Delivery:
+    """One claimed message; ``future`` stays None while it waits for its account."""
+    def __init__(self, kind, tag, fields):
+        self.kind,self.tag,self.fields,self.future = kind,tag,fields,None
+        self.account = (fields['workspace_id'],fields['account_id'])
 
 
 class Consumer:
     def __init__(self, reader, legacy_paths, url, lane):
         self.reader,self.legacy_paths,self.url = reader,legacy_paths,url
         self.kinds = ('mail','calendar') if lane=='collection' else ('classify','manual-check','manual-reclassify','scheduled-check','calendar-analysis','live-inbox')
+        self.concurrency = collection_concurrency() if lane=='collection' else 1
         self.stop = threading.Event()
-        self.inflight = False
+        self.jobs = []
+        self.turn = 0  # which kind to ask for first, so a full queue of one kind cannot starve the others
         from .health_evidence import WorkerProgress
         self.health = WorkerProgress()
+
+    @property
+    def inflight(self):
+        return any(job.future for job in self.jobs)
 
     def run(self):
         from .telemetry import start
         start()
-        with ThreadPoolExecutor(max_workers=1,thread_name_prefix='shared-operation') as executor:
+        with ThreadPoolExecutor(max_workers=self.concurrency,thread_name_prefix='shared-operation') as executor:
             while not self.stop.is_set():
                 broker = RabbitBroker(self.url)
                 try:
-                    while not self.stop.is_set():
-                        found = False
-                        for kind in self.kinds:
-                            if self.stop.is_set():
-                                break
-                            delivery = broker.claim(kind)
-                            self.health.poll()
-                            if delivery is None:
-                                continue
-                            found = self.inflight = True
-                            tag,fields = delivery
-                            self.health.start(fields)
-                            try:
-                                # A claimed delivery proves the job exists; keep
-                                # reconciliation from republishing it as lost.
-                                touch_pending(fields,self.reader.root/'shared-runtime')
-                            except (OSError,ValueError) as exc:
-                                log.warning('Pending job marker could not be refreshed; a duplicate may run later. workspace=%s kind=%s job_id=%s error=%s',
-                                            fields['workspace_id'],kind,fields['id'],type(exc).__name__)
-                            from .telemetry import record
-                            record(self.reader.root/'shared-runtime',fields['workspace_id'],kind,'started',fields['id'])
-                            future = executor.submit(execute_job,self.reader,self.legacy_paths,fields)
-                            # Keep connection heartbeat active during slow providers/models.
-                            disconnected = False
-                            while not future.done():
-                                try:
-                                    broker.process_events(0.1)
-                                    self.health.poll()
-                                except Exception:
-                                    disconnected = True
-                                    break
-                            try:
-                                # Retain operation locks until completion even if
-                                # the old delivery can no longer be settled.
-                                future.result()
-                            except (AccountDisabled,PermissionError):
-                                if not disconnected:
-                                    broker.abandon_unique(fields,self.reader.root/'shared-runtime')
-                                    finish_manual(fields,self.reader.root/'shared-runtime')
-                                    broker.ack(tag)
-                                    record(self.reader.root/'shared-runtime',fields['workspace_id'],kind,'discarded',fields['id'])
-                            except RuntimeStateUnavailable:
-                                log.warning('Shared job status is unavailable: workspace=%s kind=%s; deferring until file access recovers.',fields['workspace_id'],kind)
-                                if not disconnected:
-                                    broker.defer(tag,fields)
-                                record(self.reader.root/'shared-runtime',fields['workspace_id'],kind,'deferred_state',fields['id'])
-                            except (WorkDeferred,PendingCapacityError) as exc:
-                                if not disconnected:
-                                    broker.defer(tag,fields)
-                                if str(exc) == 'Database busy':
-                                    record(self.reader.root/'shared-runtime',fields['workspace_id'],kind,'deferred_busy',fields['id'])
-                            except Exception as exc:
-                                if db.is_busy_error(exc):
-                                    if not disconnected:
-                                        broker.defer(tag,fields)
-                                    record(self.reader.root/'shared-runtime',fields['workspace_id'],kind,'deferred_busy',fields['id'])
-                                elif _needs_reconnect(exc):
-                                    # An expired sign-in fails the same way on every attempt: stop now and
-                                    # leave the reason on the Accounts page instead of retrying five times.
-                                    _note_needs_reconnect(fields['workspace_id'], fields['account_id'], kind)
-                                    if not disconnected:
-                                        broker.abandon_unique(fields,self.reader.root/'shared-runtime')
-                                        finish_manual(fields,self.reader.root/'shared-runtime')
-                                        broker.ack(tag)
-                                        record(self.reader.root/'shared-runtime',fields['workspace_id'],kind,'needs_reconnect',fields['id'])
-                                elif _network_unreachable(exc):
-                                    # No internet/DNS is not this job's fault: keep it queued and do not spend an attempt.
-                                    _note_network_down(kind)
-                                    if not disconnected:
-                                        broker.defer(tag,fields)
-                                        record(self.reader.root/'shared-runtime',fields['workspace_id'],kind,'deferred_offline',fields['id'])
-                                else:
-                                    # The message itself may hold provider responses or credentials, so only
-                                    # the error type and where it was raised are logged.
-                                    log.warning('Shared operation failed: workspace=%s account=%s kind=%s attempt=%s error=%s job_id=%s worker=%s raised_at=%s',
-                                        fields['workspace_id'], fields['account_id'], kind, fields['attempt']+1, type(exc).__name__,fields['id'], os.environ.get('OFFERPATH_WORKER_ID','unknown'),
-                                        _raised_at(exc))
-                                    if not disconnected:
-                                        broker.fail(tag,fields)
-                                        from .health_evidence import failure
-                                        record(self.reader.root/'shared-runtime',fields['workspace_id'],kind,'retry_or_failed',fields['id'],
-                                               evidence={**failure(exc),'source_location':_raised_at(exc),'attempt':fields['attempt']+1})
-                                        if fields['attempt']+1>=5:
-                                            broker.abandon_unique(fields,self.reader.root/'shared-runtime')
-                                            finish_manual(fields,self.reader.root/'shared-runtime')
-                            else:
-                                if not disconnected:
-                                    broker.complete_unique(fields,self.reader.root/'shared-runtime')
-                                    broker.ack(tag)
-                                    record(self.reader.root/'shared-runtime',fields['workspace_id'],kind,'completed',fields['id'])
-                            finally:
-                                self.inflight = False
-                                self.health.finish()
-                            if disconnected:
-                                raise ConnectionError('Broker connection lost')
-                        if not found:
-                            broker.process_events(0.2)
+                    while not self.stop.is_set() or self.inflight:
+                        self._cycle(broker,executor)
                 except Exception as exc:
                     self.health.failed(exc)
                     log.warning('Shared job transport unavailable; reconnecting. worker=%s error=%s raised_at=%s',
                                 os.environ.get('OFFERPATH_WORKER_ID','unknown'), type(exc).__name__, _raised_at(exc))
                 finally:
-                    self.inflight = False
+                    # The old connection can no longer settle these. Keep their
+                    # operation locks until they end; the broker redelivers them.
+                    for job in self.jobs:
+                        if job.future:
+                            self._settle(broker,job,disconnected=True)
+                    self.jobs.clear()
                     self.health.finish()
                     with suppress(Exception):
                         broker.close()
                 self.stop.wait(1)
+
+    def _cycle(self, broker, executor):
+        claimed = False
+        if not self.stop.is_set():
+            for turn in range(self.turn,self.turn+len(self.kinds)):
+                kind = self.kinds[turn%len(self.kinds)]
+                if self.stop.is_set() or len(self.jobs) >= self.concurrency:
+                    break
+                delivery = broker.claim(kind)
+                self.health.poll()
+                if delivery is None:
+                    continue
+                claimed = True
+                self.turn = (turn+1)%len(self.kinds)
+                job = Delivery(kind,*delivery)
+                self.jobs.append(job)
+                self._start(broker,executor,job)
+        # Keep the connection heartbeat active during slow providers/models.
+        if not claimed or len(self.jobs) >= self.concurrency:
+            broker.process_events(0.1 if self.inflight else 0.2)
+            self.health.poll()
+        for job in [job for job in self.jobs if job.future and job.future.done()]:
+            self.jobs.remove(job)
+            try:
+                self._settle(broker,job)
+            finally:
+                self.health.finish(job.fields['id'])
+            for waiting in [item for item in self.jobs if item.future is None and not self.stop.is_set()]:
+                self._start(broker,executor,waiting)
+
+    def _start(self, broker, executor, job):
+        """Run the job, unless another one for the same account is running here."""
+        if any(other.future and other.account == job.account for other in self.jobs):
+            return
+        root,fields = self.reader.root/'shared-runtime',job.fields
+        try:
+            if superseded(fields,root):
+                self.jobs.remove(job)
+                broker.ack(job.tag)
+                return
+            # A claimed delivery proves the job exists; keep
+            # reconciliation from republishing it as lost.
+            touch_pending(fields,root)
+        except (OSError,ValueError) as exc:
+            log.warning('Pending job marker could not be refreshed; a duplicate may run later. workspace=%s kind=%s job_id=%s error=%s',
+                        fields['workspace_id'],job.kind,fields['id'],type(exc).__name__)
+        self.health.start(fields)
+        from .telemetry import record
+        record(root,fields['workspace_id'],job.kind,'started',fields['id'])
+        job.future = executor.submit(execute_job,self.reader,self.legacy_paths,fields)
+
+    def _settle(self, broker, job, disconnected=False):
+        """Wait for the job and tell the broker how it ended."""
+        from .telemetry import record
+        tag,fields,kind = job.tag,job.fields,job.kind
+        try:
+            # Retain operation locks until completion even if
+            # the old delivery can no longer be settled.
+            job.future.result()
+        except (AccountDisabled,PermissionError):
+            if not disconnected:
+                broker.abandon_unique(fields,self.reader.root/'shared-runtime')
+                finish_manual(fields,self.reader.root/'shared-runtime')
+                broker.ack(tag)
+                record(self.reader.root/'shared-runtime',fields['workspace_id'],kind,'discarded',fields['id'])
+        except RuntimeStateUnavailable:
+            log.warning('Shared job status is unavailable: workspace=%s kind=%s; deferring until file access recovers.',fields['workspace_id'],kind)
+            if not disconnected:
+                broker.defer(tag,fields)
+            record(self.reader.root/'shared-runtime',fields['workspace_id'],kind,'deferred_state',fields['id'])
+        except (WorkDeferred,PendingCapacityError) as exc:
+            if not disconnected:
+                broker.defer(tag,fields)
+            if str(exc) == 'Database busy':
+                record(self.reader.root/'shared-runtime',fields['workspace_id'],kind,'deferred_busy',fields['id'])
+        except Exception as exc:
+            if db.is_busy_error(exc):
+                if not disconnected:
+                    broker.defer(tag,fields)
+                record(self.reader.root/'shared-runtime',fields['workspace_id'],kind,'deferred_busy',fields['id'])
+            elif _needs_reconnect(exc):
+                # An expired sign-in fails the same way on every attempt: stop now and
+                # leave the reason on the Accounts page instead of retrying five times.
+                _note_needs_reconnect(fields['workspace_id'], fields['account_id'], kind)
+                if not disconnected:
+                    broker.abandon_unique(fields,self.reader.root/'shared-runtime')
+                    finish_manual(fields,self.reader.root/'shared-runtime')
+                    broker.ack(tag)
+                    record(self.reader.root/'shared-runtime',fields['workspace_id'],kind,'needs_reconnect',fields['id'])
+            elif _network_unreachable(exc):
+                # No internet/DNS is not this job's fault: keep it queued and do not spend an attempt.
+                _note_network_down(kind)
+                if not disconnected:
+                    broker.defer(tag,fields)
+                    record(self.reader.root/'shared-runtime',fields['workspace_id'],kind,'deferred_offline',fields['id'])
+            else:
+                # The message itself may hold provider responses or credentials, so only
+                # the error type and where it was raised are logged.
+                log.warning('Shared operation failed: workspace=%s account=%s kind=%s attempt=%s error=%s job_id=%s worker=%s raised_at=%s',
+                    fields['workspace_id'], fields['account_id'], kind, fields['attempt']+1, type(exc).__name__,fields['id'], os.environ.get('OFFERPATH_WORKER_ID','unknown'),
+                    _raised_at(exc))
+                if not disconnected:
+                    broker.fail(tag,fields)
+                    from .health_evidence import failure
+                    record(self.reader.root/'shared-runtime',fields['workspace_id'],kind,'retry_or_failed',fields['id'],
+                           evidence={**failure(exc),'source_location':_raised_at(exc),'attempt':fields['attempt']+1})
+                    if fields['attempt']+1>=5:
+                        broker.abandon_unique(fields,self.reader.root/'shared-runtime')
+                        finish_manual(fields,self.reader.root/'shared-runtime')
+        else:
+            if not disconnected:
+                broker.complete_unique(fields,self.reader.root/'shared-runtime')
+                broker.ack(tag)
+                record(self.reader.root/'shared-runtime',fields['workspace_id'],kind,'completed',fields['id'])
 
 
 def job_readiness(threads,consumer,coordinator,hang_seconds):

@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from mailcheck.shared.events import GatewaySubscriber, event_frames
+from mailcheck.shared.events import GatewaySubscriber, MAX_STREAMS_PER_WORKSPACE, event_frames
 
 
 def test_fanout_is_workspace_scoped_and_overflow_resyncs():
@@ -23,10 +23,10 @@ def test_fanout_is_workspace_scoped_and_overflow_resyncs():
 
 def test_connections_are_bounded_and_reconnect_resyncs():
     subscriber = GatewaySubscriber('amqp://unused')
-    queues = [subscriber.subscribe('a') for _ in range(8)]
+    queues = [subscriber.subscribe('a') for _ in range(MAX_STREAMS_PER_WORKSPACE)]
     try:
         subscriber.subscribe('a')
-        assert False, 'ninth connection accepted'
+        assert False, 'connection over the limit accepted'
     except ValueError:
         pass
     subscriber.resync()
@@ -98,7 +98,7 @@ def test_event_route_rejects_wrong_workspace_and_bounded_connections(tmp_path, m
         request.state.identity = {'workspace_id': 'a', 'bidder_id': 3}
         return await call_next(request)
     subscriber = GatewaySubscriber('amqp://unused')
-    for _ in range(8):
+    for _ in range(MAX_STREAMS_PER_WORKSPACE):
         subscriber.subscribe('a')
     events.install(app, SimpleNamespace(root=tmp_path), lambda token: None, 'session',
                    amqp_url='amqp://unused', subscriber=subscriber)

@@ -24,7 +24,7 @@ _last_writer_activity=0.0
 _publication_errors={}
 _dropped_events=0
 _last_drop=0.0
-KINDS={'mail','calendar','classify','manual-check','manual-reclassify','scheduled-check','calendar-analysis','live-inbox','events'}
+KINDS={'mail','calendar','classify','manual-check','manual-reclassify','scheduled-check','calendar-analysis','live-inbox','events','arrival'}
 ACTIONS={'queued','started','completed','retry_or_failed','published','discarded','deferred_busy','deferred_offline','deferred_state'}
 TERMINAL={'completed','retry_or_failed','discarded'}
 EVENT_LIMIT=1000
@@ -71,8 +71,21 @@ def record(root,workspace,kind,action,job_id, *, evidence=None):
     start()
 
 
+def record_arrivals(root,workspace,delays):
+    """Seconds from when new mail was sent until it was saved. Counted only, never logged per message."""
+    for seconds in delays:
+        try:
+            _queue.put_nowait((root,dict(at=time.time(),workspace=workspace,component='arrival',action='completed',job_id='',seconds=seconds)))
+        except queue.Full:
+            return
+    if delays:
+        start()
+
+
 def _duration(event):
     """Seconds since this process saw the job start, for terminal events."""
+    if event['component']=='arrival':
+        return event['seconds']
     key=(event['workspace'],event['component'],event['job_id'])
     if event['action']=='started':
         if len(_started)>=_STARTED_LIMIT:
@@ -208,6 +221,8 @@ def _write(batch,flush=True):
     for root,items in by_root.items():
         workspaces={}
         for event,_seconds in items:
+            if event['component']=='arrival':
+                continue
             workspaces.setdefault(event['workspace'],[]).append(event)
         for workspace,events in workspaces.items():
             try:

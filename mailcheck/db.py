@@ -15,7 +15,7 @@ from . import config, mail_search
 from .models import Classification, NormalizedMessage
 
 # Version 39 was used by a later-reverted release; do not reuse it.
-SCHEMA_VERSION = 77
+SCHEMA_VERSION = 78
 SHARED_SCHEMA_MIN_VERSION = 50
 
 #: ``INSERT ... RETURNING`` needs SQLite 3.35 (2021). Python 3.11 bundles far
@@ -590,6 +590,15 @@ _UPSERT_MESSAGE = """
             body_text = excluded.body_text,
             snippet = excluded.snippet,
             provider_url = COALESCE(excluded.provider_url, messages.provider_url)
+        WHERE messages.uid IS NOT excluded.uid
+           OR messages.calendar_data IS NOT excluded.calendar_data
+           OR messages.thread_id IS NOT COALESCE(excluded.thread_id, messages.thread_id)
+           OR messages.references_json IS NOT CASE WHEN excluded.references_json='[]' THEN messages.references_json ELSE excluded.references_json END
+           OR messages.interview_text IS NOT excluded.interview_text
+           OR messages.original_html IS NOT COALESCE(excluded.original_html, messages.original_html)
+           OR messages.body_text IS NOT excluded.body_text
+           OR messages.snippet IS NOT excluded.snippet
+           OR messages.provider_url IS NOT COALESCE(excluded.provider_url, messages.provider_url)
 """
 
 
@@ -619,11 +628,12 @@ def upsert_message(conn: sqlite3.Connection, msg: NormalizedMessage) -> int:
         msg.original_html,
     )
     if _HAS_RETURNING:
-        # DO UPDATE always fires on conflict, so a row comes back either way.
+        # No row comes back when an already saved message is unchanged.
         row = conn.execute(_UPSERT_MESSAGE + " RETURNING id", params).fetchone()
-        return int(row["id"])
-
-    conn.execute(_UPSERT_MESSAGE, params)
+        if row is not None:
+            return int(row["id"])
+    else:
+        conn.execute(_UPSERT_MESSAGE, params)
     row = conn.execute(
         "SELECT id FROM messages WHERE account_id = ? AND message_id = ?",
         (msg.account_id, msg.message_id),

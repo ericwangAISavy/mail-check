@@ -171,3 +171,92 @@ def test_consumer_refreshes_marker_when_it_claims_a_job(tmp_path,monkeypatch):
     consumer.run()
     assert seen[-1]==7
     assert seen[0]>old+STALE_MARKER_SECONDS
+
+
+def _collection(tmp_path, monkeypatch, jobs, execute):
+    """Run a collection consumer over (kind, workspace, account) jobs until all are acknowledged."""
+    from types import SimpleNamespace
+    from mailcheck.shared import runtime
+    consumer=Consumer(SimpleNamespace(root=tmp_path),(),'amqp://test','collection')
+    waiting=[(tag,dict(version=1,id=str(uuid.uuid4()),workspace_id=workspace,account_id=account,kind=kind,
+              reason='reconcile',attempt=0,payload={},dispatch_id=None)) for tag,(kind,workspace,account) in enumerate(jobs)]
+    acked=[]
+    class Broker:
+        def claim(self,kind):
+            for item in waiting:
+                if item[1]['kind']==kind:
+                    waiting.remove(item);return item
+        def process_events(self,limit=0):time.sleep(.001)
+        def complete_unique(self,body,root):pass
+        def ack(self,tag):
+            acked.append(tag)
+            if len(acked)==len(jobs):consumer.stop.set()
+        def close(self):pass
+    monkeypatch.setattr(runtime,'RabbitBroker',lambda *args:Broker())
+    monkeypatch.setattr(runtime,'execute_job',lambda reader,paths,fields:execute(fields))
+    consumer.run()
+    return acked
+
+
+def test_collection_reads_several_mailboxes_at_once(tmp_path,monkeypatch):
+    import threading
+    together=threading.Barrier(4,timeout=10)  # passes only if four run at the same time
+    acked=_collection(tmp_path,monkeypatch,[('mail','legacy',account) for account in range(1,5)],lambda fields:together.wait())
+    assert sorted(acked)==[0,1,2,3]
+
+
+def test_mail_and_calendar_of_one_account_never_run_together(tmp_path,monkeypatch):
+    running,overlaps,order=set(),[],[]
+    def execute(fields):
+        account=(fields['workspace_id'],fields['account_id'])
+        if account in running:overlaps.append(account)
+        running.add(account);time.sleep(.03);running.discard(account);order.append(fields['kind'])
+    acked=_collection(tmp_path,monkeypatch,[('mail','legacy',1),('calendar','legacy',1),('mail','a'*32,1)],execute)
+    assert sorted(acked)==[0,1,2] and not overlaps and len(order)==3
+
+
+def test_one_failing_mailbox_does_not_disturb_the_others(tmp_path,monkeypatch):
+    from types import SimpleNamespace
+    from mailcheck.shared import runtime
+    consumer=Consumer(SimpleNamespace(root=tmp_path),(),'amqp://test','collection')
+    waiting=[(tag,dict(version=1,id=str(uuid.uuid4()),workspace_id='legacy',account_id=tag,kind='mail',
+              reason='reconcile',attempt=0,payload={},dispatch_id=None)) for tag in (1,2,3)]
+    ended=[]
+    def end(name):
+        def call(tag,*_):
+            ended.append((name,tag))
+            if len(ended)==3:consumer.stop.set()
+        return call
+    broker=SimpleNamespace(claim=lambda kind:waiting.pop() if kind=='mail' and waiting else None,
+        process_events=lambda limit=0:time.sleep(.001),complete_unique=lambda *a:None,ack=end('ack'),fail=end('fail'),close=lambda:None)
+    monkeypatch.setattr(runtime,'RabbitBroker',lambda *args:broker)
+    def execute(reader,paths,fields):
+        if fields['account_id']==2:raise RuntimeError('provider error')
+    monkeypatch.setattr(runtime,'execute_job',execute)
+    consumer.run()
+    assert sorted(ended)==[('ack',1),('ack',3),('fail',2)]
+
+
+def test_lost_connection_waits_for_running_work_without_settling_it(tmp_path,monkeypatch):
+    from types import SimpleNamespace
+    from mailcheck.shared import runtime
+    consumer=Consumer(SimpleNamespace(root=tmp_path),(),'amqp://test','collection')
+    fields=dict(version=1,id=str(uuid.uuid4()),workspace_id='legacy',account_id=1,kind='mail',
+                reason='reconcile',attempt=0,payload={},dispatch_id=None)
+    events=[];claims=[(1,fields)]
+    def lost(limit=0):raise ConnectionError('broker disconnected')
+    def finish(*args):time.sleep(.05);events.append('work finished')
+    def close():events.append('close');consumer.stop.set()
+    broker=SimpleNamespace(claim=lambda kind:claims.pop() if claims else None,process_events=lost,close=close,
+        ack=lambda tag:events.append('ack'),complete_unique=lambda *a:events.append('complete'))
+    monkeypatch.setattr(runtime,'RabbitBroker',lambda *args:broker)
+    monkeypatch.setattr(runtime,'execute_job',finish)
+    consumer.run()
+    assert events==['work finished','close'] and not consumer.inflight
+
+
+def test_collection_concurrency_setting_is_bounded():
+    from mailcheck.shared.runtime import COLLECTION_CONCURRENCY_ENV as KEY, collection_concurrency
+    from types import SimpleNamespace
+    assert [collection_concurrency({KEY:value}) for value in ('','1','8','0','99','many')]==[4,1,8,1,16,4]
+    assert Consumer(SimpleNamespace(root=None),(),'','model').concurrency==1

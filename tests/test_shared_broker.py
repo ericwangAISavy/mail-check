@@ -315,15 +315,17 @@ def test_unique_coalesces_then_publishes_one_followup(broker, tmp_path):
     b, ch = broker
     first = b.enqueue_unique('mail', 1, coordination_root=tmp_path)
     fields = json.loads(ch.messages[-1]['body'])
+    # The second notice sends one urgent copy of the same job; a third sends nothing.
     assert b.enqueue_unique('mail', 1, coordination_root=tmp_path) == first
-    assert len(ch.messages) == 1
+    assert b.enqueue_unique('mail', 1, coordination_root=tmp_path) == first
+    assert [json.loads(m['body'])['id'] for m in ch.messages] == [first, first]
     b.complete_unique(fields, tmp_path)
-    assert len(ch.messages) == 2
+    assert len(ch.messages) == 3
     followup = json.loads(ch.messages[-1]['body'])
     assert followup['id'] != first
     b.complete_unique(fields, tmp_path)  # stale delivery cannot delete new marker
     assert b.enqueue_unique('mail', 1, coordination_root=tmp_path) == followup['id']
-    assert len(ch.messages) == 2
+    assert len(ch.messages) == 4  # an urgent copy of the follow-up
 
 
 def test_periodic_reconcile_does_not_keep_capacity_permanently_occupied(broker,tmp_path):
@@ -421,7 +423,7 @@ def test_unique_workspace_capacity_defers_new_accounts_only(broker, tmp_path):
     assert len(ch.messages) == 16
     b.enqueue_unique('mail', 1, coordination_root=tmp_path)
     b.enqueue_unique('mail', 17, workspace_id='a' * 32, coordination_root=tmp_path)
-    assert len(ch.messages) == 17
+    assert len({json.loads(m['body'])['id'] for m in ch.messages}) == 17
 
 
 @pytest.mark.parametrize('first,second',[('mail','classify'),('classify','mail')])
@@ -564,3 +566,31 @@ def test_topology_is_declared_once_per_process_and_redeclared_after_failure(monk
         enqueue()
     enqueue()
     assert declares(channels[3]) > 100
+
+
+def test_new_item_notice_overtakes_a_queued_routine_check(broker, tmp_path):
+    from mailcheck.shared.broker import URGENT_PRIORITY, superseded
+    b, ch = broker
+    urgent = lambda message: getattr(message['properties'], 'priority', None)
+    job = b.enqueue_unique('mail', 1, 'reconcile', coordination_root=tmp_path, dirty_existing=False)
+    assert urgent(ch.messages[-1]) is None
+    b.enqueue_unique('mail', 1, 'reconcile', coordination_root=tmp_path, dirty_existing=False)
+    assert len(ch.messages) == 1
+    assert b.enqueue_unique('mail', 1, 'notification', coordination_root=tmp_path) == job
+    copy = json.loads(ch.messages[-1]['body'])
+    assert copy['id'] == job and urgent(ch.messages[-1]) == URGENT_PRIORITY
+    assert not superseded(copy, tmp_path)
+    # The first copy to run publishes the follow-up; the other one is then dropped.
+    b.complete_unique(copy, tmp_path)
+    followup = json.loads(ch.messages[-1]['body'])
+    assert followup['reason'] == 'notification' and urgent(ch.messages[-1]) == URGENT_PRIORITY
+    assert superseded(copy, tmp_path) and not superseded(followup, tmp_path)
+    b.complete_unique(followup, tmp_path)
+    assert not superseded(followup, tmp_path)  # no marker is not proof
+
+
+def test_classification_is_never_urgent(broker, tmp_path):
+    b, ch = broker
+    for _ in range(2):
+        b.enqueue_unique('classify', 1, coordination_root=tmp_path)
+    assert len(ch.messages) == 1 and not hasattr(ch.messages[0]['properties'], 'priority')

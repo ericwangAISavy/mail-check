@@ -80,6 +80,16 @@ class IncrementalCalendarTests(unittest.TestCase):
         writes = [s for s in statements if s.lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE"))]
         self.assertTrue(all("pipeline_sync_state" in s for s in writes), writes)
 
+    def test_reading_the_same_calendar_again_does_not_reload_open_pages(self):
+        from mailcheck.realtime import storage
+        self.events = {name: event(name) for name in ("one", "two")}
+        storage.set_publishing(self.conn, True)
+        self.run_sync(incremental=False)
+        self.assertTrue(storage.pending_outbox(self.conn))
+        self.conn.execute("DELETE FROM realtime_outbox"); self.conn.commit()
+        self.assertFalse(self.run_sync(incremental=False)["errors"])   # a full read rewrites every row
+        self.assertEqual([row["topic"] for row in storage.pending_outbox(self.conn)], [])
+
     def test_changed_new_and_deleted_events_are_applied_from_the_change_list(self):
         self.events = {name: event(name) for name in ("one", "two")}
         self.run_sync()

@@ -19,6 +19,9 @@ DEAD_NOTICES_QUEUE = 'offerpath.shared.dead-notices'
 MAX_PENDING_PER_LANE = 16
 MAX_PENDING_PER_WORKSPACE = 2 * MAX_PENDING_PER_LANE
 COLLECTION_KINDS = frozenset({'mail','calendar'})
+#: Quorum queues (RabbitMQ 4.0+) deliver priorities above 4 ahead of normal work.
+#: Only new-item notices use it; brokers without support simply ignore it.
+URGENT_PRIORITY = 9
 MANUAL_KINDS = frozenset({'manual-check', 'manual-reclassify'})
 #: A confirmed marker not refreshed by a claim for this long is presumed lost
 #: (vhost reset, purge) and its job is published again under the same identity.
@@ -191,6 +194,28 @@ def _forget_topology_on_failure(url):
         raise
 
 
+def superseded(fields, coordination_root):
+    """True when this delivery is an extra copy of a job that another copy finished.
+
+    Only a readable marker naming a different job proves that; a missing or busy
+    marker is not proof, and running once more is harmless.
+    """
+    from .state import OperationLock
+    if fields['kind'] not in COLLECTION_KINDS:
+        return False
+    path = _pending_path(fields['kind'], fields['account_id'], fields['workspace_id'], coordination_root)
+    if not path.exists():
+        return False
+    lock = OperationLock(path.with_suffix('.lock'))
+    if not lock.acquire(True, 2.0):
+        return False
+    try:
+        marker = _read_marker(path)
+        return marker is not None and marker['id'] != fields['id']
+    finally:
+        lock.release()
+
+
 class RabbitBroker:
     def __init__(self, url=None, workspace_id=None):
         self.url = url or os.environ.get('AMQP_URL')
@@ -231,11 +256,12 @@ class RabbitBroker:
 
     def _publish(self, exchange, routing_key, body):
         channel = self._connect()
+        urgent = {'priority': URGENT_PRIORITY} if body.get('reason') == 'notification' and body.get('kind') in COLLECTION_KINDS else {}
         with _forget_topology_on_failure(self.url):
             result = channel.basic_publish(exchange=exchange, routing_key=routing_key,
                 body=json.dumps(body, separators=(',', ':'), allow_nan=False).encode(), mandatory=True,
                 properties=self._pika.BasicProperties(content_type='application/json', delivery_mode=2,
-                                                       message_id=str(body.get('id', body.get('event_id', '')))))
+                                                       message_id=str(body.get('id', body.get('event_id', ''))), **urgent))
         if result is False:
             raise RuntimeError('broker did not confirm publication')
 
@@ -263,6 +289,7 @@ class RabbitBroker:
             account_id=account_id, kind=kind, reason=reason, attempt=0, payload={}, dispatch_id=None))
         key_lock = OperationLock(path.with_suffix('.lock'))
         capacity_lock = OperationLock(path.parent.parent / 'pending-capacity.lock')
+        promote = False
         with ExitStack() as locks:
             while True:
                 with capacity_lock:
@@ -283,6 +310,9 @@ class RabbitBroker:
                             # again; completion of either copy settles the key.
                             marker.update(confirmed=False, timestamp=time.time())
                         elif dirty_existing and not marker['dirty']:
+                            # A routine check may be waiting behind many others:
+                            # send an urgent copy. The later copy is dropped.
+                            promote = marker['confirmed'] and reason == 'notification' and kind in COLLECTION_KINDS
                             marker['dirty'] = True
                             atomic_json(path, marker)
                         break
@@ -290,6 +320,8 @@ class RabbitBroker:
                 with key_lock:
                     pass
             if marker['confirmed']:
+                if promote:
+                    self.enqueue(kind, account_id, reason, workspace_id=workspace, job_id=marker['id'])
                 return marker['id']
             self.enqueue(kind, account_id, reason, workspace_id=workspace, job_id=marker['id'])
             marker['confirmed'] = True
@@ -312,7 +344,9 @@ class RabbitBroker:
                 # A lost confirm must retry the same follow-up identity, even if
                 # the original is redelivered before we can replace its marker.
                 next_id = str(uuid.uuid5(uuid.UUID(fields['id']), 'follow-up'))
-                self.enqueue(fields['kind'], fields['account_id'], fields['reason'],
+                # Something new arrived while this ran, so the follow-up is urgent.
+                reason = 'notification' if fields['kind'] in COLLECTION_KINDS else fields['reason']
+                self.enqueue(fields['kind'], fields['account_id'], reason,
                              workspace_id=fields['workspace_id'], job_id=next_id)
                 atomic_json(path, dict(id=next_id, dirty=False, confirmed=True, timestamp=time.time()))
                 self._record_queued(coordination_root, fields['workspace_id'], fields['kind'], next_id)

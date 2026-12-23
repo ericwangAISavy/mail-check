@@ -99,6 +99,31 @@ def test_unreadable_log_returns_actionable_error(tmp_path):
     assert error.value.status_code == 503
 
 
+def test_foreground_replaces_a_running_monitor_and_serves_in_this_window(tmp_path):
+    from mailcheck.web import local_monitor, server
+    responses = [Mock(status=200, read=Mock(return_value=json.dumps(
+        {'service': 'offerpath-local-monitor', 'version': local_monitor.__version__}).encode())), Mock(status=503)]
+    client = Mock(getresponse=Mock(side_effect=responses))
+    with patch.object(local_monitor.sys, 'argv', ['monitor', '--restart', '--foreground']), patch.object(
+        local_monitor, 'HTTPConnection', return_value=client
+    ), patch.object(local_monitor, 'stop_existing_monitor') as stop, patch.object(
+        local_monitor.config, 'control_dir', return_value=tmp_path
+    ), patch.object(local_monitor.subprocess, 'Popen') as spawn, patch.object(server, 'run') as serve:
+        assert local_monitor.main() is None
+    stop.assert_called_once_with(52401)
+    spawn.assert_not_called()
+    assert serve.call_args.kwargs['port'] == 52401
+
+
+def test_starting_offerpath_does_not_start_monitoring():
+    from mailcheck.web import supervisor
+    with patch.object(supervisor.sys, 'argv', ['supervisor', '--prompt-broker', '--help']), patch.object(
+        supervisor, 'prepare_broker', return_value=True
+    ), patch.object(supervisor.subprocess, 'run') as run, patch.object(supervisor.subprocess, 'call', return_value=0):
+        assert supervisor.main() == 0
+    run.assert_not_called()
+
+
 def test_launcher_does_not_spawn_when_old_monitor_never_stops(tmp_path):
     from mailcheck.web import local_monitor
     client = Mock()

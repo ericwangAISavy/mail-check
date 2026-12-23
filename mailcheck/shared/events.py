@@ -17,6 +17,12 @@ from ..realtime.storage import Registry
 from ..web.realtime_routes import EventResponse
 
 
+#: One open page is one stream; admins and bidders of a workspace share this allowance.
+MAX_STREAMS_PER_WORKSPACE = 32
+#: A quiet stream rechecks its session this often. Every hint is checked before it is sent.
+IDLE_SESSION_SECONDS = 5
+
+
 class ReadOnlyRegistry(Registry):
     """Use existing registry validation without initialization or migrations."""
     def __init__(self, path):
@@ -42,7 +48,7 @@ class GatewaySubscriber:
         self._loop = None
 
     def subscribe(self, workspace):
-        if len(self.listeners[workspace]) >= 8:
+        if len(self.listeners[workspace]) >= MAX_STREAMS_PER_WORKSPACE:
             raise ValueError('Too many live connections')
         queue = asyncio.Queue(maxsize=self.capacity)
         self.listeners[workspace].add(queue)
@@ -130,10 +136,13 @@ def _unauthorized_frame(state):
 async def event_frames(queue, authorized):
     yield 'retry: 3000\nevent: resync\ndata: {}\n\n'
     heartbeat = time.monotonic()
+    checked = None
     while True:
-        if frame := _unauthorized_frame(await authorized()):
-            yield frame
-            return
+        if checked is None or time.monotonic() - checked >= IDLE_SESSION_SECONDS:
+            if frame := _unauthorized_frame(await authorized()):
+                yield frame
+                return
+            checked = time.monotonic()
         try:
             event = await asyncio.wait_for(queue.get(), 1)
         except TimeoutError:

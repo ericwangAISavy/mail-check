@@ -444,3 +444,32 @@ def test_schema_49_database_reopen_installs_coalescing_business_triggers(tmp_pat
         assert len(rows) == 1 and rows[0]['topic'] == 'sourcing' and rows[0]['id'] > 2
     finally:
         conn.close()
+
+
+def test_checks_that_find_nothing_do_not_reload_open_pages(database):
+    from datetime import datetime, timezone
+    from mailcheck.interview_pipeline import note_calendar_sync
+    from mailcheck.models import NormalizedMessage
+    from mailcheck.realtime import storage
+    conn, account_id = database
+    storage.set_publishing(conn, True)
+    def topics():
+        found = {row['topic'] for row in storage.pending_outbox(conn)}
+        conn.execute('DELETE FROM realtime_outbox'); conn.commit()
+        return found
+    message = lambda body: NormalizedMessage(account_id, 'primary', 'm1', '1', 'INBOX', 'a@example.test', 'A', 'Hi',
+                                             datetime(2026, 12, 1, tzinfo=timezone.utc), body)
+    pk = db.upsert_message(conn, message('one')); conn.commit()
+    storage.set_status(conn, account_id, last_sync=1.0)
+    note_calendar_sync(conn, account_id); conn.commit()
+    assert {'messages', 'accounts', 'interviews'} <= topics()      # the first check is news
+    assert db.upsert_message(conn, message('one')) == pk; conn.commit()
+    storage.set_status(conn, account_id, last_sync=2.0)
+    note_calendar_sync(conn, account_id); conn.commit()
+    assert topics() == set()                                       # the same check again is not
+    assert conn.execute('SELECT last_sync FROM realtime_accounts').fetchone()[0] == 2.0
+    assert db.upsert_message(conn, message('two')) == pk; conn.commit()
+    assert topics() == {'messages'}
+    storage.set_status(conn, account_id, error='Sign in again')
+    note_calendar_sync(conn, account_id, ['offline']); conn.commit()
+    assert {'accounts', 'interviews'} <= topics()

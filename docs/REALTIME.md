@@ -134,6 +134,8 @@ jobs to dead-letter streams. Reconciliation schedules fresh catch-up work after 
 Paused/deleted accounts and accounts that opt out are checked again before commits.
 
 SQLite triggers insert topic-only outbox rows in the same transactions as data changes.
+A check that finds nothing new only updates its check time, which does not notify pages;
+they poll that time. System monitoring shows "New mail delay": sent until saved.
 The outbox publishes after commit and retains hints if Redis is unavailable. Repeated changes
 coalesce to the newest pending identity for each topic, including sourcing, payments and
 pipeline changes. Publication acknowledges only captured identities, preserving newer changes.

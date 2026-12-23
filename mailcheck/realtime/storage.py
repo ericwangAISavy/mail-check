@@ -56,14 +56,25 @@ def initialize(conn: sqlite3.Connection) -> None:
         'mail_replies': 'messages', 'mail_outgoing': 'messages',
         'agent_followup_state': 'messages', 'agent_drafts': 'messages',
     }
+    # Every check rewrites these rows, even when it found nothing. Only a change
+    # people can see may reload open pages. The check times listed here count once,
+    # when they are first set; pages poll them otherwise.
+    rewritten = {'realtime_accounts': ('last_sync',), 'pipeline_sync_state': ('last_success', 'last_attempt'),
+                 'interview_sources': (), 'interview_source_details': (), 'interview_calendar_state': ()}
     for table, topic in tables.items():
         for operation in ('INSERT', 'UPDATE', 'DELETE'):
             conn.execute(f'DROP TRIGGER IF EXISTS realtime_{table}_{operation.lower()}')
             # An outer UPSERT's conflict policy can override OR REPLACE inside
             # its trigger, so explicitly remove the prior hint before insertion.
+            changed = ''
+            if operation == 'UPDATE' and table in rewritten:
+                columns = [row[1] for row in conn.execute(f'PRAGMA table_info({table})')]
+                changed = ' AND (' + ' OR '.join(
+                    f'(OLD.{c} IS NULL) IS NOT (NEW.{c} IS NULL)' if c in rewritten[table] else f'OLD.{c} IS NOT NEW.{c}'
+                    for c in columns) + ')'
             conn.execute(f'''CREATE TRIGGER realtime_{table}_{operation.lower()}
                 AFTER {operation} ON {table}
-                WHEN (SELECT enabled FROM realtime_runtime WHERE id=1)=1 BEGIN
+                WHEN (SELECT enabled FROM realtime_runtime WHERE id=1)=1{changed} BEGIN
                 DELETE FROM realtime_outbox WHERE topic='{topic}';
                 INSERT OR REPLACE INTO realtime_outbox(topic) VALUES('{topic}'); END''')
 

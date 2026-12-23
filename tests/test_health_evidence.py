@@ -306,3 +306,16 @@ def test_hung_consumer_or_operation_fails_readiness_only_when_recovery_is_enable
     status, body = job_readiness(alive, consumer, None, 120)
     assert status == 503 and body['reason'] == 'consumer_hung'
     assert job_readiness([SimpleNamespace(is_alive=lambda: False)], consumer, None, None)[0] == 503
+
+
+def test_progress_reports_the_oldest_of_several_running_operations():
+    from mailcheck.shared.health_evidence import WorkerProgress
+    progress=WorkerProgress()
+    for name in ('first','second'):
+        progress.start(dict(id=name,workspace_id='legacy',account_id=1,kind='mail',attempt=0))
+        time.sleep(.02)
+    assert progress.snapshot()['job_id']=='first'
+    progress.finish('first')
+    assert progress.snapshot()['job_id']=='second'
+    progress.finish('second')
+    assert 'job_id' not in progress.snapshot()

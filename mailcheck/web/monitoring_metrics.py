@@ -17,6 +17,7 @@ RANGES = {'1h': (60, 60), '6h': (300, 72), '24h': (900, 96)}
 STAGES = ('mail', 'calendar', 'classify')
 JOB_ACTIONS = ('queued', 'started', 'completed', 'retry_or_failed', 'discarded')
 OTHER = 'other'
+ARRIVAL = 'arrival'  # sent -> saved, per new message; a delay, not a job
 DURATION_BOUNDS = (1, 2, 5, 10, 30, 60, 120, 300, 600)
 METRICS_FILE_LIMIT = 4 * 1024 * 1024
 QUEUE_SAMPLE_SECONDS = 60
@@ -57,7 +58,7 @@ def read_job_minutes(path: Path, since_minute: int) -> dict[int, dict]:
         for kind, row in kinds.items():
             if not isinstance(kind, str) or not isinstance(row, dict) or kind == 'events':
                 continue
-            stage = kind if kind in STAGES else OTHER
+            stage = kind if kind in (*STAGES, ARRIVAL) else OTHER
             target = clean.setdefault(stage, dict.fromkeys(JOB_ACTIONS, 0) | {'duration': [0] * (len(DURATION_BOUNDS) + 1)})
             for action in JOB_ACTIONS:
                 value = row.get(action, 0)
@@ -127,11 +128,15 @@ def build_series(range_key, traffic_rows, job_rows, queue_rows, now=None, jobs_t
     jobs = {stage: {action: [0] * count for action in JOB_ACTIONS} for stage in stages}
     durations = {stage: [[0] * (len(DURATION_BOUNDS) + 1) for _ in range(count)] for stage in stages}
     stage_duration = {stage: [0] * (len(DURATION_BOUNDS) + 1) for stage in stages}
+    arrival = [0] * (len(DURATION_BOUNDS) + 1)
     for minute, kinds in job_rows.items():
         index = bucket(minute)
         if index is None:
             continue
         for stage, row in kinds.items():
+            if stage == ARRIVAL:
+                arrival = [a + b for a, b in zip(arrival, row['duration'])]
+                continue
             for action in JOB_ACTIONS:
                 jobs[stage][action][index] += row[action]
             durations[stage][index] = [a + b for a, b in zip(durations[stage][index], row['duration'])]
@@ -172,7 +177,8 @@ def build_series(range_key, traffic_rows, job_rows, queue_rows, now=None, jobs_t
                   stages={s: {a: jobs[s][a] for a in ('completed', 'retry_or_failed', 'discarded')} for s in stages},
                   p95=[duration_percentile([sum(durations[s][i][b] for s in stages) for b in range(len(DURATION_BOUNDS) + 1)], .95) for i in range(count)]),
         queues=dict(ready=ready, retry=retry, dead=dead),
-        summary=dict(requests=all_requests, client_errors=all_client, server_errors=all_server,
+        summary=dict(arrivals=sum(arrival), arrival_p50=duration_percentile(arrival, .5), arrival_p95=duration_percentile(arrival, .95),
+                     requests=all_requests, client_errors=all_client, server_errors=all_server,
                      error_rate=round(all_server / all_requests, 4) if all_requests else None,
                      p95=latency_percentile(total_latency, .95), p50=latency_percentile(total_latency, .5),
                      completed=completed, failed=failed, discarded=discarded,

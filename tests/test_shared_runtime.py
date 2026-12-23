@@ -299,3 +299,40 @@ def test_read_warning_is_reported_once_per_workspace_account(tmp_path,monkeypatc
     assert warnings()==[logging.WARNING,logging.DEBUG]
     collect(contexts[1])
     assert warnings()[-1]==logging.WARNING
+
+
+def test_scheduler_only_checks_for_changes_between_full_passes(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from mailcheck import db
+    from mailcheck.realtime import storage
+    from mailcheck.shared import runtime
+    from mailcheck.workspaces import provision
+    wid='a'*32
+    root=provision(tmp_path/'control'/'workspaces',wid)
+    legacy=(tmp_path/'original'/'config.toml',tmp_path/'original'/'mail.db',tmp_path/'original'/'auth.json')
+    path=root/'data'/'mailcheck.db'
+    with db.session(path) as conn:
+        aid=db.add_account(conn,label='one',email='one@example.test')
+        storage.set_account(conn,aid,True)
+        storage.set_publishing(conn,True)
+        conn.execute('DELETE FROM realtime_outbox');conn.commit()
+    clock=[1000.0]
+    monkeypatch.setattr(runtime,'time',SimpleNamespace(monotonic=lambda:clock[0],time=time.time,sleep=time.sleep))
+    checks,published=[],[]
+    broker=SimpleNamespace(claim_dead_notice=lambda:None,process_events=lambda *a:None,
+        enqueue_unique=lambda kind,account,*a,**k:checks.append((clock[0]-1000,kind)),
+        publish=lambda topics,*a:published.append((clock[0]-1000,topics)))
+    coordinator=runtime.Coordinator(SimpleNamespace(root=tmp_path/'control',enabled_workspaces=lambda:[{'id':wid,'root':str(root),'enabled':True}]),legacy,'amqp://test')
+    passes=[]
+    monkeypatch.setattr(storage,'enabled_accounts',lambda conn,real=storage.enabled_accounts:(passes.append(clock[0]-1000),real(conn))[1])
+    for second in range(62):
+        clock[0]=1000.0+second
+        if second==12:  # a change between two full passes is announced on that same tick
+            with db.session(path) as conn:
+                conn.execute("UPDATE accounts SET label='two' WHERE id=?",(aid,));conn.commit()
+        coordinator.tick(broker)
+    assert published==[(12,['accounts'])]
+    assert len(passes)<=14
+    mail=[at for at,kind in checks if kind=='mail']
+    # Passes every five seconds must not stretch the 30-second IMAP check.
+    assert mail[0]==0 and all(25<=b-a<=33 for a,b in zip(mail,mail[1:])) and len(mail)==3

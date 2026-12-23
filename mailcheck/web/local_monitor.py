@@ -429,6 +429,7 @@ def main():
     parser.add_argument('--origin-port', type=int, default=52400)
     parser.add_argument('--ensure', action='store_true')
     parser.add_argument('--restart', action='store_true')
+    parser.add_argument('--foreground', action='store_true', help='Run in this window; closing it stops monitoring')
     args = parser.parse_args()
     if args.ensure or args.restart:
         def running():
@@ -458,15 +459,17 @@ def main():
                 print('The previous monitor has not stopped. No replacement was started.', file=sys.stderr)
                 return 1
             existing = None
-        if existing:
+        if existing and not args.foreground:
             print(f'Independent monitoring at http://127.0.0.1:{args.port}', flush=True)
             return
+    if (args.ensure or args.restart) and not args.foreground:
         folder = config.control_dir() / 'logs'
         folder.mkdir(parents=True, exist_ok=True)
         with (folder / 'local-monitor.log').open('ab') as output:
             flags = {}
             if sys.platform == 'win32':
-                flags['creationflags'] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+                # Not DETACHED_PROCESS: the venv launcher's child would then open a blank window.
+                flags['creationflags'] = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
             else:
                 flags['start_new_session'] = True
             process = subprocess.Popen([sys.executable, '-m', 'mailcheck.web.local_monitor',
@@ -483,6 +486,8 @@ def main():
         print(f'Monitor startup failed. See {folder / "local-monitor.log"}', file=sys.stderr)
         return 1
     from .server import run
+    if args.foreground:
+        print(f'Monitoring is at http://127.0.0.1:{args.port}\nClose this window to stop monitoring. OfferPath keeps running.', flush=True)
     run(create_app(config.control_dir(), args.origin_port), host='127.0.0.1', port=args.port)
 
 

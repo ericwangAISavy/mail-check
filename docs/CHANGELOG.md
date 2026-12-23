@@ -2,6 +2,23 @@
 
 Generated from releases.json. Use tools/release.py to add a release.
 
+## 4.27.0 — 2026-12-23
+
+New mail and events appear sooner, with less work
+
+- New emails and calendar events are picked up sooner: each collection worker reads four mailboxes at once, and 'something new arrived' notices go ahead of routine checks.
+- Checks that find nothing new no longer make every open page reload.
+- The background scheduler uses less processor time while nothing is happening.
+- System monitoring shows how long new mail takes to be saved after it was sent.
+- More pages can stay open with live updates in the same workspace.
+
+## 4.26.2 — 2026-12-23
+
+Monitoring runs only when you want it
+
+- Independent monitoring no longer starts with OfferPath, which saves CPU and memory on the server PC. Run monitor.bat when you need it and close its window to stop it.
+- Starting the server no longer opens a second blank window.
+
 ## 4.26.1 — 2026-12-23
 
 Copy links in the desktop app

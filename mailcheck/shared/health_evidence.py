@@ -78,7 +78,7 @@ class WorkerProgress:
         self.clock, self.slow_seconds, self.poll_timeout = clock, slow_seconds, poll_timeout
         self.lock = threading.Lock()
         self.last_poll = None
-        self.operation = None
+        self.operations = {}  # job id -> evidence; the oldest one is reported
         self.error = None
 
     def poll(self):
@@ -87,12 +87,18 @@ class WorkerProgress:
 
     def start(self, fields):
         with self.lock:
-            self.operation = dict(job_id=fields['id'], workspace=fields['workspace_id'],
+            self.operations[fields['id']] = dict(job_id=fields['id'], workspace=fields['workspace_id'],
                                   kind=fields['kind'], attempt=fields['attempt']+1, began=self.clock())
 
-    def finish(self):
+    def finish(self, job_id=None):
         with self.lock:
-            self.operation = None
+            if job_id is None:
+                self.operations.clear()
+            else:
+                self.operations.pop(job_id, None)
+
+    def _oldest(self):
+        return min(self.operations.values(), key=lambda item: item['began'], default=None)
 
     def failed(self, exc):
         with self.lock:
@@ -106,7 +112,8 @@ class WorkerProgress:
             now = self.clock()
             if self.last_poll is not None and now-self.last_poll > ceiling:
                 return 'consumer_hung'
-            if self.operation and now-self.operation['began'] > ceiling:
+            operation = self._oldest()
+            if operation and now-operation['began'] > ceiling:
                 return 'operation_hung'
         return None
 
@@ -116,15 +123,16 @@ class WorkerProgress:
             result = dict(status='healthy', reason='consumer_polling', scope='consumer_progress')
             if self.last_poll is not None:
                 result['poll_age_seconds'] = round(max(0, now-self.last_poll), 1)
-            if self.operation:
-                result.update({key:value for key,value in self.operation.items() if key != 'began'})
-                result['operation_age_seconds'] = round(max(0, now-self.operation['began']), 1)
+            operation = self._oldest()
+            if operation:
+                result.update({key:value for key,value in operation.items() if key != 'began'})
+                result['operation_age_seconds'] = round(max(0, now-operation['began']), 1)
             if self.error:
                 result.update(status='degraded', **self.error)
             elif self.last_poll is None:
                 result.update(status='unknown', reason='consumer_starting')
             elif now-self.last_poll > self.poll_timeout:
                 result.update(status='degraded', reason='consumer_stalled')
-            elif self.operation and now-self.operation['began'] > self.slow_seconds:
+            elif operation and now-operation['began'] > self.slow_seconds:
                 result.update(status='degraded', reason='operation_slow')
             return result

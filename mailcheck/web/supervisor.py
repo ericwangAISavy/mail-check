@@ -207,7 +207,6 @@ def main():
         arguments.remove("--prompt-broker")
         if not prepare_broker():
             return 1
-        subprocess.run([sys.executable, '-m', 'mailcheck.web.local_monitor', '--ensure'], check=False)
     if arguments == ["--request-restart"] and sys.platform == "win32":
         with restart_event(52400) as (existing, send, _):
             if not existing:

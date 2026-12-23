@@ -20,7 +20,7 @@ type Metrics={range:Range;step:number;buckets:number[];generated_at:number;obser
  traffic:{requests:number[];client_errors:number[];server_errors:number[];throttled:number[];p50:Series;p95:Series}
  jobs:{completed:Series;failed:Series;discarded:Series;queued:Series;p95:Series}
  queues:{ready:Series;retry:Series;dead:Series}
- summary:{requests:number;client_errors:number;server_errors:number;error_rate:number|null;p50:number|null;p95:number|null;completed:number;failed:number;discarded:number;failure_rate:number|null}
+ summary:{requests:number;client_errors:number;server_errors:number;error_rate:number|null;p50:number|null;p95:number|null;completed:number;failed:number;discarded:number;failure_rate:number|null;arrivals?:number;arrival_p50?:number|null;arrival_p95?:number|null}
  stages:Stage[]}
 type Range='1h'|'6h'|'24h'
 
@@ -114,7 +114,7 @@ export function MonitoringView({owner,independent=false}:{owner:boolean;independ
  const t=metrics?.traffic,j=metrics?.jobs,q=metrics?.queues
  const jobs=metrics?.jobs_tracked!==false
  return <div className="page-wrap system-monitoring-page">
-  {!independent&&<p><a href="http://127.0.0.1:52401" target="_blank" rel="noreferrer">Independent local monitoring</a> · Open on the server PC to inspect availability and logs during an outage.</p>}
+  {!independent&&<p><a href="http://127.0.0.1:52401" target="_blank" rel="noreferrer">Independent local monitoring</a> · Run monitor.bat, then open on the server PC to inspect availability and logs during an outage.</p>}
   <PageHeading title="System monitoring"/>
   <div className="monitor-toolbar">
    <div className="monitor-ranges" role="group" aria-label="Time range">{RANGES.map(r=><button key={r.value} type="button" aria-pressed={range===r.value} disabled={paused} title={paused?'Resume live updates to change the range':undefined} onClick={()=>setRange(r.value)}>{r.label}</button>)}</div>
@@ -133,6 +133,7 @@ export function MonitoringView({owner,independent=false}:{owner:boolean;independ
     <Stat label="Server errors" value={percent(trafficAvailable?s?.error_rate??null:null)} sub={s&&trafficAvailable?`${count(s.server_errors)} 5xx · ${count(s.client_errors)} 4xx`:undefined} trend={trafficAvailable?t?.server_errors:undefined} color={C.critical} tone={trafficAvailable?errorTone:'unknown'}/>
     <Stat label="Response time p95" value={trafficAvailable&&s?.p95!=null?ms(s.p95):'—'} sub={trafficAvailable&&s?.p50!=null?`p50 ${ms(s.p50)}`:undefined} trend={trafficAvailable?t?.p95:undefined} color={C.blue}/>
     <Stat label="Jobs completed" value={s&&jobs?count(s.completed):'—'} sub={!jobs?'Not tracked in this mode':s?`${count(s.completed/perMinute*60)}/hour`:undefined} trend={jobs?j?.completed:undefined} color={C.blue}/>
+    <Stat label="New mail delay" value={s?.arrival_p50!=null?seconds(s.arrival_p50):'—'} sub={s?.arrivals?`p95 ${seconds(s.arrival_p95??0)} · ${count(s.arrivals)} emails`:'Sent to saved; no new mail yet'} color={C.blue}/>
     <Stat label="Retries & failures" value={s&&jobs?count(s.failed+s.discarded):'—'} sub={!jobs?'Not tracked in this mode':s?(s.failure_rate===null?'No finished jobs':`${percent(s.failure_rate)} of finished jobs`):undefined} trend={jobs?j?.failed:undefined} color={C.serious} tone={jobs?failTone:undefined}/>
     <div role="region" aria-label="Queue backlog" className="monitor-backlog-region"><Stat label="Queue backlog" value={backlog?count(backlog.pending+backlog.retry):'—'} sub={backlog?`${count(backlog.pending)} ready · ${count(backlog.retry)} retrying`:'Queue metrics unavailable.'} trend={q?.ready} color={C.blue} tone={backlogTone}/></div>
     <div role="region" aria-label="Dead-lettered jobs" className="monitor-backlog-region"><Stat label="Dead-lettered jobs" value={backlog?count(backlog.dead):'—'} sub={backlog?'Retained failed jobs':'Queue metrics unavailable.'} trend={q?.dead} color={C.critical} tone={!backlog?'unknown':backlog.dead?'unavailable':'healthy'}/></div>

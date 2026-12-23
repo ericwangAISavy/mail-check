@@ -199,3 +199,21 @@ def test_telemetry_buffers_metric_writes_and_repairs_malformed_rows(tmp_path, mo
     minutes = json.loads((root / 'metrics.json').read_text())['minutes']
     assert minutes[minute] == {'mail': {'completed': 1}} and '7' not in minutes   # repaired; old minute pruned
     assert not telemetry._pending
+
+
+def test_new_mail_delay_is_reported_apart_from_jobs(tmp_path, monkeypatch):
+    import queue
+    import time
+    from mailcheck.shared import telemetry
+    monkeypatch.setattr(telemetry, '_queue', queue.Queue())
+    monkeypatch.setattr(telemetry, '_pending', {})
+    monkeypatch.setattr(telemetry, 'start', lambda: None)
+    telemetry.record_arrivals(tmp_path, 'legacy', [4, 5, 40])
+    batch = [telemetry._queue.get_nowait() for _ in range(3)]
+    telemetry._write(batch)
+    assert not list(tmp_path.rglob('events.json'))   # counted, never logged per message
+    jobs = mm.read_job_minutes(next(tmp_path.rglob('metrics.json')), 0)
+    result = mm.build_series('1h', {}, jobs, {}, now=time.time())
+    assert result['summary']['arrivals'] == 3 and result['summary']['completed'] == 0
+    assert 0 < result['summary']['arrival_p50'] <= 10 and result['summary']['arrival_p95'] >= 30
+    assert all(stage['stage'] != 'arrival' for stage in result['stages'])

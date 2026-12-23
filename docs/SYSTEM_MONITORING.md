@@ -26,7 +26,7 @@ this differs from a failed read query. Pending publication counts are a
 point-in-time queue measurement. Dead-letter counts represent retained failed
 jobs, rather than currently stopped services.
 
-Open **http://127.0.0.1:52401** on the server PC. The monitor is a separate process and remains available when the OfferPath gateway stops. `start.bat` starts it; `monitor.bat` starts or replaces an outdated monitor. Monitoring APIs are local only and do not require the application sign-in server.
+Open **http://127.0.0.1:52401** on the server PC. The monitor is a separate process and remains available when the OfferPath gateway stops. It does not start with OfferPath: run `monitor.bat` when you need it (this also replaces one already running) and close its window to stop it. Its history has gaps for the time it was not running. Monitoring APIs are local only and do not require the application sign-in server.
 
 Health tiles refresh every five seconds. Expand **Evidence** to inspect the check scope, source timestamp, duration, reason, OS/SQLite error codes, process ID, and active job identifiers where available. Unknown or stale evidence is never counted as healthy. Database totals represent readable databases, with incomplete workspace inventory explicitly identified.
 
