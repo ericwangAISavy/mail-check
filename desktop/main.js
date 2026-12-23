@@ -1,10 +1,11 @@
 // OfferPath desktop: opens the OfferPath web workspace in its own window.
 // The web app is unchanged; this is only a secure Chromium window around it.
-const { app, BrowserWindow, Menu, shell, screen } = require("electron")
+const { app, BrowserWindow, Menu, clipboard, shell, screen } = require("electron")
 const fs = require("node:fs")
 const path = require("node:path")
 const { countFromTitle, updateBadge } = require("./badge")
 const { setupUpdates, checkForUpdates } = require("./updater")
+const { installContextMenu } = require("./context-menu")
 const { createMini } = require("./mini/controller")
 
 const APP_URL = process.env.OFFERPATH_URL || "https://app.offerpath.bid"
@@ -73,6 +74,8 @@ function createWindow() {
     event.preventDefault()
     if (/^https?:|^mailto:/i.test(url)) void shell.openExternal(url)
   })
+
+  installContextMenu(win, { Menu, clipboard, shell })
 
   // Offer a retry instead of a blank window when the server cannot be reached.
   win.webContents.on("did-fail-load", (_event, code, description, url, isMainFrame) => {

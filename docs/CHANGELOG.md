@@ -2,6 +2,12 @@
 
 Generated from releases.json. Use tools/release.py to add a release.
 
+## 4.26.1 — 2026-12-23
+
+Copy links in the desktop app
+
+- Right-clicking in the OfferPath desktop app now works like a web browser: copy a link, email address, text or image, paste, or copy the page address.
+
 ## 4.26.0 — 2026-12-23
 
 Review every screenshot in one place, and tell bidders when a resume changes

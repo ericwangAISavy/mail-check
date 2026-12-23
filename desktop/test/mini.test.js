@@ -276,3 +276,14 @@ test("each bidder's waiting screenshots drop as they are decided, finished bidde
   assert.deepEqual(M.reviewPeople(queue, decided).map((p) => [p.id, p.waiting, p.done]), [[1, 2, 1], [2, 0, 2], [3, 0, 1]])
   assert.deepEqual(M.reviewItems(null, decided), [])
 })
+
+test("right-click offers what a browser would for a link, text, a field and the page", () => {
+  const { template } = require("../context-menu")
+  const copied = [], act = { copy: (t) => copied.push(t) }, labels = (p) => template({ pageURL: "https://app.offerpath.bid/sourcing", ...p }, act).map((i) => i.label || i.role || "-")
+  assert.deepEqual(labels({ linkURL: "https://a.test/x", linkText: "Acme" }), ["Open link in browser", "Copy link address", "Copy link text", "-", "Copy page address"])
+  assert.deepEqual(labels({ linkURL: "javascript:void(0)" }), ["Back", "Forward", "reload", "-", "Copy page address"])
+  assert.deepEqual(labels({ selectionText: "https://b.test/y" }), ["copy", "Open address in browser", "-", "Copy page address"])
+  assert.ok(labels({ isEditable: true, editFlags: {} }).includes("paste"))
+  template({ linkURL: "mailto:ann%2Bjobs@a.test?subject=Hi" }, act)[0].click()
+  assert.deepEqual(copied, ["ann+jobs@a.test"])
+})

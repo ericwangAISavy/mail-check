@@ -5,6 +5,7 @@ The web app itself is unchanged; updates to it appear in the desktop app
 automatically.
 
 - Opens only OfferPath in the window; other links open in the default browser.
+- Right-click works as in a browser: copy a link, email address, text or image, paste, and copy the page address.
 - Keeps sign-in between launches and remembers the window size and position.
 - A second launch focuses the existing window.
 - Shows a "Try again" page when the server cannot be reached.
