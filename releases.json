@@ -1,5 +1,13 @@
 [
   {
+    "version": "4.27.1",
+    "date": "2026-12-23",
+    "title": "Full checks use much less processor time",
+    "changes": [
+      "Full checks and sheet matching no longer search the same unchanged emails again and again. Matches and payment counts are unchanged."
+    ]
+  },
+  {
     "version": "4.27.0",
     "date": "2026-12-23",
     "title": "New mail and events appear sooner, with less work",

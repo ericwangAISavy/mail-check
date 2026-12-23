@@ -5,6 +5,7 @@ import html
 import re
 from urllib.parse import unquote
 
+from . import search_memo
 from .payments import ZONE
 from .confirmation_counts import receipt_stamp
 from .sourcing_postings import posting_key,specification,cached_postings,warm_postings
@@ -16,6 +17,9 @@ CREATE TABLE IF NOT EXISTS sourcing_match_evidence (
  detail TEXT NOT NULL,posting_key TEXT,posting_title TEXT,recorded_at TEXT NOT NULL
 );
 """
+#: Per process, about 30 MB if both ever fill. Links found in an email, and whether an email mentions a job ID.
+_found_links=search_memo.Memo(100_000)
+_found_ids=search_memo.Memo(50_000)
 _URL=re.compile(r'https?://[^\s<>"\x27\]]+',re.I)
 _REAPPLY=re.compile(r'already have your application on file|application has overwritten|applied again for this job',re.I)
 _RECEIPT=re.compile(r'(?:thank\s+you|thanks).*?(?:appl(?:ying|ication)|interest)|(?:application|resume).*?(?:received|review)|received.*?application',re.I|re.S)
@@ -131,10 +135,21 @@ def _reservations(conn,receipts,*,with_rows=False):
     return reserved if with_rows else set(reserved)
 
 
+def _derived(receipt,name,compute):
+    """Keep compute(subject, body, html) on the receipt while those texts are unchanged.
+
+    Receipts are copied and refilled from the database, so a kept value names the
+    texts it came from instead of trusting that they are still the same.
+    """
+    texts=(str(receipt.get('subject') or ''),_body(receipt),str(receipt.get('original_html') or ''))
+    kept=receipt.get(name)
+    if kept is None or kept[0]!=texts:
+        kept=receipt[name]=(texts,compute(*texts))
+    return kept[1]
+
+
 def _reference_text(receipt):
-    if '_reference_text' not in receipt:
-        receipt['_reference_text']=unquote(unquote(html.unescape(str(receipt.get('subject') or '')+' '+_body(receipt)+' '+str(receipt.get('original_html') or ''))))
-    return receipt['_reference_text']
+    return _derived(receipt,'_reference_text',lambda *texts:unquote(unquote(html.unescape(' '.join(texts)))))
 
 
 def _job_url(url):
@@ -148,9 +163,20 @@ def _job_url(url):
         return False
 
 
+def _remembered(memo,receipt,name,compute):
+    """compute(), or its earlier result for an email with exactly this text."""
+    if not search_memo.enabled():
+        return compute()
+    return memo.get((_derived(receipt,'_fingerprint',search_memo.fingerprint),*name),compute)
+
+
 def _references(receipt):
-    if '_references' in receipt:
-        return receipt['_references']
+    if '_references' not in receipt:
+        receipt['_references']=set(_remembered(_found_links,receipt,('references',),lambda:tuple(_find_references(receipt))))
+    return receipt['_references']
+
+
+def _find_references(receipt):
     text=_reference_text(receipt)
     tokens=set()
     for raw in _URL.findall(text):
@@ -163,7 +189,6 @@ def _references(receipt):
     tokens.update(re.findall(r'(?<![A-Za-z0-9])R[-_]?\d{4,}(?![A-Za-z0-9])',text,re.I))
     tokens.update(re.findall(r'\b(?:job|requisition|req|position)\s*(?:id|number|no\.?|#)?\s*[:#-]?\s*([A-Za-z]*[-_]?\d{4,})\b',text,re.I))
     tokens.update(re.findall(r'\b(?:job|posting|requisition|position)\s*(?:id|identifier|#)\s*[:#-]?\s*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b',text,re.I))
-    receipt['_references']=tokens
     return tokens
 
 
@@ -198,9 +223,9 @@ def _identity(receipt,row):
     key=row.get('_posting_key') or posting_key(row['link'])
     if not key:
         return False
-    text=_reference_text(receipt)
     if '_job_keys' not in receipt:
-        receipt['_job_keys']={posting_key(raw.rstrip('.,);')) for raw in _URL.findall(text) if _job_url(raw.rstrip('.,);'))}
+        receipt['_job_keys']=set(_remembered(_found_links,receipt,('job keys',),lambda:tuple(
+            {posting_key(raw.rstrip('.,);')) for raw in _URL.findall(_reference_text(receipt)) if _job_url(raw.rstrip('.,);'))})))
     if key in receipt['_job_keys']:
         return True
     spec=row.get('_specification') or specification(row['link'])
@@ -208,6 +233,10 @@ def _identity(receipt,row):
     if not spec or not _related(receipt,row):
         return False
     provider,_,jid=spec
+    return _remembered(_found_ids,receipt,(provider,jid),lambda:_mentions_id(_reference_text(receipt),provider,jid))
+
+
+def _mentions_id(text,provider,jid):
     if provider=='workday' or (provider in {'ashby','lever'} and len(jid)==36):
         return bool(re.search(r'(?<![A-Za-z0-9])'+re.escape(jid)+r'(?![A-Za-z0-9])',text,re.I))
     if provider=='greenhouse':

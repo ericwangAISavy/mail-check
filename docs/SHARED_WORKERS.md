@@ -98,6 +98,9 @@ opaque dispatch identity. Manual checks remain usable without realtime opt-in.
   than more processes. Set `OFFERPATH_COLLECTION_CONCURRENCY` (1-16) before starting
   to change it; 1 restores one at a time. Mail and calendar of one account still
   never run together.
+- Each worker remembers which job links and job IDs it found in an email, keyed by the
+  email's exact text, so full checks search only new or edited emails. It is kept in
+  memory only. Set `OFFERPATH_EMAIL_SEARCH_MEMO=0` before starting to turn it off.
 - "Something new arrived" notices are published with message priority 9, which
   RabbitMQ 4.0+ quorum queues deliver ahead of routine checks. A notice for an account
   whose routine check is already waiting sends an urgent copy of that same job; the
