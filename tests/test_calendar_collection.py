@@ -2,7 +2,7 @@
 from __future__ import annotations
 import unittest
 from datetime import datetime, timezone
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import httpx
 from mailcheck import config, db, interviews, outlook_auth, pipeline
 from mailcheck.sources.outlook import OutlookGraphSource, GRAPH
@@ -196,6 +196,7 @@ class CheckDispatchTests(unittest.TestCase):
         with patch.object(web, "_start_job", side_effect=lambda work, **kwargs: work()), \
              patch.object(web.cfgmod, "load", return_value=config.Config()), \
              patch.object(web.db, "session"), \
+             patch.object(web.db, "list_accounts", return_value=[Mock(id=1, provider="outlook"), Mock(id=2, provider="imap")]), \
              patch.object(web, "check_once", return_value=RunResult(started_at=datetime.now(timezone.utc))) as mail, \
              patch.object(web.interviews, "collect_calendar_events", return_value={"changes": [], "accounts": 2, "errors": []}) as calendar:
             web._run_check(web.CheckBody(**mode))
@@ -213,6 +214,7 @@ class CheckDispatchTests(unittest.TestCase):
         mail.assert_not_called()
         calendar.assert_called_once()
         self.assertIsNone(calendar.call_args.kwargs["account_label"])
+        self.assertEqual(calendar.call_args.kwargs["account_ids"], {1})
 
     def test_model_deferral_does_not_mask_mailbox_failure(self):
         from mailcheck.web import app as web

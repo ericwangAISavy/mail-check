@@ -18,6 +18,9 @@ from .calendar_content import SOURCE_LIMIT
 log = logging.getLogger(__name__)
 #: How often every calendar is read in full (secondary calendars, deletions, the date window).
 FULL_READ_SECONDS = 30 * 60
+#: Someone is waiting on a refresh, so it asks for changes only and leaves the regular full
+#: read to automatic collection. When that is not running, a refresh does it this often.
+REFRESH_FULL_READ_SECONDS = 60 * 60
 FORMAT = 2
 
 
@@ -38,9 +41,9 @@ class SyncState:
         self.full_at: float = data.get("full_at") or 0
         self.events: dict = data.get("events") if isinstance(data.get("events"), dict) else {}
 
-    def full_read_due(self, now: float | None = None) -> bool:
+    def full_read_due(self, now: float | None = None, *, every: float | None = None) -> bool:
         age = (time.time() if now is None else now) - self.full_at
-        return not self.delta_link or not 0 <= age < FULL_READ_SECONDS
+        return not self.delta_link or not 0 <= age < (FULL_READ_SECONDS if every is None else every)
 
     def save(self) -> None:
         if not self.path:

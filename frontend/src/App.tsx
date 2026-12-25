@@ -182,7 +182,7 @@ function JobStatus({ bootstrap }: { bootstrap: Bootstrap }) {
   const runCheck = async () => {
     try {
       await api.startCheck(calendarOnly ? "calendar" : "mail")
-      toast(calendarOnly ? "Calendar collection started." : "Email check started. Your inbox stays read-only.", "info")
+      toast(calendarOnly ? "Checking calendars for changes…" : "Email check started. Your inbox stays read-only.", "info")
       pollNow.current()
     } catch (error) { toast(error instanceof Error ? error.message : "Could not start the check.", "error") }
   }

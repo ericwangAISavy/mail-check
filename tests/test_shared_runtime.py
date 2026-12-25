@@ -145,6 +145,28 @@ def test_shared_manual_failure_propagates_for_consumer_retry(tmp_path,monkeypatc
         execute_job(reader,legacy,fields)
 
 
+@pytest.mark.parametrize('mode',['calendar','mail'])
+def test_a_calendar_refresh_with_an_account_problem_reports_it_instead_of_starting_over(tmp_path,monkeypatch,mode):
+    from mailcheck.shared.state import JobState,atomic_json
+    from mailcheck.web import app as web
+    reader,legacy,fields,aid=manual_fixture(tmp_path)
+    root=reader.root/'shared-runtime'
+    atomic_json(root/'dispatch'/f"{fields['id']}.json",dict(workspace_id='legacy',kind='manual-check',
+        token='test-session',body={'mode':mode},expires=time.time()+60))
+    def problem(body,**kwargs):
+        web._start_job(lambda:web._job.update(ok=False,detail='Reconnect the account.'),
+                       failed='Check failed',verify_sourcing=False)
+    monkeypatch.setattr(web,'_run_check',problem)
+    if mode=='mail':
+        with pytest.raises(RuntimeError):
+            execute_job(reader,legacy,fields)
+        return
+    execute_job(reader,legacy,fields)
+    status=JobState(root/'legacy'/'job.json').snapshot()
+    assert not status['running'] and not status['ok'] and status['detail']=='Reconnect the account.'
+    assert status['completion_id']==1
+
+
 def test_registry_initializes_missing_file_but_never_migrates_existing(tmp_path):
     from mailcheck.shared.runtime import prepare_registry
     registry=prepare_registry(tmp_path)

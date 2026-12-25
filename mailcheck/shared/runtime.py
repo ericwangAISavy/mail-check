@@ -420,6 +420,11 @@ def _execute_job(reader, legacy_paths, fields, *, handler=None):
                             # A crash of the whole check still raises above and is retried.
                             log.warning('Scheduled check for workspace %s finished with account problems; see its Accounts page. It runs again on its normal schedule.',
                                         fields['workspace_id'])
+                        elif kind == 'manual-check' and body.mode == 'calendar':
+                            # Someone is watching this refresh: show the problem now rather than
+                            # reading every calendar up to five times. Unsaved changes come back
+                            # with the next collection, because their position is not advanced.
+                            log.warning('Calendar refresh for workspace %s finished with account problems.',fields['workspace_id'])
                         else:
                             raise RuntimeError('Workspace operation reported failure; retrying safely')
                 finally:

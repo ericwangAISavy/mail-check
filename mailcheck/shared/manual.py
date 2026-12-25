@@ -103,5 +103,5 @@ def complete_manual(root,fields,record):
     with state.lock:
         current=state.snapshot()
         if current.get('job_id') in (None,fields['id']) and current.get('running'):
-            atomic_json(state.path,{**current,'job_id':fields['id'],'running':False,'ok':True,
+            atomic_json(state.path,{**current,'job_id':fields['id'],'running':False,'ok':current.get('ok',True),
                 'stage_started':None,'completion_id':current['completion_id']+1})

@@ -178,6 +178,22 @@ it('Check now requests a real Outlook calendar sync',async()=>{
   await waitFor(()=>expect(api.post).toHaveBeenCalledWith('/api/interviews/sync'))
 })
 
+it('keeps Check now usable while saved events are analyzed, and checks right after',async()=>{
+  let running=true
+  vi.mocked(api.status).mockImplementation(async()=>({running,background:running,completion_id:1,message:''}) as any)
+  mount()
+  const button=await screen.findByRole('button',{name:'Check now'}) as HTMLButtonElement
+  await waitFor(()=>expect(button.disabled).toBe(false))
+  expect(button.querySelector('.is-spinning')).toBeNull()
+  vi.mocked(api.post).mockClear()
+  fireEvent.click(button)
+  await waitFor(()=>expect(button.disabled).toBe(true))
+  expect(api.post).not.toHaveBeenCalled()
+  running=false
+  await waitFor(()=>expect(api.post).toHaveBeenCalledWith('/api/interviews/sync'),{timeout:4000})
+  expect(vi.mocked(api.post).mock.calls.filter(([url])=>url==='/api/interviews/sync')).toHaveLength(1)
+})
+
 it('deduplicates native accounts and contacts without treating the event title as a company',async()=>{
  current.company='CONFIRMED - VIDEO Interview Danny Vo - HR AI Solutions Lead'
  current.role=null

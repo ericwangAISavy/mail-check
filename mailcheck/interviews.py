@@ -519,14 +519,46 @@ def save_created_booking(conn, account, booking):
     return source["event_id"]
 
 
-def _calendar_read(source, state, since, until, *, incremental):
+#: Accounts asked for calendar changes at the same time during a refresh.
+CALENDAR_READERS = 6
+
+
+def _calendar_changes(accounts, cfg, conn, *, every):
+    """Ask Microsoft for every account's changes at once: {account id: (state, source, pending answer)}.
+
+    Nearly all of a refresh is waiting for these small answers. The database is only
+    used here, on the caller's thread; accounts that need a full read are left out.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    from contextvars import copy_context
+    from .calendar_sync import SyncState
+    from .pipeline import build_source
+    ready = []
+    for account in accounts:
+        if account.provider != "outlook":
+            continue
+        state = SyncState(conn, account)
+        if not state.full_read_due(every=every):
+            source = build_source(account, cfg)
+            if callable(getattr(source, "calendar_changes", None)):
+                ready.append((account.id, state, source))
+    if len(ready) < 2:
+        return {}
+    with ThreadPoolExecutor(max_workers=min(CALENDAR_READERS, len(ready)), thread_name_prefix="calendar") as pool:
+        # Saved sign-ins are looked up in the current workspace, which a new thread
+        # does not know: each question carries its own copy of the context.
+        return {account_id: (state, source, pool.submit(copy_context().run, source.calendar_changes, state.delta_link))
+                for account_id, state, source in ready}
+
+
+def _calendar_read(source, state, since, until, *, incremental, every=None, asked=None):
     """(bookings, removed ids, next change token, whether this is a full read)."""
     from .sources import SourceError
     from .sources.outlook import CalendarResyncRequired
     tracks = callable(getattr(source,"calendar_changes",None))
-    if incremental and tracks and not state.full_read_due():
+    if incremental and tracks and not state.full_read_due(every=every):
         try:
-            bookings, removed, link = source.calendar_changes(state.delta_link)
+            bookings, removed, link = asked.result() if asked else source.calendar_changes(state.delta_link)
             return bookings, removed, link, False
         except CalendarResyncRequired as exc:
             log.info("%s", exc)
@@ -550,12 +582,14 @@ def _remove_calendar_events(conn, account_id, external_ids):
             (account_id,external_id))
 
 
-def collect_calendar_events(conn, cfg, *, account_label=None, since_days=None, status=lambda message: None, analysis_client=None, defer_analysis=False, account_ids=None, incremental=False):
+def collect_calendar_events(conn, cfg, *, account_label=None, since_days=None, status=lambda message: None, analysis_client=None, defer_analysis=False, account_ids=None, incremental=False, refresh=False):
     """Read native calendar bookings and persist events, never mail or classifications.
 
     ``incremental`` (automatic runs) reads only what changed since the last run,
-    with a periodic full read, and writes nothing for unchanged events. Without
-    it every calendar is read and every event processed again.
+    with a periodic full read, and writes nothing for unchanged events.
+    ``refresh`` (someone pressed the button) does the same, asks all accounts at
+    once and leaves the periodic full read to the automatic runs. Without either,
+    every calendar is read and every event processed again.
     """
     from datetime import timedelta
     from .pipeline import build_source
@@ -563,7 +597,7 @@ def collect_calendar_events(conn, cfg, *, account_label=None, since_days=None, s
     from . import secrets
     from .interview_pipeline import note_calendar_sync
     from .calendar_analysis import CalendarAnalyzer,uncertain
-    from .calendar_sync import SyncState, Unchanged
+    from .calendar_sync import SyncState, Unchanged, REFRESH_FULL_READ_SECONDS
     accounts = db.list_accounts(conn, only_enabled=True)
     if account_ids is not None:
         accounts = [account for account in accounts if account.id in account_ids]
@@ -575,7 +609,12 @@ def collect_calendar_events(conn, cfg, *, account_label=None, since_days=None, s
     until = datetime.now(timezone.utc) + timedelta(days=365)
     changes, errors, checked, busy, reconnect = [], [], 0, False, False
     # Skipping relies on the analysis queue, so it applies to queued collection only.
-    incremental = incremental and defer_analysis
+    refresh = refresh and defer_analysis
+    incremental = refresh or incremental and defer_analysis
+    every = REFRESH_FULL_READ_SECONDS if refresh else None
+    if refresh:
+        status("Checking calendars for changes…")
+    asked = _calendar_changes(accounts, cfg, conn, every=every) if refresh else {}
     with CalendarAnalyzer(conn, cfg, status, client=analysis_client, defer=defer_analysis) as analyzer:
         for account in accounts:
             first_error = len(errors)
@@ -583,7 +622,7 @@ def collect_calendar_events(conn, cfg, *, account_label=None, since_days=None, s
             try:
                 if account.provider != "outlook":
                     raise SourceError("IMAP cannot read provider calendars directly. Email calendar invitations are analyzed separately after mail sync. Microsoft sign-in with Calendars.Read enables direct calendar collection.")
-                source = build_source(account, cfg)
+                state, source, answer = asked.get(account.id) or (SyncState(conn,account), build_source(account, cfg), None)
                 seen = set()
                 known = _known_calendar_interviews(conn,account.id)
                 known_ids = {r['external_message_id'] for r in known}
@@ -592,9 +631,8 @@ def collect_calendar_events(conn, cfg, *, account_label=None, since_days=None, s
                 created_ids = {r['external_message_id'] for r in known if r['created_in_offerpath']}
                 complete = True
                 snapshot_started = time.time()
-                state = SyncState(conn,account)
                 unchanged = Unchanged(conn,account.id,state,(cfg.llm.base_url,analyzer.enabled,DETECTOR_VERSION))
-                bookings, removed, delta_link, full = _calendar_read(source,state,since,until,incremental=incremental)
+                bookings, removed, delta_link, full = _calendar_read(source,state,since,until,incremental=incremental,every=every,asked=answer)
                 handled = {}  # provider id -> [content signature, saved as an interview]
                 for booking in bookings:
                     signature = unchanged.signature(booking)
@@ -689,7 +727,11 @@ def collect_calendar_events(conn, cfg, *, account_label=None, since_days=None, s
                 if full:
                     state.events = handled
                     if complete:
-                        state.delta_link, state.full_at = delta_link, time.time()
+                        state.full_at = time.time()
+                        if incremental:
+                            state.delta_link = delta_link
+                        # Reading a requested period takes no new token. The saved one stays
+                        # valid, so the next check does not have to read everything again.
                 else:
                     state.events.update(handled)
                     if complete:

@@ -40,15 +40,29 @@ export default function InterviewsPage({ bootstrap }: {bootstrap: Bootstrap}) {
   const setFilter = (name: string,value: string) => { const next = new URLSearchParams(params); value ? next.set(name,value) : next.delete(name); setParams(next) }
   const select = (id: number | null) => { setSelected(id); const next = new URLSearchParams(params); id ? next.set("event",String(id)) : next.delete("event"); setParams(next,{replace:true}) }
   const events = (query.data?.events || []).filter(event=>event.start_at)
-  const refresh = () => check.mutate()
-  const check = useMutation({mutationFn:()=>api.post("/api/interviews/sync"),onSuccess:()=>{toast("Calendar collection started.","info");window.dispatchEvent(new Event("mailcheck:check-started"));void job.refetch()},onError:e=>toast(e.message,"error")})
+  const check = useMutation({mutationFn:()=>api.post("/api/interviews/sync"),onSuccess:()=>{toast("Checking calendars for changes…","info");window.dispatchEvent(new Event("mailcheck:check-started"));void job.refetch()},onError:e=>toast(e.message,"error")})
+  // Reading saved events with the model runs in the background and is not a refresh:
+  // the button stays usable, and a click then starts as soon as that step ends.
+  const background = Boolean(job.data?.running && job.data.background)
+  const [waiting, setWaiting] = useState(false)
+  const refresh = () => {
+    if (!background) return check.mutate()
+    setWaiting(true)
+    toast("Calendars will be checked as soon as the current analysis step finishes.", "info")
+  }
+  useEffect(() => {
+    if (!waiting || !job.data || job.data.running) return
+    setWaiting(false)
+    check.mutate()
+  }, [waiting, job.data?.running])
   const retryAnalysis = useMutation({mutationFn:()=>api.post('/api/interviews/analysis/retry'),onSuccess:()=>client.invalidateQueries({queryKey:['interviews']}),onError:e=>toast(e.message,'error')})
   const analysisQuery = useQuery({queryKey:['interviews','analysis'],queryFn:({ signal }) =>request<CalendarAnalysisProgress>('/api/interviews/analysis', { signal }),refetchInterval:query=>query.state.data?.pending?5000:30000})
   const analysis = analysisQuery.data?.pending !== undefined ? analysisQuery.data : query.data?.analysis
   const filterControls = <Card className="interview-filters"><label>Account<select aria-label="Account" value={account} onChange={e=>setFilter("account",e.target.value)}><option value="">All accounts</option>{query.data?.accounts.map(a=><option key={a.id} value={a.label}>{a.label}</option>)}</select></label><label>Status<select aria-label="Status" value={status} onChange={e=>setFilter("status",e.target.value)}><option value="">All statuses</option>{query.data?.statuses.map(s=><option key={s}>{s}</option>)}</select></label><label>Company<select aria-label="Company" value={company} onChange={e=>setFilter("company",e.target.value)}><option value="">All companies</option>{query.data?.companies.map(c=><option key={c}>{c}</option>)}</select></label></Card>
-  const busy = check.isPending || job.isPending || job.isError || job.data?.running || !bootstrap.readiness.accounts
+  const busy = check.isPending || job.isPending || job.isError || (job.data?.running && !background) || waiting || !bootstrap.readiness.accounts
+  const spinning = waiting || check.isPending || Boolean(job.data?.running && !background)
   const zone = calendarTimezone(params)
-  const actions = <div className="interview-actions"><Button size="sm" onClick={() => setCreating(true)}><Plus size={15} aria-hidden="true" />New event</Button>{SHOW_CALENDAR_REFRESH && <Button variant="outline" size="sm" onClick={()=>void refresh()} disabled={busy}><RefreshCw size={16}/>Refresh</Button>}<Button variant="ghost" size="icon" className="oc-check" aria-label="Check now" title="Check calendars now" onClick={()=>check.mutate()} disabled={busy}><RefreshCw size={16} className={job.data?.running?"is-spinning":undefined}/></Button></div>
+  const actions = <div className="interview-actions"><Button size="sm" onClick={() => setCreating(true)}><Plus size={15} aria-hidden="true" />New event</Button>{SHOW_CALENDAR_REFRESH && <Button variant="outline" size="sm" onClick={refresh} disabled={busy}><RefreshCw size={16}/>Refresh</Button>}<Button variant="ghost" size="icon" className="oc-check" aria-label="Check now" title="Get calendar changes now" onClick={refresh} disabled={busy}><RefreshCw size={16} className={spinning?"is-spinning":undefined}/></Button></div>
   // Once analysis has finished, items that need review collapse into a header chip.
   const reviewOnly = !!analysis && analysis.pending===0 && (analysis.needs_review || 0)>0
   // Retrying stays one click away in the calendar's "More" menu, without a toolbar chip.

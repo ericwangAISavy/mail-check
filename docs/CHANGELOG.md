@@ -2,6 +2,14 @@
 
 Generated from releases.json. Use tools/release.py to add a release.
 
+## 4.29.2 — 2026-12-24
+
+Calendar refresh gets only what changed
+
+- Check now on the Interviews page asks each calendar only for its changes, from several accounts at once, instead of reading and saving every event again.
+- An account problem no longer makes a calendar refresh start over several times; the problem is shown right away. Mail-only accounts no longer count as a calendar failure.
+- The button stays usable while saved events are analyzed in the background, and starts the refresh as soon as the current analysis step ends.
+
 ## 4.29.1 — 2026-12-23
 
 OfferPath Mini shows today's number when tucked away

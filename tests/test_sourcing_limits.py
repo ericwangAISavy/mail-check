@@ -4,7 +4,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 
 from mailcheck import db, sourcing_csv
-from mailcheck.sourcing_limits import Companies
+from mailcheck.sourcing_limits import Companies, _day
 from tests import test_native_sourcing as fixtures
 from tests.test_payments import mark_checked
 
@@ -54,7 +54,7 @@ class LinkLimitTests(unittest.TestCase):
                 self.assertEqual(result['filtered']['interviewing'], 1)
                 detail, = result['filtered']['companies']
                 self.assertEqual((detail['company'], detail['reason'], detail['links']), (f'{name}, Inc.', 'interviewing', 1))
-                self.assertGreater(detail['until'], datetime.now(timezone.utc).date().isoformat())
+                self.assertGreater(detail['until'], _day(datetime.now(timezone.utc)))
         self.assertEqual(set(self.companies()), {'Elsewhere'})
 
     def test_links_are_accepted_again_a_month_after_the_last_interview(self):

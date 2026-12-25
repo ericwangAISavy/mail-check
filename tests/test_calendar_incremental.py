@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import httpx
 
-from mailcheck import calendar_sync, config, interviews, pipeline
+from mailcheck import calendar_sync, config, db, interviews, pipeline
 from mailcheck.sources.outlook import GRAPH
 from tests import test_calendar_collection as native
 
@@ -143,13 +143,62 @@ class IncrementalCalendarTests(unittest.TestCase):
         self.assertFalse(self.run_sync()["errors"])
         self.assertEqual(self.present("two"), 1)
 
-    def test_manual_checks_still_read_and_process_everything(self):
+    def refresh(self):
+        self.paths = []
+        cfg = config.Config(); cfg.llm.base_url = "http://model.test"; cfg.llm.model = "m"
+        with patch.object(pipeline, "build_source", side_effect=lambda *_: self.source(handler=self.graph)), \
+             patch("mailcheck.calendar_analysis.LLMClient.from_config", side_effect=AssertionError("no inference")):
+            outlook = {a.id for a in db.list_accounts(self.conn) if a.provider == "outlook"}
+            return interviews.collect_calendar_events(self.conn, cfg, defer_analysis=True, refresh=True, account_ids=outlook)
+
+    def test_the_refresh_button_reads_only_changes_even_when_a_full_read_is_due(self):
+        self.events = {name: event(name) for name in ("one", "two")}
+        self.run_sync()
+        self.events["three"] = event("three"); self.changed = ["three"]
+        with patch.object(calendar_sync, "FULL_READ_SECONDS", 0), \
+             patch.object(interviews, "_save_calendar_booking", wraps=interviews._save_calendar_booking) as save:
+            result = self.refresh()
+        self.assertFalse(result["errors"])
+        self.assertEqual(save.call_count, 1)
+        self.assertNotIn("/me/calendars/calendar-1/calendarView", self.paths)
+        self.assertEqual(self.present("three"), 1)
+        with patch.object(calendar_sync, "REFRESH_FULL_READ_SECONDS", 0):
+            self.refresh()
+        self.assertIn("/me/calendars/calendar-1/calendarView", self.paths)
+
+    def test_a_refresh_asks_accounts_together_and_one_failure_stays_with_its_account(self):
+        import threading
+        from contextvars import ContextVar
+        from mailcheck.sources import SourceError
+        from mailcheck.sources.outlook import OutlookGraphSource
+        db.add_account(self.conn, label="second", email="second@example.test", provider="outlook")
+        self.conn.commit()
+        self.events = {"one": event("one")}
+        self.assertFalse(self.refresh()["errors"])   # first time: both read in full
+        together, original = threading.Barrier(2, timeout=5), OutlookGraphSource.calendar_changes
+        asked, place = [], ContextVar("place", default="lost")
+        place.set("this workspace")
+        def changes(source, link):
+            self.assertEqual(place.get(), "this workspace")
+            together.wait()                          # passes only if both are asked at once
+            asked.append(link)
+            if len(asked) == 2:
+                raise SourceError("Microsoft is unavailable")
+            return original(source, link)
+        with patch.object(OutlookGraphSource, "calendar_changes", changes):
+            result = self.refresh()
+        self.assertEqual((len(result["errors"]), result["accounts"]), (1, 1))
+        self.assertFalse(self.refresh()["errors"])
+
+    def test_a_requested_period_still_reads_and_processes_everything(self):
         self.events = {"one": event("one")}
         self.run_sync()
         with patch.object(interviews, "_save_calendar_booking", wraps=interviews._save_calendar_booking) as save:
             self.run_sync(incremental=False)
         self.assertEqual(save.call_count, 1)
         self.assertNotIn("/me/calendarView/delta", self.paths)
+        self.run_sync()
+        self.assertEqual(self.paths, ["/me/calendarView/delta"])   # the saved position survived
 
     def test_rows_missing_from_the_database_are_rebuilt_despite_saved_progress(self):
         self.events = {"one": event("one")}

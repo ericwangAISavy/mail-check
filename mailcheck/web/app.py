@@ -548,6 +548,8 @@ def _run_check(body: CheckBody, *, include_calendar: bool = False, scheduled: bo
                         calendar_ids &= account_ids
                     calendar = interviews.collect_calendar_events(conn, cfg,
                         since_days=body.since_days, defer_analysis=True, incremental=scheduled,
+                        # Asking for an explicit period still reads that whole period again.
+                        refresh=not scheduled and body.since_days is None,
                         account_ids=calendar_ids, status=lambda message: _job.update(message=message)
                     ) if calendar_ids else {"changes": [], "errors": []}
                 calendar_changes = calendar['changes']
@@ -598,10 +600,17 @@ def _run_calendar_check(body: CheckBody) -> None:
     def work():
         cfg = cfgmod.load()
         with db.session() as conn:
-            result = interviews.collect_calendar_events(conn, cfg, account_label=body.account,
-                since_days=body.since_days,defer_analysis=True, status=lambda message: _job.update(message=message))
+            # IMAP accounts have no calendar to read; that is not a failed refresh.
+            calendar_ids = None if body.account else {
+                a.id for a in db.list_accounts(conn, only_enabled=True) if a.provider == "outlook"}
+            if calendar_ids is not None and not calendar_ids:
+                _job.update(message="No connected calendars. Sign in with Microsoft to read a calendar.", ok=True)
+                return
+            result = interviews.collect_calendar_events(conn, cfg, account_label=body.account, account_ids=calendar_ids,
+                since_days=body.since_days,defer_analysis=True, refresh=body.since_days is None, status=lambda message: _job.update(message=message))
         _job.update(interview_changes=list({item["id"]:item for item in result["changes"]}.values()),
-            message=(f"Calendar collection complete · {len(result['changes'])} event updates · {result['accounts']} accounts"
+            message=((f"Calendars checked · {len(result['changes'])} event updates" if result["changes"] else "Calendars are up to date")
+                + f" · {result['accounts']} accounts"
                 + (f" · {result['analyzed']} analyzed" if result.get('analyzed') else "")
                 + (f" · {result['analysis_pending']} queued for automatic analysis" if result.get('analysis_pending') else "")),
             detail="\n".join(result["errors"][:5]),ok=not result["errors"])

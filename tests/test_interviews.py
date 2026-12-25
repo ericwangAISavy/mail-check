@@ -261,10 +261,17 @@ class InterviewApiTests(unittest.TestCase):
         with patch.object(interviews,"collect_calendar_events",return_value=result) as collect:
             self.assertEqual(self.client.post("/api/check",json={"mode":"calendar"}).status_code,200)
             self.assertTrue(web._job_lock.acquire(timeout=2));web._job_lock.release()
-            self.assertEqual(collect.call_count,1)
             self.assertEqual(self.client.post("/api/interviews/sync").status_code,200)
             self.assertTrue(web._job_lock.acquire(timeout=2));web._job_lock.release()
-            self.assertEqual(collect.call_count,2)
+            # IMAP accounts have no calendar, so there is nothing to read and nothing failed.
+            self.assertEqual(collect.call_count,0)
+            self.assertTrue(web._job["ok"]);self.assertIn("No connected calendars",web._job["message"])
+            with db.session() as conn:
+                outlook=db.add_account(conn,label="calendar",email="calendar@example.test",provider="outlook")
+            self.assertEqual(self.client.post("/api/interviews/sync").status_code,200)
+            self.assertTrue(web._job_lock.acquire(timeout=2));web._job_lock.release()
+        self.assertEqual((collect.call_args.kwargs["account_ids"],collect.call_args.kwargs["refresh"]),({outlook},True))
+        self.assertIn("up to date",web._job["message"])
         self.assertNotIn("classified",web._job["message"])
 
 
